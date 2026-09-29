@@ -1,0 +1,88 @@
+<UserControl x:Class="AL.Views.SubjectPickPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             Loaded="OnPanelLoaded"
+             Background="Transparent">
+    <UserControl.Resources>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{views:Loc Выбрать контрагента}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+
+        <!-- Значок помощи ПОСЛЕ заголовка: они в одной ячейке, а TextBlock перехватывает
+             мышь по всему своему прямоугольнику (не только по буквам), даже без фона.
+             Объявленный раньше значок оказывался под ним, и щелчок по нему не проходил. -->
+        <views:HelpButton Grid.Row="0" HorizontalAlignment="Right" Topic="Выбор контрагента" />
+
+
+        <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
+             Делает ровно то же, что кнопка «Назад» внизу, и тем же путём: своего ухода из окна
+             значок не заводит. -->
+        <Button Grid.Row="0" Style="{StaticResource IconButton}"
+                Width="28" Height="28" Padding="0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
+                Click="OnCancel" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+            <Viewbox Width="22" Height="22">
+                <Canvas Width="24" Height="24">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="2.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 13,6 A 8,8 0 1 1 5,14" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                </Canvas>
+            </Viewbox>
+        </Button>
+        <!-- ЯРЛЫКИ ПОЛОВИН СПРАВОЧНИКА — те же, что в самом справочнике субъектов: контрагентом
+             может быть и свой (имитация для проверки), и чужой (настоящий, со своей базой).
+             Полоска ярлыков без содержимого: таблица под ними одна, меняется только отбор. -->
+        <TabControl x:Name="SideTabs" Grid.Row="1" Margin="0,0,0,8"
+                    BorderThickness="0" Padding="0" Background="Transparent"
+                    SelectionChanged="OnSideTabChanged">
+            <TabItem Header="{views:Loc Свои}" />
+            <TabItem Header="{views:Loc Чужие}" />
+        </TabControl>
+
+        <DataGrid x:Name="SubjectsGrid" Grid.Row="2"
+                  AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  SelectionMode="Single" SelectionUnit="FullRow"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  FontSize="14" RowHeaderWidth="0"
+                  ColumnHeaderStyle="{StaticResource GridHeader}"
+                  MouseDoubleClick="OnChoose"
+                  PreviewKeyDown="OnGridKeyDown">
+            <DataGrid.Columns>
+                <!-- ⚠️ SortMemberPath ЗАДАН ЯВНО. Привязка идёт через указатель («[Имя]»), и
+                     таблица берёт путь сортировки прямо из неё — вместе со скобками. Список
+                     же представлен видом таблицы данных, а он ищет столбец по ЧИСТОМУ имени:
+                     щелчок по заголовку ронял программу («Тип не имеет свойства «[Имя]»» —
+                     замечено пользователем). -->
+                <DataGridTextColumn Header="{views:Loc Субъект}" Binding="{Binding [Имя]}"
+                                    SortMemberPath="Имя" Width="*" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- «Назад» – у ЛЕВОГО края, «Выбрать» – у правого: тот же порядок, что и во всех
+             окнах операций («Назад» слева, действие справа). Рядом кнопки путались.
+             Прежде кнопка звалась «Отмена» (решение пользователя, 19.09.2026). -->
+        <DockPanel Grid.Row="3" Margin="0,18,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Left" Click="OnCancel" />
+            <!-- Кнопка «Справочник субъектов» (правка справочника, не бросая операции) УДАЛЕНА
+                 решением пользователя 13.09.2026. -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc Выбрать}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Right" IsDefault="True" Click="OnChoose" />
+        </DockPanel>
+    </Grid>
+</UserControl>

@@ -1,0 +1,122 @@
+<UserControl x:Class="AL.Views.HelpView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:HelpViewModel}"
+             Background="{DynamicResource App.Background}">
+    <UserControl.Resources>
+        <!-- Ссылка «См. также»: синий подчёркнутый текст; несуществующая цель — серый, без клика. -->
+        <Style x:Key="HelpLinkButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Foreground" Value="#1565C0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap" FontSize="17"
+                                   TextDecorations="Underline"
+                                   Foreground="{TemplateBinding Foreground}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <!-- Нет главы-цели — не ссылка: обычный текст без подчёркивания и без клика. -->
+                <DataTrigger Binding="{Binding IsLink}" Value="False">
+                    <Setter Property="Cursor" Value="Arrow" />
+                    <Setter Property="Foreground" Value="#666666" />
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <TextBlock Text="{TemplateBinding Content}" TextWrapping="Wrap"
+                                           FontSize="17" Foreground="#666666" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="28,20,28,24">
+
+        <!-- Заголовок главы и — справа от него — значок возврата, как во всех прочих окнах
+             Системы (единообразие: значок стои́т на одном месте везде). Делает то же, что
+             кнопка «Закрыть» внизу: возвращает в окно, из которого помощь вызвали. Кнопки
+             внизу остаются: «Назад» ходит по главам, а не по окнам. -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}"
+                    Width="28" Height="28" Padding="0" Margin="14,0,0,0"
+                    VerticalAlignment="Center"
+                    Command="{Binding CloseCommand}"
+                    ToolTip="{views:Loc Вернуться в предыдущее окно}">
+                <Viewbox Width="22" Height="22">
+                    <Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="2.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M 13,6 A 8,8 0 1 1 5,14" />
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                    </Canvas>
+                </Viewbox>
+            </Button>
+
+            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                       FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </DockPanel>
+
+        <!-- Кнопки: слева «Назад» (предыдущая глава), справа «Закрыть» (вернуться в окно). -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,16,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+                    Command="{Binding BackCommand}"
+                    ToolTip="{views:Loc Предыдущая страница помощи}" />
+            <Button DockPanel.Dock="Right" Content="{views:Loc Закрыть}" MinWidth="120" Padding="16,7"
+                    IsDefault="True" Command="{Binding CloseCommand}"
+                    ToolTip="{views:Loc Закрыть помощь}" />
+        </DockPanel>
+
+        <!-- Белое поле с текстом главы и ссылками «См. также». -->
+        <Border Background="White" CornerRadius="4">
+            <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled" Padding="24,18">
+                <StackPanel MaxWidth="860" HorizontalAlignment="Left">
+                    <ItemsControl ItemsSource="{Binding Body}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock views:HelpText.Markup="{Binding}" TextWrapping="Wrap" FontSize="18"
+                                           Margin="0,0,0,10" Foreground="Black" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- «См. также» -->
+                    <StackPanel Margin="0,10,0,0"
+                                Visibility="{Binding HasLinks, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="{views:Loc См. также:}" FontSize="17" FontWeight="SemiBold"
+                                   Foreground="Black" Margin="0,0,0,6" />
+                        <ItemsControl ItemsSource="{Binding Links}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource HelpLinkButton}"
+                                            Content="{Binding Text}" Margin="0,0,0,6"
+                                            Command="{Binding DataContext.OpenCommand,
+                                                RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                            CommandParameter="{Binding}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+    </DockPanel>
+</UserControl>

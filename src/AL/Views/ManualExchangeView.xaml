@@ -1,0 +1,333 @@
+﻿<UserControl x:Class="AL.Views.ManualExchangeView"
+             PreviewKeyDown="OnPreviewKeyDown"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:views="clr-namespace:AL.Views"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:ManualExchangeViewModel}"
+             Background="{DynamicResource App.Background}">
+
+    <UserControl.Resources>
+        <!-- ВЕРХНИЕ ЯРЛЫКИ — ПО СТАНДАРТУ ОКОН ОПЕРАЦИЙ (замечено пользователем, 11.09.2026): у
+             обмена две стороны, у одностороннего окна пара «Было»/«Станет», где одна из сторон
+             пуста (см. ShowObjectTabs, ShowEmptyBefore, ShowEmptyAfter). Полоса убиралась бы заменой
+             облика только у окна без ярлыков. НИЖНИЕ: одинокий ярлык «Свойства операции» по-прежнему
+             прячется (решение пользователя) — остаётся содержимое выбранного ярлыка. -->
+        <Style x:Key="ObjectTabs" TargetType="TabControl">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ShowObjectTabs}" Value="False">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="TabControl">
+                                <ContentPresenter ContentSource="SelectedContent" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="OpTabs" TargetType="TabControl">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ShowSecondOpSide}" Value="False">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="TabControl">
+                                <ContentPresenter ContentSource="SelectedContent" />
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Форма «Поле/Значение» одной таблицы (объект или свойства). -->
+        <Style x:Key="ManualFormGrid" TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False" />
+            <Setter Property="CanUserReorderColumns" Value="False" />
+            <Setter Property="CanUserAddRows" Value="False" />
+            <Setter Property="CanUserDeleteRows" Value="False" />
+            <Setter Property="CanUserResizeRows" Value="False" />
+            <Setter Property="HeadersVisibility" Value="Column" />
+            <Setter Property="GridLinesVisibility" Value="All" />
+            <Setter Property="VerticalGridLinesBrush" Value="#C0C0C0" />
+            <Setter Property="HorizontalGridLinesBrush" Value="#E0E0E0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="RowHeaderWidth" Value="0" />
+            <Setter Property="ColumnHeaderStyle" Value="{StaticResource GridEditorHeader}" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <!-- Значок помощи: окно перекрывает шапку главного окна вместе с её значком (тест 66). -->
+        <views:HelpButton Grid.Row="0" Topic="{Binding HelpTopic}" />
+
+        <!-- «Было» — отдаваемый объект, «Станет» — получаемый (по одному, вписываются).
+             Синхронизировано с нижними ярлыками свойств (общий ActiveTab). -->
+        <TabControl Grid.Row="1" Background="{DynamicResource App.Background}"
+                    Style="{StaticResource ObjectTabs}"
+                    SelectedIndex="{Binding ObjectTabIndex, Mode=TwoWay}">
+            <!-- ПУСТОЙ «БЫЛО» ПОЛУЧЕНИЯ (стандарт окон операций, как в «Добавить»): до получения этих
+                 объектов у нас не было. У прочих окон ярлык свёрнут (см. ShowEmptyBefore). -->
+            <TabItem Header="{views:Loc Было}"
+                     Visibility="{Binding ShowEmptyBefore, Converter={StaticResource BoolToVis}}">
+                <DataGrid Margin="0,8,0,0" ItemsSource="{x:Null}" AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14" ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Width="Auto" MinWidth="140" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Width="*" MinWidth="160" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <TabItem Header="{Binding GiveObjectHeader, Converter={StaticResource Loc}}">
+                <Grid Margin="0,8,0,0">
+                    <!-- ВИД «ТАБЛИЦА»: поля становятся столбцами (см. FieldTable), строка одна —
+                         объект здесь описывают один. Ячейки берут ТЕ ЖЕ шаблоны, что и форма,
+                         и правят те же самые поля: вписанное в одном виде видно в другом. -->
+                    <DataGrid x:Name="GiveTable" views:FieldTable.Fields="{Binding GiveFields}"
+                              Visibility="{Binding ShowsTable, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding GiveRows}"
+                              SelectedIndex="{Binding CurrentIndex, Mode=TwoWay}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="All"
+                              VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                              FontSize="14" RowHeaderWidth="0"
+                              ColumnHeaderStyle="{StaticResource GridEditorHeader}" />
+
+                    <!-- ВИД «ФОРМА»: поля сверху вниз. -->
+                    <DataGrid x:Name="GiveGrid" Style="{StaticResource ManualFormGrid}" CurrentCellChanged="OnFormCellChanged"
+                              Visibility="{Binding ShowsForm, Converter={StaticResource BoolToVis}}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              views:EditFlow.Primary="True"
+                              ItemsSource="{Binding GiveFields}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="140"
+                                                ElementStyle="{StaticResource FieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                                    CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <!-- В ОДНОСТОРОННЕЙ передаче (операция 11) получения нет — ярлык скрыт. -->
+            <TabItem Header="{views:Loc Станет}"
+                     Visibility="{Binding ShowReceiveSide, Converter={StaticResource BoolToVis}}">
+                <Grid Margin="0,8,0,0">
+                    <DataGrid x:Name="ReceiveTable" views:FieldTable.Fields="{Binding ReceiveFields}"
+                              Visibility="{Binding ShowsTable, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding ReceiveRows}"
+                              SelectedIndex="{Binding CurrentIndex, Mode=TwoWay}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="All"
+                              VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                              FontSize="14" RowHeaderWidth="0"
+                              ColumnHeaderStyle="{StaticResource GridEditorHeader}" />
+
+                    <DataGrid x:Name="ReceiveGrid" Style="{StaticResource ManualFormGrid}" CurrentCellChanged="OnFormCellChanged"
+                              Visibility="{Binding ShowsForm, Converter={StaticResource BoolToVis}}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              ItemsSource="{Binding ReceiveFields}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="140"
+                                                ElementStyle="{StaticResource FieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                                    CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </TabItem>
+
+            <!-- ПУСТОЙ «СТАНЕТ» ПЕРЕДАЧИ И ОДАЛЖИВАНИЯ (стандарт окон операций, как в «Передать» с
+                 выбранными объектами): отданного у нас не станет. У прочих окон свёрнут (см. ShowEmptyAfter). -->
+            <TabItem Header="{views:Loc Станет}"
+                     Visibility="{Binding ShowEmptyAfter, Converter={StaticResource BoolToVis}}">
+                <DataGrid Margin="0,8,0,0" ItemsSource="{x:Null}" AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14" ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Width="Auto" MinWidth="140" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Width="*" MinWidth="160" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Свойства ДВУХ операций (по стороне): «Отдаём» и «Получаем» — под ярлыками.
+             Синхронизировано с верхними ярлыками (общий ActiveTab). -->
+
+        <!-- ПАНЕЛЬ НАД СВОЙСТВАМИ И ПОД ТАБЛИЦЕЙ ОБЪЕКТОВ — как во всех окнах операций
+             (образец: «Изменить» и «Передать»). Переключатель вида, плюс, корзина и листание
+             стоят ВСЕГДА; ненужное притухает (решение пользователя): на единственном объекте
+             корзина и стрелки, на первом — «Первый»/«Предыдущий», на последнем —
+             «Следующий»/«Последний». Прежде корзина и листание появлялись лишь после плюса,
+             и окно с несколькими объектами выглядело иначе, чем с одним.
+             НА ПУСТОМ ЯРЛЫКЕ («Было» получения, «Станет» передачи) панели нет (решение
+             пользователя, 23.09.2026): переключать и листать там нечего. -->
+        <StackPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center"
+                    HorizontalAlignment="Left" Margin="0,10,0,0"
+                    Visibility="{Binding ShowObjectToolbar, Converter={StaticResource BoolToVis}}">
+            <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
+                          IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                          ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+
+            <!-- ЕЩЁ ОДИН ОБЪЕКТ — плюс. Одолжить или получить две вещи разом дело обычное,
+                 и повторять ради второй всю операцию незачем (решение пользователя). -->
+            <Button Style="{StaticResource IconButton}" Command="{Binding AddRecordCommand}"
+                    Margin="0,0,16,0" ToolTip="{views:Loc Добавить ещё один объект}">
+                <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M11,5 H13 V11 H19 V13 H13 V19 H11 V13 H5 V11 H11 Z" /></Canvas></Viewbox>
+            </Button>
+
+            <!-- ВЫБРОСИТЬ ТЕКУЩИЙ ОБЪЕКТ — та же корзина, что в «Изменить», «Добавить» и
+                 «Актуализировать». На последнем объекте притухает: выбросить его значило бы
+                 остаться без операции, а для отказа есть «Назад». -->
+            <Button Style="{StaticResource IconButton}" Command="{Binding DropRecordCommand}"
+                    IsEnabled="{Binding CanDropRecord}" Margin="0,0,16,0"
+                    ToolTip="{views:Loc Убрать объект из операции}">
+                <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M6,19 C6,20.1 6.9,21 8,21 H16 C17.1,21 18,20.1 18,19 V7 H6 Z M19,4 H15.5 L14.5,3 H9.5 L8.5,4 H5 V6 H19 Z" /></Canvas></Viewbox>
+            </Button>
+
+            <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}"
+                    ToolTip="{views:Loc Первый}">
+                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding PrevRecordCommand}"
+                    ToolTip="{views:Loc Предыдущий}">
+                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+            </Button>
+
+            <!-- Счётчик объектов: при нескольких объектах в режиме «Форма» его ободок коротко
+                 мигает зелёным (ObjectCountBlink) — как в «Изменить» и «Передать». Кисть
+                 ободка — своя, НЕ замороженная. -->
+            <Border CornerRadius="3" Margin="10,0" Padding="5,1" VerticalAlignment="Center">
+                <Border.Background>
+                    <SolidColorBrush Color="Transparent" />
+                </Border.Background>
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Value="True" />
+                                    <Condition Binding="{Binding HighlightObjectCount}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
+                                    <BeginStoryboard Storyboard="{StaticResource ObjectCountBlink}" />
+                                </MultiDataTrigger.EnterActions>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding PositionText}" ToolTip="{views:Loc Текущая запись/Всего записей}"
+                           VerticalAlignment="Center" MinWidth="56" TextAlignment="Center" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </Border>
+
+            <Button Style="{StaticResource IconButton}" Command="{Binding NextRecordCommand}"
+                    ToolTip="{views:Loc Следующий}">
+                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding LastRecordCommand}"
+                    ToolTip="{views:Loc Последний}">
+                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M17,6 H19 V18 H17 Z M6,6 L6,18 L15,12 Z" /></Canvas></Viewbox>
+            </Button>
+        </StackPanel>
+        <Border Grid.Row="3" BorderBrush="#E0E0E0" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,10,0,0">
+            <TabControl Background="{DynamicResource App.Background}"
+                        Style="{StaticResource OpTabs}"
+                        SelectedIndex="{Binding ActiveOpTab, Mode=TwoWay}">
+                <TabItem Header="{Binding GiveOpHeader, Converter={StaticResource Loc}}">
+                    <DataGrid x:Name="GiveOpGrid" Margin="0,8,0,0" MaxHeight="200" Style="{StaticResource ManualFormGrid}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              ItemsSource="{Binding GiveOpFields}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="140"
+                                                ElementStyle="{StaticResource FieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                                    CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+                <TabItem Header="{Binding ReceiveOpHeader, Converter={StaticResource Loc}}"
+                         Visibility="{Binding ShowSecondOpSide, Converter={StaticResource BoolToVis}}">
+                    <DataGrid x:Name="ReceiveOpGrid" Margin="0,8,0,0" MaxHeight="200" Style="{StaticResource ManualFormGrid}"
+                              views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                              ItemsSource="{Binding ReceiveOpFields}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="140"
+                                                ElementStyle="{StaticResource FieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                                    CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
+            </TabControl>
+        </Border>
+        <!-- LastChildFill="False": кнопка действия стоит у ПРАВОГО края, а не занимает
+             остаток строки (замечено пользователем: «Предложить к передаче» уезжала влево). -->
+        <DockPanel Grid.Row="4" Margin="0,18,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Left" Click="OnCancel" />
+
+            <!-- ШИРИНА ПО НАДПИСИ, А НЕ ПОСТОЯННАЯ: надписей у этой кнопки много — «Обменяться»,
+                 «Передать», «Получить», «Взять в долг», «Дальше», «Обменять», «Предложить для
+                 обмена», — и длинная в 120 точек не влезала (замечено пользователем).
+                 MinWidth держит ряд ровным на коротких надписях. -->
+            <Button x:Name="OkButton" DockPanel.Dock="Right"
+                    Content="{Binding CommitText, Converter={StaticResource Loc}}"
+                    MinWidth="120" Padding="16,7"
+                    HorizontalAlignment="Right" IsDefault="True" Click="OnOk"
+                    Visibility="{Binding ShowCommit, Converter={StaticResource BoolToVis}}" />
+
+            <!-- «ОТКЛОНИТЬ» — только при рассмотрении документа контрагента (решение
+                 пользователя): второй ответ рядом с одобрением, левее его. -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc Отклонить}" MinWidth="120" Padding="16,7"
+                    Margin="0,0,12,0" HorizontalAlignment="Right" Click="OnReject"
+                    Visibility="{Binding ShowReject, Converter={StaticResource BoolToVis}}" />
+        </DockPanel>
+    </Grid>
+</UserControl>

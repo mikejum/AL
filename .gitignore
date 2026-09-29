@@ -1,0 +1,21 @@
+# Сборка
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# Резервные копии и мусор
+*.bak
+base.backup-*.accdb
+_откат/
+Rubbish/
+desktop.ini
+.megaignore
+
+# Журналы и настройки сеанса
+AL*.log
+Корреспонденция/
+
+# Служебная папка Claude Code (настройки сессий)
+.claude/

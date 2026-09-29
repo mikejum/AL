@@ -1,0 +1,300 @@
+﻿<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:vm="clr-namespace:AL.ViewModels"
+                    xmlns:views="clr-namespace:AL.Views">
+    <!--
+        СВЯЗЬ «МОДЕЛЬ ОКНА → САМО ОКНО»: по типу модели оболочка подбирает нужный UserControl.
+        Один шаблон на окно, и другого места у этой связи нет.
+
+        ⚠️ ВЫНЕСЕНО ИЗ App.xaml (03.09.2026) вместе с оформлением (Resources/Styles.xaml): файл
+        приложения разросся до 2 300 строк. Подключается ПОСЛЕДНИМ — шаблоны опираются на стили,
+        а не наоборот.
+    -->
+            <!-- Связь «view-модель раздела → его View».
+                 ContentControl в правой панели по типу VM подбирает нужный UserControl. -->
+            <DataTemplate DataType="{x:Type vm:OperationsViewModel}">
+                <views:OperationsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:OperationItemViewModel}">
+                <TextBlock Text="{Binding Title}" FontSize="15" Opacity="0.6"
+                           VerticalAlignment="Center" HorizontalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:AddOperationViewModel}">
+                <views:AddOperationView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:CurrentObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Все объекты» — тот же вид, что и «Текущие объекты» (подкласс VM). -->
+            <DataTemplate DataType="{x:Type vm:AllObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:CurrentOperationsViewModel}">
+                <views:CurrentOperationsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ReportsViewModel}">
+                <views:ReportsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
+                <views:SettingsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:DefaultsViewModel}">
+                <views:DefaultsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:SystemParametersViewModel}">
+                <views:SystemParametersView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PhaseFieldsViewModel}">
+                <views:PhaseFieldsView />
+            </DataTemplate>
+            <!-- Первая страница справочника: дерево связанных таблиц -->
+            <DataTemplate DataType="{x:Type vm:ReferenceNavViewModel}">
+                <views:ReferenceNavView />
+            </DataTemplate>
+            <!-- Первая страница «Справочника фаз»: две вкладки-дерева (приход/расход) -->
+            <DataTemplate DataType="{x:Type vm:PhaseStructureViewModel}">
+                <views:PhaseStructureView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:OperationFieldsViewModel}">
+                <views:OperationFieldsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:FutureObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Операции → Актуализировать»: тот же список объектов -->
+            <DataTemplate DataType="{x:Type vm:ActualizeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Встроенное окно «Актуализировать объект» -->
+            <DataTemplate DataType="{x:Type vm:ActualizeOperationViewModel}">
+                <views:ActualizeOperationView />
+            </DataTemplate>
+            <!-- Встроенное окно «Актуализировать плановое удаление» (Было/Станет) -->
+            <DataTemplate DataType="{x:Type vm:ActualizeDeleteViewModel}">
+                <views:ActualizeDeleteView />
+            </DataTemplate>
+            <!-- «Удалить» — ручной ввод (плановое выбытие ещё не существующего объекта) -->
+            <DataTemplate DataType="{x:Type vm:ManualDepartureViewModel}">
+                <views:ManualDepartureView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ManualExchangeViewModel}">
+                <views:ManualExchangeView />
+            </DataTemplate>
+            <!-- «Операции → Соединить»: тот же список объектов (с мультивыбором) -->
+            <DataTemplate DataType="{x:Type vm:MergeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Обменять»: экран передачи, экран получения (со строкой контрагента)
+                 и встроенное окно самой операции -->
+            <DataTemplate DataType="{x:Type vm:ExchangeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ExchangeReceiveViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ExchangeOperationViewModel}">
+                <views:ExchangeOperationView />
+            </DataTemplate>
+            <!-- «Одолжить» (13): второе окно наследует окно «Обменять» (три таблицы:
+                 Было/Станет + свойства «Передача»/«Возврат»), поэтому и представление то же. -->
+            <DataTemplate DataType="{x:Type vm:LendOperationViewModel}">
+                <views:ExchangeOperationView />
+            </DataTemplate>
+            <!-- «Исправить»: экран выбора операции и окно исправления -->
+            <DataTemplate DataType="{x:Type vm:FixOperationsViewModel}">
+                <views:CurrentOperationsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:CorrectOperationViewModel}">
+                <views:CorrectOperationView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:UndoOperationsViewModel}">
+                <views:CurrentOperationsView />
+            </DataTemplate>
+            <!-- Документы сделок: «19. Принять решение» и «Архив документов» — одна разметка. -->
+            <DataTemplate DataType="{x:Type vm:DealListViewModel}">
+                <views:DealListView />
+            </DataTemplate>
+            <!-- «Настроить связь»: своё окно, открывается значком в справочнике субъектов -->
+            <DataTemplate DataType="{x:Type vm:CorrespondenceViewModel}">
+                <views:CorrespondenceView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:UndoOperationViewModel}">
+                <views:UndoOperationView />
+            </DataTemplate>
+            <!-- «История объекта»: экран выбора и окно с деревом происхождения -->
+            <DataTemplate DataType="{x:Type vm:ObjectHistoryViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ObjectHistoryTreeViewModel}">
+                <views:ObjectHistoryTreeView />
+            </DataTemplate>
+            <!-- «Комплектность»: экран выбора и окно отчёта -->
+            <DataTemplate DataType="{x:Type vm:ComplectObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Вещественный состав»: выбор объекта — тот же экран списка, что и везде -->
+            <DataTemplate DataType="{x:Type vm:MaterialObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+
+            <!-- «Вещественный состав»: окно результата -->
+            <DataTemplate DataType="{x:Type vm:MaterialCompositionViewModel}">
+                <views:MaterialCompositionView />
+            </DataTemplate>
+
+            <!-- «Поставщики объекта»: окно результата (от кого объект получен) -->
+            <DataTemplate DataType="{x:Type vm:ObjectSuppliersViewModel}">
+                <views:ObjectSuppliersView />
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type vm:ComplectViewModel}">
+                <views:ComplectView />
+            </DataTemplate>
+            <!-- Встроенное окно «Соединить» -->
+            <DataTemplate DataType="{x:Type vm:MergeOperationViewModel}">
+                <views:MergeOperationView />
+            </DataTemplate>
+            <!-- «Операции → Смешать»: тот же список объектов (с мультивыбором) -->
+            <DataTemplate DataType="{x:Type vm:MixObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Операции → Удалить»: тот же список объектов (с мультивыбором) -->
+            <DataTemplate DataType="{x:Type vm:DeleteObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Операции → Разрезать»: тот же список объектов -->
+            <DataTemplate DataType="{x:Type vm:SplitObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Операции → Разделить» (4): пока повторяет «Разрезать» -->
+            <DataTemplate DataType="{x:Type vm:DivideObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Встроенное окно «Расплавить»: общая разметка «Было»/«Стало» -->
+            <DataTemplate DataType="{x:Type vm:RemeltOperationViewModel}">
+                <views:ModifyOperationView />
+            </DataTemplate>
+            <!-- «Операции → Передать» (11): пока повторяет «Обменять» -->
+            <DataTemplate DataType="{x:Type vm:TransferObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Операции → Одолжить» (13): первое окно повторяет «Передать» -->
+            <DataTemplate DataType="{x:Type vm:LendObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Отчёты → Остатки-обороты»: окно настройки -->
+            <DataTemplate DataType="{x:Type vm:BalanceReportSetupViewModel}">
+                <views:BalanceReportSetupView />
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type vm:SavedReportsViewModel}">
+                <views:SavedReportsView />
+            </DataTemplate>
+            <!-- Окно выбора субъектов для отчёта -->
+            <DataTemplate DataType="{x:Type vm:SubjectPickViewModel}">
+                <views:SubjectPickView />
+            </DataTemplate>
+            <!-- Окно отчёта «Остатки-обороты» -->
+            <DataTemplate DataType="{x:Type vm:BalanceReportViewModel}">
+                <views:BalanceReportView />
+            </DataTemplate>
+            <!-- «Операции → Разобрать»: тот же список объектов (только составные) -->
+            <DataTemplate DataType="{x:Type vm:DisassembleObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Второе окно «Разобрать»: комплектность с окошком выбора частей -->
+            <DataTemplate DataType="{x:Type vm:DisassemblePartsViewModel}">
+                <views:ComplectView />
+            </DataTemplate>
+            <!-- Третье окно «Разобрать»: общая разметка «Было»/«Стало» -->
+            <DataTemplate DataType="{x:Type vm:DisassembleOperationViewModel}">
+                <views:ModifyOperationView />
+            </DataTemplate>
+            <!-- Встроенное окно «Разделить» -->
+            <DataTemplate DataType="{x:Type vm:SplitOperationViewModel}">
+                <views:SplitOperationView />
+            </DataTemplate>
+            <!-- «Операции → Разложить»: тот же список объектов -->
+            <DataTemplate DataType="{x:Type vm:DecomposeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Встроенное окно «Разложить» -->
+            <!-- «Разложить», второе окно: выбор веществ -->
+            <DataTemplate DataType="{x:Type vm:DecomposeSelectViewModel}">
+                <views:DecomposeSelectView />
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type vm:DecomposeOperationViewModel}">
+                <views:DecomposeOperationView />
+            </DataTemplate>
+            <!-- «Операции → Изменить»: тот же список объектов (с мультивыбором) -->
+            <DataTemplate DataType="{x:Type vm:ModifyObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Встроенное окно «Изменить» -->
+            <DataTemplate DataType="{x:Type vm:ModifyOperationViewModel}">
+                <views:ModifyOperationView />
+            </DataTemplate>
+            <!-- «Операции → Рабочее время»: тот же список объектов (с мультивыбором) -->
+            <DataTemplate DataType="{x:Type vm:WorkTimeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Встроенное окно «Рабочее время»: три ярлыка (Было / Работа выполнена / Станет) -->
+            <DataTemplate DataType="{x:Type vm:WorkTimeOperationViewModel}">
+                <views:WorkTimeOperationView />
+            </DataTemplate>
+            <!-- Встроенное окно «Удалить» -->
+            <DataTemplate DataType="{x:Type vm:DeleteOperationViewModel}">
+                <views:DeleteOperationView />
+            </DataTemplate>
+            <!-- Браузер объектов в «Расшифровке» использует тот же экран -->
+            <DataTemplate DataType="{x:Type vm:BreakdownObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+
+            <!-- «Детализация операции». Из «Текущих операций» окно собирается в самом экране
+                 (ему нужен список соседних операций для кнопок ◄ ►), а из смотровых отчётов
+                 («История», «Составные части», «Вещественный состав») его показывает кнопка
+                 «Показать операцию» — одной моделью, без разметки. Шаблон нужен именно для
+                 этого случая. -->
+            <DataTemplate DataType="{x:Type vm:CorrectionDetailViewModel}">
+                <views:CorrectionDetailView />
+            </DataTemplate>
+
+            <!-- Справочники используют один экран ReferenceTableView.
+                 Шаблон для БАЗОВОЙ модели нужен дополнительным справочникам: они
+                 показываются той же моделью, без своего наследника. Без него окно
+                 открывалось пустым — WPF нечего рисовать. -->
+            <!-- Страница помощи: только текст -->
+            <!-- СТАРТОВАЯ СТРАНИЦА «О программе» — обычная глава Помощи, показанная тем же
+                 приёмом, что и страницы разделов: текст берётся из каталога (то есть из
+                 документа пользователя), и ссылки «См. также» на ней работают. Прежде текст
+                 был вписан в модель отдельно и расходился с документом при каждой его правке. -->
+            <DataTemplate DataType="{x:Type vm:HelpPageViewModel}">
+                <views:HelpLandingView Topic="О программе" />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ReferenceTableViewModel}">
+                <views:ReferenceTableView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:SubjectsViewModel}">
+                <views:ReferenceTableView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ObjectsRefViewModel}">
+                <views:ReferenceTableView />
+            </DataTemplate>
+            <!-- Журнал цен («Архив цен», кнопка из справочника объектов) — то же окно
+                 справочника. Шаблон нужен отдельный: WPF подбирает его по ТОЧНОМУ типу модели,
+                 наследник шаблон базовой модели не подхватывает. -->
+            <DataTemplate DataType="{x:Type vm:PriceArchiveViewModel}">
+                <views:ReferenceTableView />
+            </DataTemplate>
+            <!-- Индивидуальные настройки контрагента — окно из справочника субъектов. -->
+            <DataTemplate DataType="{x:Type vm:SubjectSettingsViewModel}">
+                <views:SubjectSettingsView />
+            </DataTemplate>
+            <!-- Папки корреспонденции — окно из «Корреспонденции» (значок после «Обновить»). -->
+            <DataTemplate DataType="{x:Type vm:MailFoldersViewModel}">
+                <views:MailFoldersView />
+            </DataTemplate>
+</ResourceDictionary>

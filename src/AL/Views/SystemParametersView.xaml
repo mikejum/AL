@@ -1,0 +1,381 @@
+﻿<UserControl x:Class="AL.Views.SystemParametersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:SystemParametersViewModel}">
+    <!-- Прокрутка: параметров стало больше, и на невысоком окне нижние (очистка базы,
+         дата-время) иначе не помещались. По горизонтали прокрутка не нужна. -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                  Padding="0,0,4,8">
+    <StackPanel Margin="4,8,20,0">
+
+        <!-- Предупреждение под заголовком: параметры здесь меняют поведение всей
+             программы, и случайная правка обходится дорого. Крупнее и бледно-жёлтым
+             (#FFEB9E — цвет значка помощи), чтобы заметнее. -->
+        <TextBlock Text="{views:Loc 'Не пользуйтесь настройками, если не понимаете их смысла!'}"
+                   TextWrapping="Wrap" MaxWidth="820" FontSize="17" FontWeight="SemiBold"
+                   HorizontalAlignment="Left"
+                   Foreground="#FFEB9E" Margin="0,0,0,14" />
+        <CheckBox IsChecked="{Binding AppState.ShowServiceRecords, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Показывать служебные операции в таблицах (Ctrl+Shift+S)}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- ЦЕНА АВТОМАТИЧЕСКИ. Система выводит цену нового названия из стоимости входов
+             операции (сборка, сплавление, обмен за деньги и прочее) — но только там, где
+             это вообще возможно: все входы должны иметь известную цену. Снятый флажок
+             отключает вывод целиком: цены появляются в базе только оттуда, куда их вписал
+             пользователь. -->
+        <CheckBox IsChecked="{Binding AppState.AutoPrice, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Высчитывать цену автоматически (если это возможно)}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- КОЭФФИЦИЕНТЫ ПЕРЕВОДА АВТОМАТИЧЕСКИ (решение пользователя, 19.09.2026): новые «К→М»/«М→К»,
+             определённые «Собрать», «Сплавить» и «Изменить», пишутся в справочник без вопроса;
+             снят флажок — не пишутся вовсе. -->
+        <CheckBox IsChecked="{Binding AppState.AutoFactors, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Высчитывать коэффициенты перевода автоматически (если возможно)}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- СЧИТАТЬ КОЭФФИЦИЕНТЫ ПЕРЕВОДА — перенесено из первого окна «Остатков и оборотов»
+             (решение пользователя, 19.09.2026). Снят — отчёт берёт «Количество» и «Массу» такими,
+             какие в базе. Момент коэффициентов — тот же выбор и для долей в «Вещественном
+             составе» и «Поставщиках объекта». -->
+        <CheckBox IsChecked="{Binding AppState.UseFactors, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Считать коэффициенты перевода}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+        <StackPanel Margin="26,8,0,0" IsEnabled="{Binding AppState.UseFactors}">
+            <RadioButton GroupName="FactorMoment" FontSize="15" VerticalContentAlignment="Center"
+                         IsChecked="{Binding AppState.FactorAtPeriodEnd,
+                                             Converter={StaticResource InverseBool}, Mode=TwoWay}">
+                <TextBlock Text="{views:Loc на текущий момент (современные)}"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </RadioButton>
+            <RadioButton GroupName="FactorMoment" FontSize="15" VerticalContentAlignment="Center"
+                         Margin="0,6,0,0"
+                         IsChecked="{Binding AppState.FactorAtPeriodEnd, Mode=TwoWay}">
+                <TextBlock Text="{views:Loc на конец отчётного периода (исторические)}"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </RadioButton>
+        </StackPanel>
+
+        <!-- РАБОЧЕЕ ВРЕМЯ В ТАБЛИЦАХ. Труд, вложенный в объект, Система считает всегда — но
+             показывать его нужно не всякому хозяйству. Флажок решает два вопроса разом:
+             выводить ли столбец «Рв» в таблицах объектов и можно ли править это поле в
+             «Изменить». Операции «Добавить» и «Рабочее время» от флажка не зависят. -->
+        <CheckBox IsChecked="{Binding AppState.ShowWorkTime, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Показывать в таблицах поле Рабочего времени (Ctrl+Shift+W)}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- РЕЗЕРВИРОВАНИЕ (решение пользователя, 17.09.2026): порядок тяжеловесный, поэтому
+             включается отдельно; по умолчанию выключено. Выключено — резерв не ставится нигде,
+             поле «Рз» скрыто. -->
+        <CheckBox IsChecked="{Binding AppState.ReserveEnabled, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Включить резервирование}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- «ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ» ПЕРЕЕХАЛА в первое окно «Остатков и оборотов»,
+             под «Вычислять стоимость с учётом потраченного рабочего времени» (решение
+             пользователя, 16.09.2026): пользуется ею только этот отчёт, там ей и место. -->
+
+        <!-- ОСНОВНАЯ ВАЛЮТА ЗДЕСЬ БОЛЬШЕ НЕ ЗАДАЁТСЯ. Настройка валюты была разбросана по
+             разным окнам; теперь она одна и стои́т там, где лежат сами валюты, — внизу панели
+             «Словарь» в дереве справочника объектов (см. ReferenceNavView). Логика смены
+             (курс, вопрос о пересчёте цен, дозапись в словарь) осталась в этой модели:
+             SystemParametersViewModel.MainCurrency, — дерево привязывается к ней. -->
+
+        <!-- Значки «неосновных типов» в столбцах: у полей Сч, Вщ, Пл, Тип есть значение
+             по умолчанию (элементарный, простой, неплановый, операция пользователя).
+             СЕКЦИЯ СКРЫТА (по просьбе): значки этих типов показываются ВСЕГДА. Разметку и
+             чекбоксы НЕ удаляем — Visibility="Collapsed" на обёртке; чтобы вернуть управление,
+             снять Collapsed и восстановить чтение настроек в AppState. -->
+        <StackPanel Visibility="Collapsed">
+        <TextBlock Text="{views:Loc Показывать значки объектов и операций (неосновные типы) в столбцах:}"
+                   FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620"
+                   HorizontalAlignment="Left"
+                   Margin="0,22,0,6" Foreground="{DynamicResource App.Foreground}" />
+
+        <!-- Сч = нет: элементарный объект (пустой кружок). -->
+        <CheckBox IsChecked="{Binding AppState.ShowElementaryIcon, Mode=TwoWay}"
+                  FontSize="15" Margin="0,8,0,0" VerticalContentAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{views:Loc элементарные объекты (Сч}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Border Width="18" Height="18" Margin="5,0,2,0" Background="White"
+                        BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="2"
+                        VerticalAlignment="Center">
+                    <Grid Width="13" Height="13">
+                        <Ellipse Stroke="#555555" StrokeThickness="1.5" Fill="White" />
+                    </Grid>
+                </Border>
+                <TextBlock Text=")" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </StackPanel>
+        </CheckBox>
+
+        <!-- Вщ = нет: простой объект (серый кружок). -->
+        <CheckBox IsChecked="{Binding AppState.ShowSimpleIcon, Mode=TwoWay}"
+                  FontSize="15" Margin="0,8,0,0" VerticalContentAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{views:Loc простые объекты (Вщ}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Border Width="18" Height="18" Margin="5,0,2,0" Background="White"
+                        BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="2"
+                        VerticalAlignment="Center">
+                    <Grid Width="13" Height="13">
+                        <Ellipse Fill="#999999" Stroke="#555555" StrokeThickness="1" />
+                    </Grid>
+                </Border>
+                <TextBlock Text=")" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </StackPanel>
+        </CheckBox>
+
+        <!-- Пл = нет: неплановый объект/операция (пустой круг с серой точкой). -->
+        <CheckBox IsChecked="{Binding AppState.ShowNonPlannedIcon, Mode=TwoWay}"
+                  FontSize="15" Margin="0,8,0,0" VerticalContentAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{views:Loc фактические (неплановые) объекты и операции (Пл}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Border Width="18" Height="18" Margin="5,0,2,0" Background="White"
+                        BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="2"
+                        VerticalAlignment="Center">
+                    <Grid Width="13" Height="13">
+                        <Ellipse Stroke="#999999" StrokeThickness="1.5" Fill="Transparent" />
+                        <Ellipse Width="4" Height="4" Fill="#999999"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+                <TextBlock Text=")" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </StackPanel>
+        </CheckBox>
+
+        <!-- Тип = пользователь (Создание = 0): значок «человек». Только у операций. -->
+        <CheckBox IsChecked="{Binding AppState.ShowUserTypeIcon, Mode=TwoWay}"
+                  FontSize="15" Margin="0,8,0,0" VerticalContentAlignment="Center">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="{views:Loc операции пользователя (Тип}" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Border Width="18" Height="18" Margin="5,0,2,0" Background="White"
+                        BorderBrush="#BBBBBB" BorderThickness="1" CornerRadius="2"
+                        VerticalAlignment="Center">
+                    <Grid Width="14" Height="14">
+                        <Path Stretch="Uniform" Fill="#555555"
+                              Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                    </Grid>
+                </Border>
+                <TextBlock Text=")" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </StackPanel>
+        </CheckBox>
+        </StackPanel>
+        <!-- /скрытая секция значков «неосновных типов» -->
+
+        <!-- «Строить Остатки-обороты по» (объектам в наличии / плановым) отсюда УБРАН:
+             мир теперь задаётся фильтром «Плановый» в самой настройке отчёта (иконочные
+             фильтры панели операций) и сохраняется в пользовательском отчёте. -->
+
+        <!-- До какого уровня разворачивать «Историю объекта» и «Вложенность».
+             Глубже дерево не строится: цепочка может быть длинной, а разворачивать
+             её целиком нужно редко. -->
+        <StackPanel Orientation="Horizontal" Margin="0,20,0,0" VerticalAlignment="Center">
+            <TextBlock Text="{views:Loc Строить дерево до уровня}" FontSize="15" VerticalAlignment="Center"
+                       Foreground="{DynamicResource App.Foreground}" />
+            <ComboBox Width="70" Margin="10,0,0,0" FontSize="14" MaxDropDownHeight="260"
+                      VerticalContentAlignment="Center"
+                      ItemsSource="{Binding TreeDepths}"
+                      SelectedItem="{Binding AppState.TreeDepth, Mode=TwoWay}"
+                      ToolTip="{views:Loc Насколько глубоко разворачивать «Историю объекта» и «Вложенность» (1–50)}" />
+        </StackPanel>
+
+        <!-- МЕТОД ВЫБЫТИЯ МНОЖЕСТВЕННЫХ ОБЪЕКТОВ (решение пользователя): какие партии кучи берутся
+             при изъятии части — раньше поступившие (ФИФО) либо позже (ЛИФО). См. Lots. -->
+        <StackPanel Orientation="Horizontal" Margin="0,14,0,0" VerticalAlignment="Center">
+            <TextBlock Text="{views:Loc Метод выбытия множественных объектов}" FontSize="15" VerticalAlignment="Center"
+                       Foreground="{DynamicResource App.Foreground}" />
+            <ComboBox Width="90" Margin="10,0,0,0" FontSize="14"
+                      VerticalContentAlignment="Center"
+                      ItemsSource="{Binding WriteOffMethods}"
+                      SelectedItem="{Binding AppState.WriteOffMethod, Mode=TwoWay}"
+                      ToolTip="{views:Loc 'Какие партии кучи берутся при изъятии части: ФИФО – раньше поступившие, ЛИФО – позже'}">
+                <!-- ПОКАЗЫВАЕМ ПЕРЕВОД, ХРАНИМ СВОЁ: по-английски это FIFO/LIFO (термины оттуда
+                     и пришли), а в настройках остаётся «ФИФО»/«ЛИФО» — значение параметра
+                     от языка окна зависеть не должно (решение пользователя). -->
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Converter={StaticResource Loc}}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </StackPanel>
+
+        <!-- СОСТАВ МНОЖЕСТВЕННОГО ОБЪЕКТА (решение пользователя, 10.09.2026): куча из
+             нескольких штук может быть сложена из объектов разной структуры, и вопрос «из чего
+             это сделано» имеет два разных ответа. Который из них давать — выбирает
+             пользователь; «Историю объекта» это не касается. -->
+        <TextBlock Text="{views:Loc Вычислять Вещественный состав и Составные части для множественных объектов:}"
+                   FontSize="15" Margin="0,18,0,6" TextWrapping="Wrap" MaxWidth="620"
+                   HorizontalAlignment="Left"
+                   Foreground="{DynamicResource App.Foreground}" />
+
+        <RadioButton GroupName="CompositionScope" FontSize="15" VerticalContentAlignment="Center"
+                     IsChecked="{Binding AppState.CompositionForSingleUnit,
+                                         Converter={StaticResource InverseBool}, Mode=TwoWay}">
+            <TextBlock Text="{views:Loc для множественного объекта в целом}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </RadioButton>
+
+        <RadioButton GroupName="CompositionScope" FontSize="15" VerticalContentAlignment="Center"
+                     Margin="0,6,0,0"
+                     IsChecked="{Binding AppState.CompositionForSingleUnit, Mode=TwoWay}">
+            <TextBlock Text="{views:Loc 'для единичного объекта, выбранного указанным выше методом'}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </RadioButton>
+
+        <!-- Текущая дата-время: что программа считает «сейчас». От этого зависят
+             время операций по умолчанию, момент отбора текущих объектов и операций,
+             признак просроченного планового объекта. -->
+        <TextBlock Text="{views:Loc Текущий момент}" FontSize="15" FontWeight="SemiBold"
+                   Margin="0,26,0,8" Foreground="{DynamicResource App.Foreground}" />
+
+        <RadioButton GroupName="CurrentMoment" FontSize="15" VerticalContentAlignment="Center"
+                     IsChecked="{Binding AppState.UseSystemTime, Mode=TwoWay}">
+            <TextBlock Text="{views:Loc системный – по часам компьютера}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </RadioButton>
+
+        <RadioButton GroupName="CurrentMoment" FontSize="15" VerticalContentAlignment="Center"
+                     Margin="0,8,0,0"
+                     IsChecked="{Binding AppState.UseCustomTime, Mode=TwoWay}">
+            <TextBlock Text="{views:Loc произвольный – задаётся вручную}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </RadioButton>
+
+        <StackPanel Orientation="Horizontal" Margin="26,8,0,0">
+            <TextBox Width="170" Padding="6,4" FontSize="14" VerticalContentAlignment="Center"
+                     IsEnabled="{Binding AppState.UseCustomTime}"
+                     Text="{Binding AppState.CustomNowText, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" />
+            <TextBlock Text="{views:Loc дд-мм-гггг чч:мм}" VerticalAlignment="Center" Margin="10,0,0,0"
+                       Opacity="0.6" FontSize="13"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </StackPanel>
+
+        <!-- АВТОЗАГРУЗКА ВХОДЯЩЕЙ КОРРЕСПОНДЕНЦИИ (по умолчанию ДА, решение пользователя):
+             при входе в «Принять решение» входящие папки принимаются сами; кнопка
+             «Загрузить в Систему» в «Корреспонденции» при этом притушена.
+
+             СТОИ́Т НАД СИНХРОНИЗАЦИЕЙ (решение пользователя, 12.09.2026): обе настройки об
+             одном — о переписке с «чужими» контрагентами, и читаются они подряд. -->
+        <CheckBox IsChecked="{Binding AppState.AutoLoadMail, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,22,0,0">
+            <TextBlock Text="{views:Loc Загружать входящую корреспонденцию автоматически}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- СИНХРОНИЗАЦИЯ УЧЁТА С КОНТРАГЕНТАМИ (по умолчанию НЕТ). Включено — сделка с чужим
+             субъектом идёт через извещения: вещь не уходит, пока он не ответил, и обе базы
+             сходятся. Выключено — учёт ведётся только у себя: операции и номера те же, но
+             пишется одна наша половина (у передачи расход, у получения приход), а переписки
+             нет вовсе.
+             У отдельного контрагента настройка может быть своя — в справочнике субъектов.
+
+             ПЕРЕЕХАЛА СЮДА (решение пользователя, 10.09.2026), к правилам приёма: они имеют
+             смысл только при синхронизации — без переписки чужих документов не приходит вовсе.
+             Поэтому сперва она, а правила — под ней и притушены, пока галочка не стоит. -->
+        <CheckBox IsChecked="{Binding AppState.SyncWithCounterparties, Mode=TwoWay}"
+                  VerticalContentAlignment="Top" FontSize="15" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Синхронизировать учёт с «чужими» контрагентами}"
+                       TextWrapping="Wrap" MaxWidth="620"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </CheckBox>
+
+        <!-- ПРИСЛАННЫЙ ОБЪЕКТ С ДРУГИМИ СВОЙСТВАМИ. Правило единства одноимённых объектов —
+             наше, у контрагента оно своё: у него «Морковь» весовая, у нас штучная. Отказывать
+             в приёме из-за этого нельзя — накладная уже отправлена. -->
+        <StackPanel Margin="26,0,0,0" IsEnabled="{Binding AppState.SyncWithCounterparties}">
+            <TextBlock Text="{views:Loc 'При получении от контрагента объекта с другими свойствами:'}"
+                       FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620"
+                       HorizontalAlignment="Left"
+                       Margin="0,14,0,6" Foreground="{DynamicResource App.Foreground}" />
+
+            <RadioButton GroupName="ConflictingObjects" FontSize="15" VerticalContentAlignment="Center"
+                         Margin="0,4,0,0"
+                         IsChecked="{Binding AppState.RenameConflictingObjects, Mode=TwoWay,
+                                     Converter={StaticResource InverseBool}}">
+                <TextBlock Text="{views:Loc 'записывать за объектом наши свойства'}" TextWrapping="Wrap" MaxWidth="620"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </RadioButton>
+
+            <RadioButton GroupName="ConflictingObjects" FontSize="15" VerticalContentAlignment="Center"
+                         Margin="0,6,0,0"
+                         IsChecked="{Binding AppState.RenameConflictingObjects, Mode=TwoWay}">
+                <TextBlock Text="{views:Loc 'принимать объект под другим названием'}" TextWrapping="Wrap" MaxWidth="620"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </RadioButton>
+
+            <!-- СВОЙСТВА ИЗ ЧУЖИХ НАКЛАДНЫХ. По умолчанию НЕТ: состав свойств — дело хозяина базы,
+                 и накладная контрагента не должна молча заводить у него новые поля. Выключено —
+                 записываются только те свойства, которые в Системе уже есть; остальные
+                 пропускаются вместе со значениями. -->
+            <CheckBox IsChecked="{Binding AppState.CreatePacketFields, Mode=TwoWay}"
+                      Margin="0,14,0,0" FontSize="15" VerticalContentAlignment="Center">
+                <TextBlock Text="{views:Loc 'Создавать новые свойства, указанные в документах контрагентов'}"
+                           VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+            </CheckBox>
+        </StackPanel>
+
+        <!-- Две постоянные кнопки работы с базой — в одну строку, на одном уровне.
+             «Очистить базу» в широкой красной обводке: действие необратимо, и кнопка не должна
+             выглядеть как соседние. «Экспортировать базу в файл» сохраняет копию рабочей базы
+             (%LOCALAPPDATA%\AL, пересборкой не затрагивается) туда, куда укажет пользователь в
+             обычном окне сохранения. Начальная папка — папка проекта, а имя — base.accdb:
+             самый частый случай — положить копию поверх исходной базы, с которой программа
+             начинает на чистом месте. -->
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,24,0,0">
+            <Border BorderBrush="#D32F2F" BorderThickness="3" CornerRadius="4" Padding="4">
+                <Button Content="{views:Loc Очистить базу}" Command="{Binding ClearDatabaseCommand}"
+                        Padding="16,7"
+                        ToolTip="{views:Loc 'Полная очистка базы, за исключением служебных полей и значений (необратимо)'}" />
+            </Border>
+
+            <Button Content="{views:Loc Экспортировать базу в файл}" Click="OnExportDatabase"
+                    VerticalAlignment="Center" Margin="14,0,0,0" Padding="16,7"
+                    ToolTip="{views:Loc Экспорт базы в файл *.accdb (Access)}" />
+
+            <!-- ИМПОРТ БАЗЫ (решение пользователя, 19.09.2026): прежняя база переименовывается и
+                 остаётся в папке рабочей базы; после замены программа перезапускается. -->
+            <Button Content="{views:Loc Импортировать базу из файла}" Click="OnImportDatabase"
+                    VerticalAlignment="Center" Margin="14,0,0,0" Padding="16,7"
+                    ToolTip="{views:Loc Импорт базы из файла *.accdb (Access); прежняя база сохраняется под другим именем}" />
+        </StackPanel>
+    </StackPanel>
+    </ScrollViewer>
+</UserControl>

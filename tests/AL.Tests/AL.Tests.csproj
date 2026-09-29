@@ -1,0 +1,42 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- ТОТ ЖЕ ЦЕЛЕВОЙ НАБОР, ЧТО У ПРОГРАММЫ: тесты ссылаются на AL.exe как на библиотеку,
+         а он собран под net8.0-windows с WPF. Без UseWPF ссылка не соберётся. -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <IsPackable>false</IsPackable>
+    <!-- x64 ОБЯЗАТЕЛЬНО: провайдер Microsoft.ACE.OLEDB на этой машине 64-разрядный,
+         под x86 тесты падали бы на первом же обращении к базе. -->
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>AL.Tests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AL\AL.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ТЕСТЫ РАБОТАЮТ НА САМОМ ЭТАЛОНЕ (base.accdb в корне проекта), а не на своей копии
+         схемы: эталон — то, с чего начинает новый пользователь, и он же единственное место,
+         где живёт схема базы. Отстанет эталон от кода — тесты упадут первыми, а не человек
+         при первом запуске (именно так и вскрылись недостающие «К→М»/«М→К»).
+
+         Рабочая база пользователя не участвует вовсе: каждый тест берёт СВОЮ копию эталона
+         во временную папку и стирает из неё данные. -->
+    <None Include="..\..\base.accdb">
+      <Link>base.test.accdb</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

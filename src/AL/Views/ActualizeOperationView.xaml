@@ -1,0 +1,250 @@
+<UserControl x:Class="AL.Views.ActualizeOperationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:local="clr-namespace:AL.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:views="clr-namespace:AL.Views"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:ActualizeOperationViewModel}"
+             Background="{DynamicResource App.Background}">
+    <UserControl.Resources>
+
+        <!-- Столбец названий полей: жирный малиновый; на выделенной активной строке — белый. -->
+
+        <Style x:Key="FieldValueCell" TargetType="TextBlock">
+            <Setter Property="Padding" Value="8,0,8,0" />
+        </Style>
+
+        <!-- Ячейка «Значение»: обычный текст либо значок «Пл» (по IconKind). -->
+        <DataTemplate x:Key="FormValueText">
+            <TextBlock Text="{Binding Value}" Padding="8,0,8,0" VerticalAlignment="Center"
+                       Foreground="{Binding Value, Converter={StaticResource NegToRed}}" />
+        </DataTemplate>
+        <!-- СВОЕГО значка «Пл» у этого окна больше НЕТ: он знал только коды 1 и 2
+             (обязательство), а окно теперь считает разряд общим правилом и даёт ещё
+             3 и 4 (плановый не обязательство). Значок берётся общий, из App.xaml, —
+             он знает все четыре кода, и «Пл» во всех окнах Системы выглядит одинаково.
+             Селектор шаблонов ищет ключ вверх по дереву, до ресурсов приложения. -->
+
+        <local:FormValueTemplateSelector x:Key="FormValueSelector" />
+
+        <!-- ПАНЕЛЬ НАВИГАЦИИ ПО ОБЪЕКТАМ — общий образец окон операций («Изменить»,
+             «Удалить», «Обмен»): стои́т ПОД ВЕРХНЕЙ ТАБЛИЦЕЙ и прижата ВЛЕВО. Прежде она
+             стояла в нижнем ряду, рядом с «Актуализировать», и рядом с высокими кнопками
+             значки казались мельче обычного (замечено пользователем).
+
+             Разметка одна на оба ярлыка, а команды принадлежат окну, не стороне: содержимое
+             ContentControl берётся у самого окна (см. ниже), и внутри шаблона привязки
+             обычные.
+
+             ПЕРЕКЛЮЧАТЕЛЬ ВИДА ВИДЕН ВСЕГДА, а листание и корзина — только при нескольких
+             объектах: на одном листать нечего и выбрасывать нечего, а вид переключают и там.
+             Оттого панель и не прячется целиком. -->
+        <DataTemplate x:Key="NavBar">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                <!-- ПЕРЕКЛЮЧАТЕЛЬ «ТАБЛИЦА/ФОРМА» — первым в панели, как во всех окнах
+                     операций. Вид общий на оба ярлыка: операция одна. -->
+                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
+                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                              ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+
+                <!-- ЛИСТАНИЕ И КОРЗИНА — только при нескольких объектах. -->
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding HasManyObjects, Converter={StaticResource BoolToVis}}">
+                <!-- ВЫБРОСИТЬ ТЕКУЩИЙ ОБЪЕКТ ИЗ ОПЕРАЦИИ — корзина, та же, что в «Изменить»
+                     и «Добавить» (решение пользователя). На последнем объекте притухает:
+                     выбросить его значило бы остаться без операции, а для отказа есть «Назад».
+                     Вместе с последним объектом скрывается и вся панель. -->
+                <Button Style="{StaticResource IconButton}" Command="{Binding DropRowCommand}"
+                        IsEnabled="{Binding CanDropRow}" Margin="0,0,16,0"
+                        ToolTip="{views:Loc Убрать объект из операции}">
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,19 C6,20.1 6.9,21 8,21 H16 C17.1,21 18,20.1 18,19 V7 H6 Z M19,4 H15.5 L14.5,3 H9.5 L8.5,4 H5 V6 H19 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRowCommand}" ToolTip="{views:Loc Первый}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRowCommand}" ToolTip="{views:Loc Предыдущий}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Border CornerRadius="3" Margin="10,0" Padding="5,1" VerticalAlignment="Center">
+                    <Border.Background>
+                        <SolidColorBrush Color="Transparent" />
+                    </Border.Background>
+                    <TextBlock Text="{Binding RowPosition}" ToolTip="{views:Loc Текущая запись/Всего записей}"
+                               VerticalAlignment="Center" MinWidth="56" TextAlignment="Center" FontWeight="SemiBold"
+                               Foreground="{DynamicResource App.Foreground}" />
+                </Border>
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRowCommand}" ToolTip="{views:Loc Следующий}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRowCommand}" ToolTip="{views:Loc Последний}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+                </StackPanel>
+            </StackPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок встроенного окна -->
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <!-- Значок помощи: один элемент на все окна, своя страница у каждого. -->
+        <views:HelpButton Grid.Row="0" Topic="Актуализировать" />
+
+
+
+        <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
+             Делает ровно то же, что кнопка «Назад» внизу, и тем же путём: своего ухода из окна
+             значок не заводит. -->
+        <Button Grid.Row="0" Style="{StaticResource IconButton}"
+                Width="28" Height="28" Padding="0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
+                Click="OnCancel" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+            <Viewbox Width="22" Height="22">
+                <Canvas Width="24" Height="24">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="2.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 13,6 A 8,8 0 1 1 5,14" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                </Canvas>
+            </Viewbox>
+        </Button>
+        <!-- Ярлыки «По расходу» / «По приходу» -->
+        <TabControl x:Name="Tabs" Grid.Row="1"
+                    ItemsSource="{Binding Sides}"
+                    SelectedItem="{Binding ActiveSide, Mode=TwoWay}"
+                    Background="{DynamicResource App.Background}">
+            <TabControl.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding Header, Converter={StaticResource Loc}}" Padding="6,2" VerticalAlignment="Center" FontWeight="Bold" />
+                </DataTemplate>
+            </TabControl.ItemTemplate>
+            <TabControl.ContentTemplate>
+                <DataTemplate>
+                    <Grid Margin="0,8,0,0">
+                        <Grid.RowDefinitions>
+                            <!-- Объект тянется до упора вниз; панель навигации и свойства
+                                 прижаты к низу и обрезаны по своим полям — как в остальных окнах. -->
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                            <!-- ВИД «ТАБЛИЦА»: объекты строками, поля столбцами. Столбцы
+                                 собираются из самих полей (см. FieldTable): у каждого
+                                 справочника они свои, постоянного набора тут нет.
+                                 Ячейки берут ТЕ ЖЕ шаблоны, что и форма, — значки, списки
+                                 и календарь ведут себя одинаково в обоих видах. -->
+                            <DataGrid Grid.Row="0"
+                                      views:FieldTable.Fields="{Binding ObjectFields}"
+                                      Visibility="{Binding ShowsTable, Converter={StaticResource BoolToVis}}"
+                                      ItemsSource="{Binding Rows}"
+                                      SelectedIndex="{Binding DataContext.CurrentIndex,
+                                                     RelativeSource={RelativeSource AncestorType=UserControl},
+                                                     Mode=TwoWay}"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="{Binding ObjectReadOnly}"
+                                      views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                                      views:EditFlow.BeforeSide="{Binding BeforeSide}"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                                      HeadersVisibility="Column" GridLinesVisibility="All"
+                                      VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                                      FontSize="14" RowHeaderWidth="0"
+                                      ColumnHeaderStyle="{StaticResource GridEditorHeader}" />
+
+                            <!-- ВИД «ФОРМА»: поля текущего объекта сверху вниз. -->
+                            <DataGrid Grid.Row="0" ItemsSource="{Binding ObjectFields}"
+                                      Visibility="{Binding ShowsForm, Converter={StaticResource BoolToVis}}"
+                                      AutoGenerateColumns="False"
+                                      IsReadOnly="{Binding ObjectReadOnly}"
+                                      views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                                      views:EditFlow.Primary="True"
+                                      views:EditFlow.BeforeSide="{Binding BeforeSide}"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                                      HeadersVisibility="Column" GridLinesVisibility="All"
+                                      VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                                      FontSize="14" RowHeaderWidth="0"
+                                      ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                        IsReadOnly="True" Width="Auto" MinWidth="80"
+                                                        ElementStyle="{StaticResource FieldNameCell}" />
+                                    <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="80"
+                                                            CellTemplateSelector="{StaticResource FormValueSelector}"
+                                        CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+
+
+                            <!-- НАВИГАЦИЯ ПО ОБЪЕКТАМ — под верхней таблицей и слева, как в
+                                 прочих окнах операций. Переключатель вида стои́т в ней всегда,
+                                 листание и корзина — только при нескольких объектах.
+                                 Содержимое берётся у ОКНА, а не у стороны: ярлык показывает
+                                 сторону, команды же принадлежат окну (см. шаблон NavBar). -->
+                            <DockPanel Grid.Row="1" Margin="0,10,0,0" LastChildFill="False">
+                                <ContentControl DockPanel.Dock="Left"
+                                                Content="{Binding DataContext, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                ContentTemplate="{StaticResource NavBar}" />
+                            </DockPanel>
+                            <!-- Нижняя таблица стороны: время операции, комментарий,
+                                 свойства фазы (по приходу) и операции. По расходу —
+                                 только просмотр; по приходу — редактируется. -->
+                            <DataGrid Grid.Row="2" MaxHeight="260" Margin="0,12,0,0"
+                                      ItemsSource="{Binding BottomFields}"
+                                      IsReadOnly="{Binding BottomReadOnly}"
+                                      AutoGenerateColumns="False"
+                                      views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                                      HeadersVisibility="Column" GridLinesVisibility="All"
+                                      VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                                      FontSize="14" RowHeaderWidth="0">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                        IsReadOnly="True" Width="Auto" MinWidth="80"
+                                                        ElementStyle="{StaticResource FieldNameCell}" />
+                                    <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="80"
+                                                            CellTemplateSelector="{StaticResource FormValueSelector}"
+                                        CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                    </Grid>
+                </DataTemplate>
+            </TabControl.ContentTemplate>
+        </TabControl>
+
+        <!-- Нижний ряд: «Назад» прижата влево, «Актуализировать» — вправо. Навигация по
+             объектам сюда больше не входит: её место — под верхней таблицей (см. NavBar). -->
+        <DockPanel Grid.Row="2" Margin="0,18,0,0" LastChildFill="False">
+            <!-- «Назад» возвращает в окно выбора, операцию она не отменяет. -->
+            <Button x:Name="BackButton" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    Click="OnCancel" PreviewKeyDown="OnBackKeyDown" />
+
+            <Button x:Name="OkButton" DockPanel.Dock="Right" Content="{views:Loc Актуализировать}"
+                    Width="120" Padding="0,7" IsDefault="True" Click="OnOk" PreviewKeyDown="OnOkKeyDown" />
+        </DockPanel>
+    </Grid>
+</UserControl>

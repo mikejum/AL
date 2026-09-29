@@ -1,0 +1,28 @@
+﻿<Application x:Class="AL.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:views="clr-namespace:AL.Views">
+    <Application.Resources>
+        <!--
+            ⚠️ ОБЩИЕ РЕСУРСЫ ЖИВУТ В ТРЁХ СЛОВАРЯХ (03.09.2026). Прежде всё лежало здесь, и файл
+            приложения разросся до 2 300 строк: 48 стилей и 115 шаблонов в одной куче, найти в
+            которой что-либо стало нельзя. Деление по смыслу, а не по размеру:
+
+              Theme.xaml     — цвета и кисти темы, оформление окна;
+              Styles.xaml    — стили таблиц, кнопок и полей, раскадровки, преобразователи;
+              Templates.xaml — связь «модель окна → само окно».
+
+            ПОРЯДОК ПОДКЛЮЧЕНИЯ ЗНАЧИМ: словарь видит ключи тех, кто подключён РАНЬШЕ. Стили берут
+            кисти из темы, шаблоны опираются на стили — отсюда и очередь. Переставишь — разметка
+            перестанет находить ключи, причём не при сборке, а при первом показе окна.
+        -->
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="/Resources/Theme.xaml" />
+                <ResourceDictionary Source="/Resources/Styles.xaml" />
+                <ResourceDictionary Source="/Resources/Templates.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

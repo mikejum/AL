@@ -1,0 +1,272 @@
+<UserControl x:Class="AL.Views.DefaultsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views">
+    <UserControl.Resources>
+        <!-- Значок «Тип» — СТАНДАРТНЫЙ, тот же, что в «Текущих операциях»: человек —
+             сделано пользователем, машинка — программой. Своих рисовать не стал. -->
+        <!-- Значок «Тип» смотрит на AUTO (кто выполняет операцию), а НЕ на Service (на какой
+             вкладке строка). На служебной вкладке есть операции, которые делает пользователь, —
+             у них значок человеческий, как и в «Текущих операциях». -->
+        <DataTemplate x:Key="DefaultTypeIcon">
+            <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполняется пользователем}"
+                      Visibility="{Binding Auto, Converter={StaticResource FalseToVis}}"
+                      Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполняется автоматически}"
+                      Visibility="{Binding Auto, Converter={StaticResource TrueToVis}}"
+                      Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!-- Корень — DockPanel (как в «Полях фазы»/«Полях операции»): описание прижато сверху,
+         полоса управления — снизу, а вкладки с таблицами занимают всё остальное. Так у
+         таблиц есть ограниченная высота, и появляется своя прокрутка при переполнении. -->
+    <DockPanel Margin="0,4,0,0" LastChildFill="True">
+
+        <!-- Полоса управления: сохранение, переключатель режима и навигация по строкам —
+             как в остальных окнах. Снизу (объявлена до вкладок — тогда занимает низ). -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False">
+            <!-- Кнопка «Сохранить» — СПРАВА (единый шаблон). -->
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="{views:Loc Сохранить}" MinWidth="140" Padding="16,7" views:ActionButton.IsAction="True"
+                        Command="{Binding SaveCommand}"
+                        IsEnabled="{Binding HasChanges}"
+                        ToolTip="{views:Loc Сохранить умолчания}" />
+            </StackPanel>
+
+            <!-- Навигация — СЛЕВА (единый шаблон). -->
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal"
+                        HorizontalAlignment="Left" VerticalAlignment="Center">
+                <!-- Переключатель режимов — СТАНДАРТНЫЙ (ModeToggleButton), как в списках:
+                     режимов здесь два, и кнопка-переключатель подходит точно. -->
+                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
+                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                              ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRowCommand}" Click="OnNavClick" ToolTip="{views:Loc Первая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRowCommand}" Click="OnNavClick" ToolTip="{views:Loc Предыдущая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding RowPosition}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center"
+                           Margin="12,0" MinWidth="72" TextAlignment="Center"
+                           FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRowCommand}" Click="OnNavClick" ToolTip="{views:Loc Следующая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRowCommand}" Click="OnNavClick" ToolTip="{views:Loc Последняя}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,6 H19 V18 H17 Z M6,6 L6,18 L15,12 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Вкладки с таблицами; в полосе ярлыков справа — карандаш, поиск и «Сохранить в
+             файл» (наложены на уровень ярлыков, как в детализации/справочнике фаз). -->
+        <Grid>
+        <TabControl Background="Transparent" BorderThickness="0"
+                    SelectedIndex="{Binding ActiveTab, Mode=TwoWay}">
+            <TabItem Header="{views:Loc Операции пользователя}">
+                <Grid>
+                <!-- Виртуализация строк ВКЛючена (как во всех рабочих таблицах программы): без неё
+                     прокрутка колёсиком мыши «рвёт» столбцы — визуально соседние столбцы едут в разные
+                     стороны. НО режим — Standard, а не стандартный Recycling: именно рециклинг
+                     показывал в столбце «Свойство» устаревшие значения при прокрутке (переиспользовал
+                     контейнер, не обновляя нередактируемый текст). Standard создаёт контейнер на строку
+                     и не переиспользует — ни «залипания», ни разрыва столбцов. -->
+                <DataGrid x:Name="UserGrid" ItemsSource="{Binding UserRows}" Margin="0,8,0,0"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          VirtualizingPanel.VirtualizationMode="Standard"
+                          PreviewMouseWheel="OnTableWheel"
+                          SelectedItem="{Binding Current, Mode=TwoWay}"
+                          Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                          PreviewKeyDown="OnTableKeyDown"
+                          IsVisibleChanged="OnTableVisibleChanged"
+                          views:EditFlow.MarkOnly="True"
+                          views:EditFlow.Highlight="True"
+                          views:EditFlow.Enabled="True"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="{views:Loc Тип}" Width="Auto" MinWidth="34" IsReadOnly="True"
+                                                CellTemplate="{StaticResource DefaultTypeIcon}" />
+                        <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding OperationText}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="60"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                        <DataGridTextColumn Header="{views:Loc Свойство}" Binding="{Binding PropertyName, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="60"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                        <!-- Кнопка «Сохранить» должна загораться СРАЗУ при правке, поэтому значение
+                                 передаётся по каждому знаку, а не при уходе из ячейки. -->
+                            <DataGridTextColumn Header="{views:Loc Вставлять по умолчанию}" Width="Auto" MinWidth="34"
+                                            Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                    <!-- РЕЖИМ ФОРМЫ: одна строка целиком. Нужен потому, что значения
+                         бывают длинными и в таблице их не разглядеть. -->
+                    <DataGrid ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                              Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                              PreviewKeyDown="OnFormKeyDown"
+                              IsVisibleChanged="OnFormVisibleChanged"
+                              views:EditFlow.MarkOnly="True"
+                              views:EditFlow.Highlight="True"
+                              views:EditFlow.Enabled="True"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="All"
+                              VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                              RowHeaderWidth="0" FontSize="14"
+                              ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="150"
+                                                ElementStyle="{StaticResource PickerFieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="200"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="{views:Loc Служебные операции}">
+                <Grid>
+                <DataGrid x:Name="ServiceGrid" ItemsSource="{Binding ServiceRows}" Margin="0,8,0,0"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          VirtualizingPanel.VirtualizationMode="Standard"
+                          PreviewMouseWheel="OnTableWheel"
+                          SelectedItem="{Binding Current, Mode=TwoWay}"
+                          Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                          PreviewKeyDown="OnTableKeyDown"
+                          IsVisibleChanged="OnTableVisibleChanged"
+                          views:EditFlow.MarkOnly="True"
+                          views:EditFlow.Highlight="True"
+                          views:EditFlow.Enabled="True"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="{views:Loc Тип}" Width="Auto" MinWidth="34" IsReadOnly="True"
+                                                CellTemplate="{StaticResource DefaultTypeIcon}" />
+                        <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding OperationText}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="60"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                        <!-- БЕЗ РАСТЯЖЕНИЯ И С ОБЩИМ МИНИМУМОМ (решение пользователя, 16.09.2026, по
+                             тесту № 43): растянутый на всю ширину столбец забирал себе место при
+                             сужении последнего, и промежутка справа не образовывалось; «Вставлять
+                             по умолчанию» с минимумом 200 не сужался вовсе. -->
+                        <DataGridTextColumn Header="{views:Loc Идентификатор}" Binding="{Binding Explanation}"
+                                            IsReadOnly="True" Width="400" MinWidth="34"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                        <!-- Кнопка «Сохранить» должна загораться СРАЗУ при правке, поэтому значение
+                                 передаётся по каждому знаку, а не при уходе из ячейки. -->
+                            <DataGridTextColumn Header="{views:Loc Вставлять по умолчанию}" Width="Auto" MinWidth="34"
+                                            Binding="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                                            ElementStyle="{StaticResource SelectableCell}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                    <!-- РЕЖИМ ФОРМЫ: одна строка целиком. Нужен потому, что значения
+                         бывают длинными и в таблице их не разглядеть. -->
+                    <DataGrid ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                              Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                              PreviewKeyDown="OnFormKeyDown"
+                              IsVisibleChanged="OnFormVisibleChanged"
+                              views:EditFlow.MarkOnly="True"
+                              views:EditFlow.Highlight="True"
+                              views:EditFlow.Enabled="True"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                              HeadersVisibility="Column" GridLinesVisibility="All"
+                              VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                              RowHeaderWidth="0" FontSize="14"
+                              ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="150"
+                                                ElementStyle="{StaticResource PickerFieldNameCell}" />
+                            <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="200"
+                                                    CellTemplateSelector="{StaticResource FormValueSelector}"
+                                CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+            <!-- Наложение на полосу ярлыков справа: карандаш прижат к строке поиска, рядом
+                 «Сохранить в файл». -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,0,2,0">
+                <Button Style="{StaticResource IconButton}" Click="OnEditRecord"
+                        VerticalAlignment="Center"
+                        ToolTip="{views:Loc Изменить умолчание у текущей строки}">
+                    <Viewbox Width="26" Height="26">
+                        <Canvas Width="24" Height="24">
+                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Data="M3,17.25 V21 h3.75 L17.81,9.94 l-3.75,-3.75 L3,17.25 Z
+                                        M20.71,7.04 a1,1 0 0 0 0,-1.41 l-2.34,-2.34 a1,1 0 0 0 -1.41,0
+                                        l-1.83,1.83 3.75,3.75 1.83,-1.83 Z" />
+                        </Canvas>
+                    </Viewbox>
+                </Button>
+
+                <Grid Width="228" Height="30" Margin="4,0,0,0" VerticalAlignment="Center">
+                    <TextBox VerticalContentAlignment="Center" Padding="8,0,32,0"
+                             Style="{StaticResource SearchBox}"
+                             Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="{views:Loc 'Поиск по операциям, свойствам и значениям'}" />
+                    <Button Command="{Binding ClearSearchCommand}"
+                            Style="{StaticResource IconButton}"
+                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Width="26" Height="26" Margin="0,0,3,0"
+                            Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}"
+                            ToolTip="{views:Loc Очистить}">
+                        <TextBlock Text="✕" FontSize="18" Foreground="#888888" />
+                    </Button>
+                </Grid>
+
+                <Button Style="{StaticResource IconButton}" Click="OnSave" Width="32" Height="32"
+                        Margin="6,0,0,0" VerticalAlignment="Center"
+                        ToolTip="{views:Loc Сохранить в файл}">
+                    <Viewbox Width="22" Height="22"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,3 H5 C3.89,3 3,3.9 3,5 V19 C3,20.1 3.89,21 5,21 H19 C20.1,21 21,20.1 21,19 V7 L17,3 Z M12,19 C10.34,19 9,17.66 9,16 C9,14.34 10.34,13 12,13 C13.66,13 15,14.34 15,16 C15,17.66 13.66,19 12,19 Z M15,9 H5 V5 H15 V9 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+        </Grid>
+    </DockPanel>
+</UserControl>

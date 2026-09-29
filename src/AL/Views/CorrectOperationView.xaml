@@ -1,0 +1,144 @@
+﻿<UserControl x:Class="AL.Views.CorrectOperationView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:CorrectOperationViewModel}"
+             Loaded="OnCorrectLoaded"
+             Background="{DynamicResource App.Background}">
+    <UserControl.Resources>
+
+        <Style x:Key="FieldValueCell" TargetType="TextBlock">
+            <Setter Property="Padding" Value="8,0,8,0" />
+        </Style>
+    </UserControl.Resources>
+
+    <DockPanel Margin="28,20,28,24">
+
+        <!-- Шапка и значок помощи в одной строке: значок прижат вправо. -->
+
+        <DockPanel DockPanel.Dock="Top">
+
+            <views:HelpButton DockPanel.Dock="Right" Topic="Исправить" />
+
+
+            <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
+                 Делает ровно то же, что кнопка «Назад» внизу, и тем же путём: своего ухода из окна
+                 значок не заводит. -->
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}"
+                    Width="28" Height="28" Padding="0" Margin="0,0,14,0"
+                    VerticalAlignment="Center"
+                    Click="OnCancel" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+                <Viewbox Width="22" Height="22">
+                    <Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="2.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M 13,6 A 8,8 0 1 1 5,14" />
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                    </Canvas>
+                </Viewbox>
+            </Button>
+            <TextBlock Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                       FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                       Foreground="{DynamicResource App.Foreground}" />
+
+        </DockPanel>
+
+
+        <!-- Кнопки — всегда внизу. -->
+        <!-- «Назад» слева: она возвращает в окно выбора, а не отменяет уже
+             выполненную операцию — рядом с «ОК» это путало. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Left" Click="OnCancel" />
+            <Button Content="{views:Loc Исправить}" Width="120" Padding="0,7" HorizontalAlignment="Right" IsDefault="True" Click="OnOk" />
+        </DockPanel>
+
+        <!-- ТРЕТЬЯ таблица (без ярлыков): свойства самой операции исправления —
+             время регистрации (только чтение), время операции (правка, не плановое),
+             комментарий и поля операции исправления. Заполняет пользователь. -->
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+            <TextBlock Text="{views:Loc Операция исправления}" FontSize="14" FontWeight="SemiBold"
+                       Margin="2,0,0,4" Foreground="{DynamicResource App.Foreground}" />
+            <DataGrid x:Name="CorrectionGrid" MaxHeight="200"
+                      views:EditFlow.MarkOnly="True" views:EditFlow.Highlight="True"
+                      views:EditFlow.Enabled="True"
+                      ItemsSource="{Binding CorrectionFields}"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                      HeadersVisibility="Column" GridLinesVisibility="All"
+                      VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                      FontSize="14" RowHeaderWidth="0"
+                      ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                        IsReadOnly="True" Width="Auto" MinWidth="160"
+                                        ElementStyle="{StaticResource PickerFieldNameCell}" />
+                    <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                            CellTemplateSelector="{StaticResource FormValueSelector}"
+                        CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </StackPanel>
+
+        <!-- ВТОРАЯ таблица: характеристики фаз и операции ДО/ПОСЛЕ исправления (без времени).
+             «Было» — прежние значения (только чтение), «Станет» — новые (правка).
+             Ярлык синхронизирован с верхней детализацией; по умолчанию — «Станет». -->
+        <TabControl x:Name="LowerTabs" DockPanel.Dock="Bottom" MaxHeight="240" Margin="0,14,0,0"
+                    Background="{DynamicResource App.Background}"
+                    SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}"
+                    SelectionChanged="OnLowerTabChanged">
+            <TabItem Header="{views:Loc Было}">
+                <DataGrid x:Name="BeforeGrid" MaxHeight="200" IsReadOnly="True"
+                          ItemsSource="{Binding BeforeFields}"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="160"
+                                            ElementStyle="{StaticResource FieldNameCell}" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}"
+                                            IsReadOnly="True" Width="*" MinWidth="160"
+                                            ElementStyle="{StaticResource FieldValueCell}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+            <TabItem Header="{views:Loc Станет}">
+                <DataGrid x:Name="AfterGrid" MaxHeight="200"
+                          views:EditFlow.MarkOnly="True" views:EditFlow.Highlight="True"
+                          views:EditFlow.Enabled="True"
+                          ItemsSource="{Binding AfterFields}"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="160"
+                                            ElementStyle="{StaticResource PickerFieldNameCell}" />
+                        <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                CellTemplateSelector="{StaticResource FormValueSelector}"
+                            CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Ярлыки с объектами и свойствами фаз — справочно (занимает остаток высоты,
+             прокручивается внутри себя, не вытесняя таблицу ниже). -->
+        <views:OperationBreakdownView DataContext="{Binding Breakdown}" />
+    </DockPanel>
+</UserControl>

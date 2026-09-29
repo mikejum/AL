@@ -1,0 +1,343 @@
+﻿<UserControl x:Class="AL.Views.CorrespondenceView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:CorrespondenceViewModel}"
+             Loaded="OnLoaded">
+    <UserControl.Resources>
+        <!-- ТАБЛИЦА ПИСЕМ — ОДНА НА ОБА ЯРЛЫКА: «Входящие» и «Исходящие» показывают одно и то
+             же, разнятся только папкой. Держать две одинаковые разметки значило бы править их
+             потом порознь и однажды забыть одну. -->
+        <DataTemplate x:Key="LettersGrid">
+          <Grid Margin="0,8,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- ПАПКА ПО УМОЛЧАНИЮ — ПОД СВОИМ ЯРЛЫКОМ (решение пользователя, 07.09.2026):
+                 у «Входящих» своя, у «Исходящих» своя. Индивидуальные папки контрагентов —
+                 в отдельном окне (значок субъекта в ряду кнопок). -->
+            <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                <TextBlock DockPanel.Dock="Left" Text="{views:Loc 'Папка по умолчанию:'}" FontSize="14"
+                           VerticalAlignment="Center" Margin="0,0,8,0"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button DockPanel.Dock="Right" Content="…" Width="34" Height="28" Margin="8,0,0,0"
+                        Click="OnPickCommon" ToolTip="{views:Loc Выбрать папку}" />
+                <TextBox Height="28" Padding="6,0" VerticalContentAlignment="Center"
+                         Text="{Binding CommonFolder, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                         ToolTip="{views:Loc 'Сюда ложится переписка со всеми, у кого нет своей папки'}" />
+            </DockPanel>
+
+            <Grid Grid.Row="1">
+                <!-- ТАБЛИЦА. Столбцы шириной ПО СОДЕРЖИМОМУ, а не «в остаток»: имя файла длинное,
+                     и растянутый на остаток столбец прятал бы его конец без всякой прокрутки.
+                     Теперь таблица шире окна, и прокрутка появляется сама. -->
+                <DataGrid ItemsSource="{Binding Letters}"
+                          SelectedItem="{Binding Selected, Mode=TwoWay}"
+                          SelectionMode="Extended" SelectionUnit="FullRow"
+                          SelectionChanged="OnLettersSelectionChanged"
+                          Tag="письма" Loaded="OnGridLoaded"
+                          Visibility="{Binding IsFormMode, Converter={StaticResource FalseToVis}}"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Момент}" Binding="{Binding Moment, StringFormat='dd-MM-yyyy HH:mm'}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Документ}" Binding="{Binding Kind}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Сделка}" Binding="{Binding Deal}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding Operation}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Отправитель}" Binding="{Binding Sender}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Получатель}" Binding="{Binding Receiver}"
+                                            Width="Auto" MinWidth="44" />
+                        <DataGridTextColumn Header="{views:Loc Файл}" Binding="{Binding Name}"
+                                            Width="Auto" MinWidth="44" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- ФОРМА: то же письмо построчно. Вид тот же, что у форм в прочих окнах —
+                     малиновое имя поля слева, значение справа. -->
+                <DataGrid ItemsSource="{Binding FormFields}"
+                          Tag="форма" Loaded="OnGridLoaded"
+                          Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name}"
+                                            Width="Auto" MinWidth="44"
+                                            ElementStyle="{StaticResource FieldNameCell}" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}"
+                                            Width="*" MinWidth="44" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+          </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!-- ВСТРОЕННОЕ ОКНО, А НЕ СТРАНИЦА МЕНЮ (решение пользователя, 19.09.2026): «Корреспонденция»
+         открывается кнопкой из «18. Одобрить/Отклонить» и перекрывает шапку главного окна –
+         поэтому заголовок, значок помощи и «Назад» у неё свои. -->
+    <Grid Margin="28,20,28,24" Background="{DynamicResource App.Background}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <views:HelpButton Grid.Row="0" Topic="{Binding HelpTopic}" />
+
+        <TabControl Grid.Row="1" Background="{DynamicResource App.Background}"
+                    SelectedIndex="{Binding ActiveTab, Mode=TwoWay}">
+            <TabItem Header="{views:Loc Входящие}">
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource LettersGrid}" />
+            </TabItem>
+            <TabItem Header="{views:Loc Исходящие}">
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource LettersGrid}" />
+            </TabItem>
+
+            <!-- АРХИВ ДОКУМЕНТОВ — ТРЕТИЙ ЯРЛЫК (решение пользователя, 08.09.2026): вся переписка
+                 базы. Там, где у папок строка папки, здесь — отбор по теме и поиск; таблица и
+                 форма — те же, что у писем. Нижняя панель общая (см. CorrespondenceViewModel). -->
+            <TabItem Header="{views:Loc Архив документов}">
+                <Grid Margin="0,8,0,0" DataContext="{Binding Archive}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="False">
+                        <CheckBox DockPanel.Dock="Left" Content="{views:Loc Только эта тема}" VerticalAlignment="Center"
+                                  IsChecked="{Binding OnlyTheme, Mode=TwoWay}" FontSize="14"
+                                  Foreground="{DynamicResource App.Foreground}"
+                                  ToolTip="{views:Loc 'Оставить только документы темы выделенного'}" />
+                        <Grid DockPanel.Dock="Right" Height="30" Width="320">
+                            <TextBox VerticalContentAlignment="Center" Padding="8,0,32,0"
+                                     Style="{StaticResource SearchBox}"
+                                     Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     ToolTip="{views:Loc Поиск по всем текстовым полям}" />
+                            <Button Command="{Binding ClearSearchCommand}" Style="{StaticResource IconButton}"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Width="26" Height="26" Margin="0,0,3,0" ToolTip="{views:Loc Очистить}"
+                                    Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}">
+                                <TextBlock Text="✕" FontSize="18" Foreground="#888888" />
+                            </Button>
+                        </Grid>
+                    </DockPanel>
+
+                    <Grid Grid.Row="1">
+                        <DataGrid ItemsSource="{Binding Rows}"
+                                  SelectedItem="{Binding Selected, Mode=TwoWay}"
+                                  SelectionMode="Single" SelectionUnit="FullRow"
+                                  Tag="архив" Loaded="OnGridLoaded"
+                                  MouseDoubleClick="OnArchiveReview"
+                                  Visibility="{Binding IsFormMode, Converter={StaticResource FalseToVis}}"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  AutoGenerateColumns="False" IsReadOnly="True"
+                                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                                  HeadersVisibility="Column" GridLinesVisibility="All"
+                                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                                  RowHeaderWidth="0" FontSize="14"
+                                  ColumnHeaderStyle="{StaticResource GridHeader}">
+                            <!-- ПОДСВЕТКА ТЕМЫ: документы той же темы, что выделенный, — бледно-жёлтым. -->
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSameTheme}" Value="True">
+                                            <Setter Property="Background" Value="#FFF6C8" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{views:Loc Тема}" Binding="{Binding ThemeText}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="№" Binding="{Binding NumberText}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Момент}" Binding="{Binding Moment, StringFormat='dd-MM-yyyy HH:mm'}"
+                                                    Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Документ}" Binding="{Binding Kind}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Действие}" Binding="{Binding Action}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Отправитель}" Binding="{Binding Sender}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Получатель}" Binding="{Binding Receiver}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Ответ на}" Binding="{Binding ReplyText}" Width="Auto" MinWidth="44" />
+                                <DataGridTextColumn Header="{views:Loc Статус}" Binding="{Binding Status}" Width="Auto" MinWidth="44" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <DataGrid ItemsSource="{Binding FormFields}"
+                                  Tag="архив-форма" Loaded="OnGridLoaded"
+                                  Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                                  AutoGenerateColumns="False" IsReadOnly="True"
+                                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                                  HeadersVisibility="Column" GridLinesVisibility="All"
+                                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                                  RowHeaderWidth="0" FontSize="14"
+                                  ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                                    Width="Auto" MinWidth="44" ElementStyle="{StaticResource FieldNameCell}" />
+                                <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}" Width="*" MinWidth="44" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- КНОПКИ (порядок — решение пользователя, 07.09.2026): слева «Назад» (19.09.2026,
+             прижата влево – как во всех окнах операций), навигация по записям, за ней
+             переключатель таблица/форма, просмотр, обновление, корзина и индивидуальные
+             настройки; справа «Загрузить в Систему». -->
+        <DockPanel Grid.Row="2" Margin="0,18,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    Margin="0,0,24,0" VerticalAlignment="Center" Command="{Binding BackCommand}" />
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- НАВИГАЦИЯ — те же значки, что во всех списках Системы (образец —
+                     «Справочник», ReferenceTableView). Команды, а не Click: Ctrl+←/→ ищут
+                     кнопку по имени команды «…RecordCommand» (см. MainWindow.FindNavButton). -->
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRecordCommand}" ToolTip="{views:Loc Предыдущая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+
+                <TextBlock Text="{Binding PositionText}" VerticalAlignment="Center" Margin="12,0"
+                           MinWidth="56" TextAlignment="Center" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRecordCommand}" ToolTip="{views:Loc Следующая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRecordCommand}" ToolTip="{views:Loc Последняя запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,6 H19 V18 H17 Z M6,6 L6,18 L15,12 Z" /></Canvas></Viewbox>
+                </Button>
+
+                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="27,0,0,0"
+                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                              ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+
+                <!-- ОТКРЫТЬ ДОКУМЕНТ (ярлык архива; решение пользователя): окно документа —
+                     просмотр либо решение, то же, что по двойному щелчку. Значок — стрелка
+                     вниз, как «Ниже» в иерархии «Остатков и оборотов». -->
+                <Button Style="{StaticResource IconButton}" Click="OnOpenDocument" Margin="27,0,0,0"
+                        IsEnabled="{Binding CanOpenDocument}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Открыть документ}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,8 L19,8 L12,17 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+
+                <!-- ПРОСМОТРЕТЬ — очки: тот же значок, что у «думаем над ответом» в списках
+                     объектов. Один знак на одно действие по всей Системе. -->
+                <Button Style="{StaticResource IconButton}" Click="OnView" Margin="18,0,0,0"
+                        ToolTip="{views:Loc Просмотреть документ}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Ellipse Canvas.Left="1" Canvas.Top="7" Width="9" Height="9"
+                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                 StrokeThickness="1.6" />
+                        <Ellipse Canvas.Left="14" Canvas.Top="7" Width="9" Height="9"
+                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                 StrokeThickness="1.6" />
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M10,11 C11,9.6 13,9.6 14,11 M1,10 L0,7 M23,10 L24,7" />
+                    </Canvas></Viewbox>
+                </Button>
+
+                <!-- ОБНОВИТЬ — тот же знак, что у «вернуться в предыдущее окно» (рядом с помощью),
+                     но ЗЕРКАЛЬНО по горизонтали (решение пользователя): там стрелка ведёт назад,
+                     здесь круг замыкается вперёд. -->
+                <Button x:Name="RefreshButton" Style="{StaticResource IconButton}" Click="OnRefresh"
+                        Margin="18,0,0,0" ToolTip="{views:Loc Обновить содержимое}">
+                    <!-- Рисунок на треть меньше прочих значков (решение пользователя): 28 великовато. -->
+                    <Viewbox Width="19" Height="19">
+                        <Canvas Width="24" Height="24">
+                            <Canvas.RenderTransform>
+                                <ScaleTransform ScaleX="-1" CenterX="12" />
+                            </Canvas.RenderTransform>
+                            <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="2.2"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Data="M 13,6 A 8,8 0 1 1 5,14" />
+                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                        </Canvas>
+                    </Viewbox>
+                </Button>
+
+                <!-- УДАЛИТЬ — та же корзина, что в справочниках. На ярлыке архива притушена:
+                     записи архива не удаляются. -->
+                <Button Style="{StaticResource IconButton}" Click="OnDelete" Margin="18,0,0,0"
+                        IsEnabled="{Binding CanDelete}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Удалить документ}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,19 C6,20.1 6.9,21 8,21 H16 C17.1,21 18,20.1 18,19 V7 H6 Z
+                                    M19,4 H15.5 L14.5,3 H9.5 L8.5,4 H5 V6 H19 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+
+                <!-- ИНДИВИДУАЛЬНЫЕ НАСТРОЙКИ — значок субъекта из справочника субъектов (решение
+                     пользователя): в окне за ним — папки контрагентов, у которых они свои. -->
+                <Button Style="{StaticResource IconButton}" Click="OnFolders" Margin="18,0,0,0"
+                        ToolTip="{views:Loc Индивидуальные настройки}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                    </Canvas></Viewbox>
+                </Button>
+
+                <!-- К ОПЕРАЦИЯМ ДОКУМЕНТА (ярлык архива; решение пользователя): страница
+                     «Операции» с выделенным блоком, записанным по документу. Притушен, когда
+                     открыт не архив или по документу записей нет. Значок – тот же, что у «Посмотреть
+                     операцию» в окнах объектов (OperationRowIcon). -->
+                <Button Style="{StaticResource IconButton}" Click="OnOperations" Margin="18,0,0,0"
+                        IsEnabled="{Binding CanOpenOperations}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc 'Перейти к операциям, записанным по документу'}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Data="{StaticResource OperationRowIcon}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+
+            <!-- «ЗАГРУЗИТЬ В СИСТЕМУ», а не просто «Загрузить» (решение пользователя): рядом
+                 живёт выгрузка В ФАЙЛ, и одно короткое слово путало направление.
+                 ПРИТУШЕНА НА «ИСХОДЯЩИХ»: там лежит написанное нами и уже записанное в базу.
+                 Рассмотрение присланного — в «18. Одобрить/Отклонить», откуда это окно и открыто. -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc Загрузить в Систему}" MinWidth="120" Padding="16,7"
+                    Click="OnLoad" IsEnabled="{Binding CanLoad}"
+                    ToolTip="{views:Loc 'Принять выбранные документы в учёт. Исходящие принимать не нужно – они уже записаны'}" />
+
+        </DockPanel>
+    </Grid>
+</UserControl>

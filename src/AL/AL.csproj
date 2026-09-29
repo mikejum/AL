@@ -1,0 +1,46 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>AL</RootNamespace>
+    <AssemblyName>AL</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Значок программы (exe и панель задач). Файл AL.ico лежит рядом с проектом. -->
+    <ApplicationIcon>AL.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <LangVersion>latest</LangVersion>
+    <!-- ACE OLEDB — 64-разрядный провайдер. Если на ПК установлен 32-битный
+         Access/ACE, поменяйте на x86 (и провайдер в appsettings.json). -->
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
+    <PackageReference Include="System.Data.OleDb" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Значок как ресурс — чтобы главное окно могло взять его через pack-URI. -->
+    <Resource Include="AL.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="appsettings.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+
+    <!-- Файл базы лежит в корне папки AL (рядом с AL.sln) и автоматически
+         копируется к приложению. PreserveNewest не затирает данные, изменённые
+         во время работы приложения. -->
+    <None Include="..\..\base.accdb">
+      <Link>base.accdb</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

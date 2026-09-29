@@ -1,0 +1,253 @@
+<UserControl x:Class="AL.Views.DecomposeSelectView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             Loaded="OnViewLoaded">
+    <UserControl.Resources>
+        <!-- Значки Сч/Вщ/Пл: строка здесь — объект со свойствами, а не запись таблицы,
+             поэтому шаблоны свои. Вид тот же, ради единообразия. -->
+        <DataTemplate x:Key="SubComposite">
+            <Grid Width="16" Height="16" HorizontalAlignment="Center">
+                <Ellipse Stroke="#555555" StrokeThickness="1.5" Fill="White"
+                         ToolTip="{views:Loc Элементарный объект}"
+                         Visibility="{Binding Composite, Converter={StaticResource FalseToVis}}" />
+                <Grid ToolTip="{views:Loc Составной объект}"
+                      Visibility="{Binding Composite, Converter={StaticResource TrueToVis}}">
+                    <Ellipse Stroke="#555555" StrokeThickness="1.5" Fill="White" />
+                    <Line X1="8" Y1="1" X2="8" Y2="15" Stroke="#555555" StrokeThickness="1.5" />
+                    <Line X1="1" Y1="8" X2="15" Y2="8" Stroke="#555555" StrokeThickness="1.5" />
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="SubComplex">
+            <Grid Width="16" Height="16" HorizontalAlignment="Center">
+                <Ellipse Fill="#999999" Stroke="#555555" StrokeThickness="1" ToolTip="{views:Loc Простой объект}"
+                         Visibility="{Binding Complex, Converter={StaticResource FalseToVis}}" />
+                <Ellipse Stroke="#555555" StrokeThickness="1" ToolTip="{views:Loc Сложный объект}"
+                         Visibility="{Binding Complex, Converter={StaticResource TrueToVis}}">
+                    <Ellipse.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#222222" Offset="0" />
+                            <GradientStop Color="#FFFFFF" Offset="1" />
+                        </LinearGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Grid>
+        </DataTemplate>
+
+        <!-- «Пл»: вопрос В КРУГЕ — тот же значок, что во всех окнах Системы (см. RowFutureIcon
+             и FormIcon_Future, код 3: плановый, не обязательство). Прежде здесь стоял голый
+             вопрос, и одна и та же часть в таблице и в форме этого окна помечалась по-разному.
+             Срока и контрагента у вещественной части нет, поэтому просрочка и обязательство
+             тут неразличимы — значок один. -->
+        <DataTemplate x:Key="SubPlanned">
+            <Grid Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  ToolTip="{views:Loc Плановый объект (не обязательство)}"
+                  Visibility="{Binding Planned, Converter={StaticResource TrueToVis}}">
+                <Ellipse Stroke="#555555" StrokeThickness="1.5" Fill="Transparent" />
+                <TextBlock Text="?" Foreground="#555555" FontWeight="Bold" FontSize="10"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <!-- Значок помощи: один элемент на все окна, своя страница у каждого. -->
+        <views:HelpButton Grid.Row="0" Topic="Разложить" />
+
+
+        <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
+             Делает ровно то же, что кнопка «Назад» внизу, и тем же путём: своего ухода из окна
+             значок не заводит. -->
+        <Button Grid.Row="0" Style="{StaticResource IconButton}"
+                Width="28" Height="28" Padding="0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
+                Command="{Binding BackCommand}" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+            <Viewbox Width="22" Height="22">
+                <Canvas Width="24" Height="24">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="2.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 13,6 A 8,8 0 1 1 5,14" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                </Canvas>
+            </Viewbox>
+        </Button>
+        <DataGrid x:Name="PartsGrid" Grid.Row="1" ItemsSource="{Binding Parts}"
+                  Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                  SelectedItem="{Binding Current, Mode=TwoWay}"
+                  SelectionMode="Extended"
+                  AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  RowHeaderWidth="0" FontSize="14"
+                  ColumnHeaderStyle="{StaticResource GridHeaderPink}"
+                  MouseDoubleClick="OnPartDoubleClick"
+                  PreviewKeyDown="OnPartsKeyDown"
+                  SelectionChanged="OnPartsSelectionChanged"
+                  PreviewMouseLeftButtonDown="OnPartsMouseDown"
+                  PreviewMouseLeftButtonUp="OnPartsMouseUp"
+                  PreviewMouseMove="OnPartsMouseMove"
+                  AllowDrop="True" DragOver="OnPartsDragOver" Drop="OnPartsDrop">
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Header="{views:Loc Фт}" CellTemplate="{StaticResource ObjectTypeIcon}"
+                                        Width="Auto" MinWidth="26" IsReadOnly="True" />
+                <DataGridTemplateColumn Header="{views:Loc Сч}" HeaderStyle="{StaticResource TipComposite}" CellTemplate="{StaticResource SubComposite}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTemplateColumn Header="{views:Loc Вщ}" HeaderStyle="{StaticResource TipComplex}" CellTemplate="{StaticResource SubComplex}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTemplateColumn Header="{views:Loc Пл}" HeaderStyle="{StaticResource TipPlanned}" CellTemplate="{StaticResource SubPlanned}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTextColumn Header="{views:Loc Вещество}" HeaderStyle="{StaticResource TipSubstance}" Binding="{Binding Name}" Width="*" MinWidth="160" />
+                <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Width="Auto" MinWidth="60"
+                                    Binding="{Binding QuantityText}" />
+                <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Width="Auto" MinWidth="90"
+                                    Binding="{Binding MassText}" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Режим формы верхней таблицы — по образцу окон выбора из справочников:
+             одна запись «на бок» (свойство/значение), только просмотр. -->
+        <DataGrid x:Name="PartsFormGrid" Grid.Row="1"
+                  Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                  ItemsSource="{Binding CurrentFields}"
+                  AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="All"
+                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                  RowHeaderWidth="0" FontSize="14"
+                  ColumnHeaderStyle="{StaticResource GridHeaderPink}">
+            <DataGrid.Columns>
+                <!-- Стиль общий (ListFieldNameCell): розовым, а на выделенной синей строке — белым.
+                     Свой Foreground иначе перекрывает белый цвет ячейки, и текст на синем
+                     остаётся тёмным. -->
+                <DataGridTextColumn Header="{views:Loc Свойство}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                    IsReadOnly="True" Width="Auto" MinWidth="120"
+                                    ElementStyle="{StaticResource ListFieldNameCell}" />
+                <!-- ЗНАЧЕНИЕ — ЧЕРЕЗ ОБЩИЙ СЕЛЕКТОР ШАБЛОНОВ, как во всех формах Системы:
+                     текстом он показывает текст, а полю со значком (Тип/Сч/Вщ/Пл) даёт значок.
+                     Простой текстовый столбец выводил бы у значков пустую ячейку. -->
+                <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
+                                        CellTemplateSelector="{StaticResource FormValueSelector}" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Полоса выбора — как в «Соединить»: слева значки «взять» и «убрать»,
+             справа счётчик выбранного. -->
+        <DockPanel Grid.Row="2" Margin="0,8,0,2" LastChildFill="False">
+            <!-- Кнопки выбора — СПРАВА (единый шаблон: действия справа). -->
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource IconButton}" Command="{Binding AddToChosenCommand}"
+                        ToolTip="{views:Loc Выбрать вещество}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M11,4 H13 V12 H16 L12,17 L8,12 H11 Z M5,19 H19 V21 H5 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding RemoveFromChosenCommand}"
+                        ToolTip="{views:Loc Удалить вещество из окна выбора}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M11,20 H13 V12 H16 L12,7 L8,12 H11 Z M5,3 H19 V5 H5 Z" /></Canvas></Viewbox>
+                </Button>
+                <!-- Очистить выбор целиком — стрелка вверх с двумя чертами (как в списках объектов). -->
+                <Button Style="{StaticResource IconButton}" Command="{Binding ClearChosenCommand}"
+                        ToolTip="{views:Loc Очистить окно выбора}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M11,20 H13 V14 H16 L12,9 L8,14 H11 Z M5,3 H19 V4.6 H5 Z M5,6.4 H19 V8 H5 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+
+            <!-- Переключатель режима и навигация по ВЕРХНЕЙ таблице — СЛЕВА (единый шаблон). -->
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
+                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                              ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первое}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRecordCommand}" ToolTip="{views:Loc Предыдущее}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding RecordPosition}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center"
+                           Margin="12,0" MinWidth="64" TextAlignment="Center"
+                           FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRecordCommand}" ToolTip="{views:Loc Следующее}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRecordCommand}" ToolTip="{views:Loc Последнее}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+        </DockPanel>
+
+        <DataGrid x:Name="ChosenGrid" Grid.Row="3" ItemsSource="{Binding Chosen}" RowHeight="26" views:WholeRows.Count="5"
+                  SelectedItem="{Binding CurrentChosen, Mode=TwoWay}"
+                  SelectionMode="Extended"
+                  SelectionChanged="OnChosenSelectionChanged"
+                  AllowDrop="True" DragOver="OnChosenDragOver" Drop="OnChosenDrop"
+                  PreviewKeyDown="OnChosenKeyDown"
+                  PreviewMouseLeftButtonDown="OnChosenMouseDown"
+                  PreviewMouseLeftButtonUp="OnChosenMouseUp"
+                  PreviewMouseMove="OnChosenMouseMove"
+                  AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  RowHeaderWidth="0" FontSize="14"
+                  ColumnHeaderStyle="{StaticResource GridHeaderPink}">
+            <DataGrid.Columns>
+                <!-- ЧЕТЫРЕ ЗНАЧКА — те же и в том же порядке, что в верхней таблице: строки
+                     здесь те же самые (выбранные вещества), и различаться показ не должен. -->
+                <DataGridTemplateColumn Header="{views:Loc Фт}" CellTemplate="{StaticResource ObjectTypeIcon}"
+                                        Width="Auto" MinWidth="26" IsReadOnly="True" />
+                <DataGridTemplateColumn Header="{views:Loc Сч}" HeaderStyle="{StaticResource TipComposite}" CellTemplate="{StaticResource SubComposite}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTemplateColumn Header="{views:Loc Вщ}" HeaderStyle="{StaticResource TipComplex}" CellTemplate="{StaticResource SubComplex}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTemplateColumn Header="{views:Loc Пл}" HeaderStyle="{StaticResource TipPlanned}" CellTemplate="{StaticResource SubPlanned}"
+                                        Width="Auto" MinWidth="26" />
+                <DataGridTextColumn Header="{views:Loc Вещество}" HeaderStyle="{StaticResource TipSubstance}" Binding="{Binding Name}" Width="*" MinWidth="160" />
+                <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Width="Auto" MinWidth="60"
+                                    Binding="{Binding QuantityText}" />
+                <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Width="Auto" MinWidth="90"
+                                    Binding="{Binding MassText}" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Наложенная рамка для «мигания» нижней таблицы выбора при добавлении/удалении
+             веществ (FlashEffects.PulseBorder). Невидима (Opacity=0), мышь не перехватывает;
+             при изменении состава коротко пульсирует зелёным — видно, что выбор менялся. -->
+        <Border x:Name="ChosenFlash" Grid.Row="3" IsHitTestVisible="False"
+                BorderBrush="#3FB950" BorderThickness="2" Opacity="0" />
+
+        <DockPanel Grid.Row="4" Margin="0,18,0,0">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+                    HorizontalAlignment="Left" Command="{Binding BackCommand}" />
+            <Button Content="{views:Loc Дальше}" MinWidth="120" Padding="16,7"
+                    HorizontalAlignment="Right" IsDefault="True"
+                    Command="{Binding PickCommand}" />
+        </DockPanel>
+    </Grid>
+</UserControl>

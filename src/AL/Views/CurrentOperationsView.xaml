@@ -1,0 +1,525 @@
+﻿<UserControl x:Class="AL.Views.CurrentOperationsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:local="clr-namespace:AL.Views"
+             xmlns:sys="clr-namespace:System;assembly=mscorlib"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:CurrentOperationsViewModel}"
+             Loaded="OnLoaded" Unloaded="OnUnloaded">
+    <UserControl.Resources>
+        <!-- Посредник до модели окна: через него ячейки столбцов дотягиваются до
+             настроек показа значков «по умолчанию» (Параметры системы). -->
+        <local:BindingProxy x:Key="VmProxy" Data="{Binding}" />
+
+        <Style x:Key="CenterHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeader}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <!-- Заголовки формы: жирный чёрный, как раньше -->
+        <Style x:Key="FormHeader" TargetType="DataGridColumnHeader">
+                <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="Black" />
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+
+        <!-- Подсветка «№»: слабый жёлтый фон у операций, входящих в блок выделенной. -->
+        <local:BlockHighlightConverter x:Key="BlockHighlight" />
+        <Style x:Key="BlockNumberText" TargetType="TextBlock">
+            <!-- Подсказка расшифровывает номер: «операция добавления» и так далее. -->
+            <Setter Property="ToolTip"
+                    Value="{Binding Path=[Номер операции], Converter={StaticResource OperationName}}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextAlignment" Value="Center" />
+            <Setter Property="Background">
+                <Setter.Value>
+                    <MultiBinding Converter="{StaticResource BlockHighlight}">
+                        <Binding Path="[Блок]" />
+                        <Binding Path="DataContext.SelectedBlock"
+                                 RelativeSource="{RelativeSource AncestorType=DataGrid}" />
+                    </MultiBinding>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Значок поля «Создание» в таблице: 0 — человек (создан пользователем),
+             1 — автомобиль (авто-создание), 2 — стрелка влево (создан на стороне).
+             Пользователю поле недоступно для правки. -->
+        <DataTemplate x:Key="CreationIconCell">
+            <!-- Внешняя сетка — фон: та же подсветка блока, что и у «№». -->
+            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid.Background>
+                    <MultiBinding Converter="{StaticResource BlockHighlight}">
+                        <Binding Path="[Блок]" />
+                        <Binding Path="DataContext.SelectedBlock"
+                                 RelativeSource="{RelativeSource AncestorType=DataGrid}" />
+                    </MultiBinding>
+                </Grid.Background>
+                <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
+                <!-- 0: создан пользователем (человек по плечи). Значок «по умолчанию»:
+                     виден только если включён в «Параметрах системы». -->
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено пользователем}"
+                      Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z">
+                    <Path.Visibility>
+                        <MultiBinding Converter="{StaticResource DefaultIcon}" ConverterParameter="0">
+                            <Binding Path="[Создание]" />
+                            <Binding Source="{StaticResource VmProxy}" Path="Data.AppSettings.ShowUserTypeIcon" />
+                        </MultiBinding>
+                    </Path.Visibility>
+                </Path>
+                <!-- 1: авто-создание -->
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено автоматически}"
+                      Visibility="{Binding Path=[Создание], Converter={StaticResource IntToVis}, ConverterParameter=1}"
+                      Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+                <!-- 2: создан на стороне (стрелка влево) -->
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено контрагентом}"
+                      Visibility="{Binding Path=[Создание], Converter={StaticResource IntToVis}, ConverterParameter=2}"
+                      Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+                </Grid>
+            </Grid>
+        </DataTemplate>
+
+        <!-- Значок поля «Плановая»: пусто — текущая операция; знак вопроса — плановая. -->
+        <DataTemplate x:Key="FutureOpIconCell">
+            <!-- Внешняя сетка — фон: та же подсветка блока, что и у «№» и «Тип».
+                 Без неё столбец оставался белым, когда соседние подсвечены. -->
+            <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid.Background>
+                    <MultiBinding Converter="{StaticResource BlockHighlight}">
+                        <Binding Path="[Блок]" />
+                        <Binding Path="DataContext.SelectedBlock"
+                                 RelativeSource="{RelativeSource AncestorType=DataGrid}" />
+                    </MultiBinding>
+                </Grid.Background>
+                <!-- Неплановая операция: своего значка в столбце нет — показываем тот же,
+                     что в фильтре (пустой круг с серой точкой), и только если включено
+                     в «Параметрах системы». -->
+                <Grid Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      ToolTip="{views:Loc Фактическая операция}">
+                    <Grid.Visibility>
+                        <MultiBinding Converter="{StaticResource DefaultIcon}" ConverterParameter="notrue">
+                            <Binding Path="[Плановая]" />
+                            <Binding Source="{StaticResource VmProxy}" Path="Data.AppSettings.ShowNonPlannedIcon" />
+                        </MultiBinding>
+                    </Grid.Visibility>
+                    <Ellipse Stroke="#999999" StrokeThickness="1.5" Fill="Transparent" />
+                    <Ellipse Width="5" Height="5" Fill="#999999"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+                <Path Width="16" Height="16" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Fill="#555555" ToolTip="{views:Loc Плановая операция}"
+                      Visibility="{Binding Path=[Плановая], Converter={StaticResource TrueToVis}}"
+                      Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- ===== Режим «Форма»: ячейка «Значение» — текст или значок ===== -->
+        <DataTemplate x:Key="FormValueText">
+            <TextBlock Text="{Binding Value}" Padding="8,0,8,0" VerticalAlignment="Center" />
+        </DataTemplate>
+        <!-- Тип операции: 0 — человек, 1 — машинка, 2 — стрелка влево. -->
+        <DataTemplate x:Key="FormIcon_Creation">
+            <Grid HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,8,0">
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено пользователем}"
+                      Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=0}"
+                      Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено автоматически}"
+                      Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=1}"
+                      Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+                <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
+                      ToolTip="{views:Loc Выполнено контрагентом}"
+                      Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=2}"
+                      Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- Поле «Плановая» в режиме «Форма»: ТОТ ЖЕ значок, что в столбце (замечено
+             пользователем, 12.09.2026: в форме стояла галочка, а у объектов на этом месте
+             значок). 0 — фактическая операция (кружок с точкой), 1 — плановая (знак вопроса).
+
+             Рисуем ВСЕГДА, а не по «Параметрам системы», как столбец: в столбце соседние
+             строки показывают, что значка нет, а в форме пустая строка неотличима от «значка
+             нет» вовсе (то же решение принято для объектов, см. FormIcon_Future). -->
+        <DataTemplate x:Key="FormIcon_FutureOp">
+            <Grid Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,8,0">
+                <Grid Width="14" Height="14" ToolTip="{views:Loc Фактическая операция}"
+                      Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=0}">
+                    <Ellipse Stroke="#555555" StrokeThickness="1.5" Fill="Transparent" />
+                    <Ellipse Width="4.5" Height="4.5" Fill="#555555"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Grid>
+                <Path Stretch="Uniform" Fill="#555555" ToolTip="{views:Loc Плановая операция}"
+                      Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=1}"
+                      Data="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 17h-2v-2h2v2zm2.07-7.75l-.9.92C13.45 12.9 13 13.5 13 15h-2v-.5c0-1.1.45-2.1 1.17-2.83l1.24-1.26c.37-.36.59-.86.59-1.41 0-1.1-.9-2-2-2s-2 .9-2 2H8c0-2.21 1.79-4 4-4s4 1.79 4 4c0 .88-.36 1.68-.93 2.25z" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- Пункт списка номеров: цифра, а подсказкой — название операции. Так не нужно
+             держать соответствие номеров в голове. -->
+        <DataTemplate x:Key="NumberChoiceItem">
+            <TextBlock Text="{Binding Text}" MinWidth="24" />
+        </DataTemplate>
+
+        <!-- ПУНКТ ОТБОРА ПО ДЕЙСТВИЮ: на кнопке — номер, в списке — номер и название
+             (решение пользователя). Свёрнутая кнопка стои́т в одном ряду с прочими отборами и
+             обязана быть такой же узкой; а выбирают по названию — держать в голове семнадцать
+             номеров человек не должен.
+
+             ⚠️ КАК ОТЛИЧИТЬ СПИСОК ОТ КНОПКИ. Разметка у них одна, но в списке каждый пункт
+             завёрнут в ComboBoxItem, а на кнопке — нет. Отсюда привязка к предку-ComboBoxItem:
+             нашёлся — мы в списке, название показываем; не нашёлся — привязка не разрешается,
+             и берётся запасное значение «спрятать». -->
+        <DataTemplate x:Key="ActionChoiceItem">
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding Text}" MinWidth="24" />
+                <TextBlock Text="{Binding Name, Converter={StaticResource Loc}}" Margin="8,0,0,0"
+                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem},
+                                        Path=IsVisible, Converter={StaticResource BoolToVis},
+                                        FallbackValue=Collapsed}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Подсказка с названием операции — НА ВСЕЙ СТРОКЕ списка, а не на цифре: иначе
+             она появлялась, только когда курсор попадал точно на цифру. -->
+        <Style x:Key="NumberChoiceRow" TargetType="ComboBoxItem">
+            <Setter Property="ToolTip" Value="{Binding Name}" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+
+        <!-- Пункт отбора по типу: ТЕ ЖЕ значки, что в столбце «Тип». Первый пункт
+             («Все») — словом, у него значка нет. -->
+        <DataTemplate x:Key="KindChoiceIcon">
+            <StackPanel Orientation="Horizontal">
+                <Grid Width="18" Height="18" Margin="0,0,4,0">
+                    <Path Stretch="Uniform" Fill="#555555"
+                          Visibility="{Binding IsUser, Converter={StaticResource TrueToVis}}"
+                          Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                    <Path Stretch="Uniform" Fill="#555555"
+                          Visibility="{Binding IsAuto, Converter={StaticResource TrueToVis}}"
+                          Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
+                    <Path Stretch="Uniform" Fill="#555555"
+                          Visibility="{Binding IsUndo, Converter={StaticResource TrueToVis}}"
+                          Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
+                </Grid>
+                <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+            </StackPanel>
+        </DataTemplate>
+
+        <local:FormValueTemplateSelector x:Key="FormValueSelector" />
+    </UserControl.Resources>
+
+    <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <!-- Отборы — по содержимому, поиск занимает ВСЁ остальное: он
+                         начинается сразу за отборами и тянется вместе с окном. -->
+                    <ColumnDefinition Width="Auto" />
+                    <!-- ПРЕДЕЛА СЖАТИЯ ЗДЕСЬ НЕТ: он стои́т на самом поле поиска (см. ниже),
+                         как в списках объектов. Пока предел стоял на всём блоке «поле + две
+                         кнопки», кнопки своё забирали, а полю доставался остаток — крестик
+                         наезжал на набранное (замечено пользователем). -->
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Подписи у поля нет: поле-календарь и поле времени говорят сами за
+                         себя, а освободившееся место отдано строке поиска. -->
+                    <!-- ЖЁЛТАЯ РАМКА, КОГДА МОМЕНТ СДВИНУТ против умолчания — как у значковых
+                         отборов с заданным критерием (то же в списках объектов). -->
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding DateFilterChanged, Converter={StaticResource ChangedMark}}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <local:DateBox SelectedDate="{Binding FilterDate, Mode=TwoWay}"
+                                           Height="30" VerticalAlignment="Center" />
+                            <TextBox Text="{Binding FilterTime, UpdateSourceTrigger=LostFocus}"
+                                     Width="64" Height="30" Margin="8,0,0,0" Padding="6,0"
+                                     KeyDown="OnFilterTimeKeyDown"
+                                     VerticalContentAlignment="Center" ToolTip="{views:Loc Время ЧЧ:ММ}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Вернуть момент к умолчанию; видна, только когда возвращать есть что. -->
+                    <Button Style="{StaticResource IconButton}"
+                            Command="{Binding ResetDateToDefaultCommand}"
+                            Width="26" Height="26" Margin="6,0,0,0" VerticalAlignment="Center"
+                            Visibility="{Binding DateFilterChanged, Converter={StaticResource BoolToVis}}"
+                            ToolTip="{views:Loc Вернуть по умолчанию}">
+                        <Viewbox Width="20" Height="20">
+                            <Canvas Width="24" Height="24">
+                                <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="2.2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      Data="M 13,6 A 8,8 0 1 1 5,14" />
+                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
+                    <!-- ОТБОР ПО ДЕЙСТВИЮ — ПЕРЕД НОМЕРОМ ОПЕРАЦИИ. Порядок не случаен: сначала
+                         человек совершает ДЕЙСТВИЕ, потом Система записывает по нему ОПЕРАЦИИ, —
+                         и полоса отбора читается в том же порядке.
+
+                         Действие принадлежит БЛОКУ, а не строке списка, поэтому столбца у него
+                         здесь нет: в строке-операции он читался бы как её свойство. Отбор же
+                         законен — он сужает список по связанному факту, как отбор по дате
+                         регистрации, которая тоже блочная. -->
+                    <TextBlock Text="{views:Loc Дейст.:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterAction, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по действию: что затеял человек}"
+                                  ItemsSource="{Binding ActionChoices}"
+                                  ItemTemplate="{StaticResource ActionChoiceItem}"
+                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
+                                  SelectedValuePath="Number"
+                                  SelectedValue="{Binding FilterAction, Mode=TwoWay}" />
+                    </Border>
+
+                    <!-- Отбор по номеру, типу (кем сделана) и планированию. Пустое значение
+                         возвращает список в прежний вид. -->
+                    <TextBlock Text="№:" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterNumber, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по номеру операции}"
+                                  ItemsSource="{Binding OperationNumbers}"
+                                  ItemTemplate="{StaticResource NumberChoiceItem}"
+                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
+                                  SelectedValuePath="Number"
+                                  SelectedValue="{Binding FilterNumber, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="{views:Loc Тип:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterKind, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по типу: кем сделана операция}"
+                                  ItemsSource="{Binding KindChoices}"
+                                  ItemTemplate="{StaticResource KindChoiceIcon}"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FilterKind, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="{views:Loc Пл:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterPlanned, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор: плановые операции}"
+                                  ItemsSource="{Binding PlannedChoices}"
+                                  ItemTemplate="{StaticResource FilterChoiceIcon}"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FilterPlanned, Mode=TwoWay}" />
+                    </Border>
+                </StackPanel>
+
+                <!-- Поиск + кнопки. Структура — как в «Остатки и обороты» (там крестик
+                     очистки ВНУТРИ поля прорисовывается): Grid со столбцами, поле поиска —
+                     наложение «TextBox + крестик» в своём столбце. -->
+                <Grid Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Поле поиска: наложение TextBox + крестик очистки, по образцу
+                         «Остатки и обороты». Подсветка (жёлтая) — из стиля SearchBox.
+                         ШИРИНА НЕ МЕНЬШЕ 110 — ровно как в списках объектов (просьба
+                         09.09.2026): поле сжимается вместе с окном, а на этом пределе
+                         останавливается, и крестик очистки остаётся на своём месте. -->
+                    <Grid Grid.Column="0" Height="30" MinWidth="110">
+                        <TextBox VerticalContentAlignment="Center" Padding="8,0,32,0"
+                                 Style="{StaticResource SearchBox}"
+                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="{views:Loc Поиск по всем текстовым полям}" />
+                        <Button Command="{Binding ClearSearchCommand}" Style="{StaticResource IconButton}"
+                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Width="26" Height="26" Margin="0,0,3,0" ToolTip="{views:Loc Очистить}"
+                                Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="✕" FontSize="18" Foreground="#888888" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Сброс всех фильтров (белый квадрат, красный ✕). -->
+                    <Button Grid.Column="1" Style="{StaticResource IconButton}"
+                            Command="{Binding ResetFiltersCommand}"
+                            Width="30" Height="30" Margin="10,0,0,0" VerticalAlignment="Center"
+                            ToolTip="{views:Loc Сбросить все фильтры}">
+                        <Grid Width="24" Height="24">
+                            <Rectangle Width="22" Height="22" RadiusX="4" RadiusY="4"
+                                       Fill="White" Stroke="#888888" StrokeThickness="1.2" />
+                            <TextBlock Text="✕" FontSize="18" Foreground="#D32F2F"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Margin="0,-1,0,0" />
+                            <Border Width="22" Height="22" CornerRadius="4">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Style.Triggers>
+                                            <DataTrigger Value="True"
+                                                Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}">
+                                                <Setter Property="Background" Value="#33000000" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- Сохранить. -->
+                    <Button Grid.Column="2" Style="{StaticResource IconButton}" Click="OnSave"
+                            Width="30" Height="30" Margin="6,0,0,0" VerticalAlignment="Center"
+                            ToolTip="{views:Loc Сохранить в файл}">
+                        <Viewbox Width="22" Height="22"><Canvas Width="24" Height="24">
+                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Data="M17,3 H5 C3.89,3 3,3.9 3,5 V19 C3,20.1 3.89,21 5,21 H19 C20.1,21 21,20.1 21,19 V7 L17,3 Z M12,19 C10.34,19 9,17.66 9,16 C9,14.34 10.34,13 12,13 C13.66,13 15,14.34 15,16 C15,17.66 13.66,19 12,19 Z M15,9 H5 V5 H15 V9 Z" />
+                        </Canvas></Viewbox>
+                    </Button>
+                </Grid>
+            </Grid>
+        </Border>
+
+        <!-- Нижняя панель: слева «Детализировать», справа режим и навигация -->
+        <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
+          <DockPanel>
+            <!-- Кнопки действия — СПРАВА (единый шаблон). -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc Детализация}" Margin="10,0,0,0"
+                    MinWidth="120" Padding="16,7"
+                    VerticalAlignment="Center" Click="OnDecode"
+                    ToolTip="{views:Loc Детализация операции}"
+                    Visibility="{Binding ShowBreakdownButton, Converter={StaticResource BoolToVis}}" />
+            <!-- Действие над выбранной операцией («Исправить») — только на своём экране. -->
+            <Button DockPanel.Dock="Right" Content="{Binding ActionText, Converter={StaticResource Loc}}" local:ActionButton.IsAction="True"
+                    MinWidth="120" Padding="16,7" VerticalAlignment="Center" Click="OnAction"
+                    Visibility="{Binding ShowActionButton, Converter={StaticResource BoolToVis}}" />
+            <!-- Навигация — СЛЕВА (единый шаблон). -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,10,0"
+                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                              ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+
+                <!-- К ДОКУМЕНТУ СДЕЛКИ (решение пользователя): архив на документе, по которому
+                     записан блок выделенной операции. Стои́т У ПЕРЕКЛЮЧАТЕЛЯ РЕЖИМОВ (просьба
+                     09.09.2026): прежде значок был в хвосте, за навигацией по записям, и с ней
+                     не связан. -->
+                <!-- ПОСМОТРЕТЬ ЦЕНУ (решение пользователя, 13.09.2026): «Архив цен» с выделенными
+                     строками, которые записал блок выделенной операции. Значок — ценник, как у
+                     «Посмотреть цену» в списках объектов; стоит ПЕРЕД «Посмотреть документ». -->
+                <Button Margin="0,0,4,0" Click="OnOpenPrices"
+                        ToolTip="{views:Loc Посмотреть цену}" ToolTipService.ShowOnDisabled="True">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
+                                    c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
+                                    0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
+                                    0,-0.55 -0.23,-1.06 -0.59,-1.42 z
+                                    M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
+                                    M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Click="OnOpenDocument" Margin="0,0,27,0"
+                        ToolTip="{views:Loc Посмотреть документ}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.8" StrokeLineJoin="Round"
+                              Data="M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,16 H16" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRecordCommand}" ToolTip="{views:Loc Предыдущая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding RecordPosition}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center"
+                           Margin="12,0" MinWidth="64" TextAlignment="Center"
+                           FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRecordCommand}" ToolTip="{views:Loc Следующая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRecordCommand}" ToolTip="{views:Loc Последняя}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+
+            </StackPanel>
+          </DockPanel>
+        </Border>
+
+        <Grid>
+            <DataGrid x:Name="Grid"
+                      local:RowFit.Enabled="True"
+                      Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                      ItemsSource="{Binding View}"
+                      SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                      AutoGenerateColumns="True"
+                      AutoGeneratingColumn="OnAutoGeneratingColumn"
+                      AutoGeneratedColumns="OnColumnsGenerated"
+                      PreviewMouseLeftButtonDown="OnGridMouseDown"
+                      PreviewMouseMove="OnGridMouseMove"
+                      SelectionChanged="OnGridSelectionChanged"
+                      IsVisibleChanged="OnGridVisibleChanged"
+                      MouseDoubleClick="OnGridDoubleClick"
+                      PreviewKeyDown="OnGridKeyDown"
+                      ColumnHeaderStyle="{StaticResource GridHeader}"
+                      FontSize="14" IsReadOnly="True" CanUserAddRows="False"
+                      CanUserSortColumns="True" SelectionMode="Single" SelectionUnit="FullRow"
+                      GridLinesVisibility="Horizontal" HeadersVisibility="Column" />
+
+            <DataGrid x:Name="FormGrid"
+                      Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                      ItemsSource="{Binding CurrentFields}"
+                      AutoGenerateColumns="False"
+                      ColumnHeaderStyle="{StaticResource FormHeader}"
+                      FontSize="14" IsReadOnly="True" CanUserAddRows="False"
+                      GridLinesVisibility="All" VerticalGridLinesBrush="#C0C0C0"
+                      HorizontalGridLinesBrush="#E0E0E0"
+                      HeadersVisibility="Column" RowHeaderWidth="0"
+                      PreviewKeyDown="OnFormKeyDown"
+                      IsVisibleChanged="OnFormVisibleChanged">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}" IsReadOnly="True" Width="Auto" MinWidth="60"
+                                        ElementStyle="{StaticResource ListFieldNameCell}" />
+                    <!-- Последний столбец растягивается до края окна, если есть место.
+                         Значение — текст или значок (по типу поля). -->
+                    <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="80"
+                                            CellTemplateSelector="{StaticResource FormValueSelector}" />
+                </DataGrid.Columns>
+            </DataGrid>
+        </Grid>
+    </DockPanel>
+</UserControl>

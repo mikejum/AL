@@ -1,0 +1,495 @@
+﻿<UserControl x:Class="AL.Views.ReferenceNavView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             Loaded="OnLoaded"
+             PreviewKeyDown="OnNavKeyDown">
+    <!-- Отступ: во ВСТРОЕННОМ ОКНЕ (модаль) — свой 28px; как ПЕРВЫЙ ЭКРАН пункта меню
+         внешний отступ даёт главное окно, поэтому свой убираем (иначе задвоится). -->
+    <Grid Grid.IsSharedSizeScope="True">
+        <Grid.Style>
+            <Style TargetType="Grid">
+                <Setter Property="Margin" Value="28,20,28,28" />
+                <Style.Triggers>
+                    <!-- Отступ снимаем только у дерева, показанного СТРАНИЦЕЙ (внешний даёт
+                         главное окно). Тем же деревом во встроенном окне отступ нужен свой —
+                         признак один и тот же, что и у заголовка. -->
+                    <DataTrigger Binding="{Binding ShowOwnHeader}" Value="False">
+                        <Setter Property="Margin" Value="0,0,0,0" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Grid.Style>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок окна: когда дерево показывается ВСТРОЕННЫМ ОКНОМ (иконкой из таблицы),
+             шапку задаёт себе само. Когда дерево — ПЕРВЫЙ ЭКРАН пункта меню (OpensAsPage),
+             заголовок рисует главное окно, поэтому свою шапку прячем, чтобы не двоилась. -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,10" LastChildFill="False"
+                   Visibility="{Binding ShowOwnHeader, Converter={StaticResource BoolToVis}}">
+            <TextBlock DockPanel.Dock="Left" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                       FontSize="22" FontWeight="SemiBold"
+                       Foreground="{DynamicResource App.Foreground}" />
+            <views:HelpButton DockPanel.Dock="Right" Topic="Дерево связанных таблиц" />
+            <!-- ВОЗВРАТ В ПРЕДЫДУЩЕЕ ОКНО — левее помощи, как во всех окнах Системы. Рисунок
+                 тот же, что у общего значка возврата, но команда СВОЯ: общий значок отдаёт
+                 решение оболочке и закрыл бы окно молча, а уход из дерева обязан сперва
+                 спросить о несохранённых правках структуры (см. BackCommand). -->
+            <Button DockPanel.Dock="Right" Width="28" Height="28" Padding="0" Cursor="Hand"
+                    Margin="0,0,10,0" VerticalAlignment="Center"
+                    Command="{Binding BackCommand}"
+                    ToolTip="{views:Loc Вернуться в предыдущее окно}">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Button.Template>
+                <Viewbox Width="22" Height="22">
+                    <Canvas Width="24" Height="24">
+                        <Path Stroke="{DynamicResource App.Foreground}" StrokeThickness="2.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M 13,6 A 8,8 0 1 1 5,14" />
+                        <Path Fill="{DynamicResource App.Foreground}"
+                              Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                    </Canvas>
+                </Viewbox>
+            </Button>
+        </DockPanel>
+
+        <!-- Пояснение под заголовком убрано (по просьбе): дерево самоочевидно, а строка
+             занимала место. Строка-заглушка Grid.Row="1" схлопывается (Height="Auto"). -->
+
+        <!-- Панель редактирования структуры: создать зависимую ветку, вверх/вниз, перейти,
+             сохранить. Действуют на выбранный узел дерева. -->
+        <!-- Верхний ряд значков: слева — структура дерева; правее, над панелью «Синонимы» и
+             вровень с её левым краем (отступ ставит код, см. AlignSynonymBar), — значки синонимов. -->
+        <Grid Grid.Row="2" Margin="0,0,0,8">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left"
+                    Visibility="{Binding IsEmbedded, Converter={StaticResource FalseToVis}}">
+            <!-- ЗНАЧКИ ПРАВКИ ОДНИ НА ТРИ ПАНЕЛИ (решение пользователя, 09.09.2026): действуют
+                 на ту, где стои́т курсор, — дерево, словарь или синонимы; подсказка меняется
+                 вместе с ней (AddTip/EditTip/DeleteTip). Прежде у дерева и у синонимов были
+                 свои ряды, а словарь правился только отдельным окном. «Глаз» и стрелки ниже
+                 остаются древесными: словаря и синонимов они не касаются. -->
+            <Button Style="{StaticResource IconButton}" Command="{Binding AddHereCommand}"
+                    IsEnabled="{Binding CanAddHere}"
+                    ToolTip="{Binding AddTip, Converter={StaticResource Loc}}">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding EditHereCommand}"
+                    IsEnabled="{Binding CanEditHere}"
+                    ToolTip="{Binding EditTip, Converter={StaticResource Loc}}">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M3,17.25 V21 h3.75 L17.81,9.94 l-3.75,-3.75 L3,17.25 Z
+                                M20.71,7.04 a1,1 0 0 0 0,-1.41 l-2.34,-2.34 a1,1 0 0 0 -1.41,0
+                                l-1.83,1.83 3.75,3.75 1.83,-1.83 Z" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding DeleteHereCommand}"
+                    IsEnabled="{Binding CanDeleteHere}"
+                    ToolTip="{Binding DeleteTip, Converter={StaticResource Loc}}">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M9,3 H15 L16.5,5 H20 V7 H4 V5 H7.5 Z M6.5,8.5 H17.5 L16.5,20.5
+                                A1.5,1.5 0 0 1 15,22 H9 A1.5,1.5 0 0 1 7.5,20.5 Z" />
+                </Canvas></Viewbox>
+            </Button>
+            <!-- Три группы значков: [ветка/правка/удаление] · [глаз] · [вверх/вниз].
+                 Промежуток между группами 18px (в полтора раза больше прежних 12). -->
+            <Button Style="{StaticResource IconButton}" Command="{Binding HideFieldCommand}"
+                    IsEnabled="{Binding CanEditSelectedField}"
+                    ToolTip="{views:Loc 'Скрыть/показать поле (скрытое не показывается нигде, кроме справочника)'}" Margin="18,0,0,0">
+                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="{StaticResource IconEyeOpen}" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding MoveUpCommand}"
+                    IsEnabled="{Binding CanMoveUp}"
+                    ToolTip="{views:Loc Переместить выше}" Margin="18,0,0,0">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M12,7 L19,16 L5,16 Z" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Style="{StaticResource IconButton}" Command="{Binding MoveDownCommand}"
+                    IsEnabled="{Binding CanMoveDown}"
+                    ToolTip="{views:Loc Переместить ниже}">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M5,8 L19,8 L12,17 Z" />
+                </Canvas></Viewbox>
+            </Button>
+        </StackPanel>
+
+        </Grid>
+
+        <!-- Путь до выбранной ветви — как в деревьях отчётов. -->
+        <Border Grid.Row="3" Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
+                Margin="0,0,0,8" Padding="8,5">
+          <StackPanel Orientation="Horizontal">
+            <ItemsControl ItemsSource="{Binding PathItems}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="{Binding Name}"
+                                    Command="{Binding DataContext.GoToNodeCommand,
+                                                      RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    CommandParameter="{Binding}"
+                                    Background="Transparent" BorderThickness="0" Padding="4,1"
+                                    Foreground="#0B5FA5" Cursor="Hand" FontSize="13" />
+                            <TextBlock Text="→" Foreground="#888888" VerticalAlignment="Center"
+                                       FontSize="13" Margin="2,0"
+                                       Visibility="{Binding IsLastPathItem,
+                                                            Converter={StaticResource FalseToVis}}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- Выбранные в словаре значения: «= Значение 1, Значение 2» после имени поля. -->
+            <TextBlock Text="{Binding SelectedValuesText}" VerticalAlignment="Center"
+                       FontSize="13" FontWeight="SemiBold" Foreground="#333333" Margin="4,0,0,0" />
+          </StackPanel>
+        </Border>
+
+        <!-- НИЖНЯЯ СТРОКА КНОПОК — ВНУТРИ СЕТКИ ПАНЕЛЕЙ (вторая строка): «Сохранить» прижата к
+             ПРАВОЙ ГРАНИЦЕ ЛЕВОЙ ПАНЕЛИ (дерева) и ходит вместе с ней при перетаскивании разделителя
+             (решение пользователя, 29.09.2026). Ширина дерева не меньше двух кнопок. -->
+        <Grid Grid.Row="4" Grid.RowSpan="2" x:Name="PanelsGrid">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="300" />
+                <ColumnDefinition Width="6" />
+                <ColumnDefinition Width="*" MinWidth="150" />
+                <!-- Третья панель — «Синонимы» выделенного значения словаря (решение пользователя). -->
+                <!-- Разделитель и панель синонимов: у «Справочника субъектов» их нет
+                     (см. ShowSynonyms) — столбцы схлопываются. Ширина задаётся стилем, а не
+                     свойством: заданное свойством стиль не перебил бы. -->
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="6" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowSynonyms}" Value="False">
+                                    <Setter Property="Width" Value="0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="*" />
+                            <Setter Property="MinWidth" Value="150" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowSynonyms}" Value="False">
+                                    <Setter Property="Width" Value="0" />
+                                    <Setter Property="MinWidth" Value="0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
+            </Grid.ColumnDefinitions>
+
+        <Border Grid.Column="0" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Шапка: те же группы размеров, что у строки, — столбцы выровнены. -->
+                <Border Grid.Row="0" Background="#F5F5F5" BorderBrush="#C0C0C0"
+                        BorderThickness="0,0,0,1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" MinWidth="30" SharedSizeGroup="NavIcon" />
+                            <ColumnDefinition Width="Auto" MinWidth="44" SharedSizeGroup="NavEye" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Column="0" Text="{views:Loc Тип}" FontWeight="Bold"
+                                   Foreground="#C71585" HorizontalAlignment="Center" Padding="0,4" />
+
+                        <TextBlock Grid.Column="1" Text="{views:Loc Вид}" FontWeight="Bold"
+                                   Foreground="#C71585" HorizontalAlignment="Center" Padding="0,4" />
+
+                        <TextBlock Grid.Column="2" Text="{views:Loc Структура справочника}" FontWeight="Bold"
+                                   Foreground="#C71585" HorizontalAlignment="Center" Padding="0,4" />
+
+                        <Rectangle Grid.Column="0" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                                   SnapsToDevicePixels="True" />
+                        <Rectangle Grid.Column="1" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                                   SnapsToDevicePixels="True" />
+
+                        <GridSplitter Grid.Column="0" Width="4" HorizontalAlignment="Right"
+                                      Background="Transparent" ShowsPreview="False" />
+                    </Grid>
+                </Border>
+
+            <!-- UseLayoutRounding: строки дерева встают на целый пиксель, поэтому
+                 вертикаль связи (SquareDown родителя + LineUp потомка) не попадает на
+                 границу строк дробной высоты и не размывается на 2px. Так вертикали
+                 совпадают по толщине с горизонталями (все линии — 1px). -->
+            <TreeView x:Name="NavTree" Grid.Row="1" ItemsSource="{Binding Roots}"
+                      UseLayoutRounding="True"
+                      ItemContainerStyle="{StaticResource HistoryTreeItem}"
+                      ItemTemplate="{StaticResource NavNodeTemplate}"
+                      SelectedItemChanged="OnNodeSelected"
+                      MouseDoubleClick="OnNodeDoubleClick"
+                      GotKeyboardFocus="OnTreeFocused"
+                      PreviewMouseLeftButtonDown="OnTreeFocused"
+                      Background="Transparent" BorderThickness="0" Foreground="Black"
+                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                      ScrollViewer.VerticalScrollBarVisibility="Auto" />
+            </Grid>
+        </Border>
+
+            <!-- Разделитель между деревом и словарём. -->
+            <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
+                          Background="Transparent" ShowsPreview="False" />
+
+            <!-- СЛОВАРЬ выбранного поля: уникальные значения ОСНОВНОГО столбца (не из
+                 допсправочника). У корня пусто. Множественный выбор; выбранное показывается
+                 в строке пути; возврат на дерево очищает выбор. -->
+            <!-- ПАНЕЛЬ ГАСНЕТ ЦЕЛИКОМ, когда словаря у выбранной ветви нет (корень «Свойства»,
+                 «Комментарий», «Цена», заданные наперёд цепочки): пустая, но яркая панель
+                 читалась как недогрузившаяся. -->
+            <Border Grid.Column="2" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Opacity" Value="1" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding NodeHasDictionary}" Value="False">
+                                <Setter Property="Opacity" Value="0.45" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Background="#F5F5F5" BorderBrush="#C0C0C0"
+                            BorderThickness="0,0,0,1">
+                        <Grid>
+                            <TextBlock Text="{views:Loc Словарь}" FontWeight="Bold" Foreground="#C71585"
+                                       FontSize="14"
+                                       HorizontalAlignment="Center" Padding="0,4" />
+                            
+                        </Grid>
+                    </Border>
+                    <!-- Строка поиска по значениям словаря — та же, что в настройке иерархии
+                         отчёта: фильтрует список ниже (code-behind, ValueList.Items.Filter).
+                         Для полей без словаря («Комментарий») выключается и притушивается. -->
+                    <Border Grid.Row="1" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="0,0,0,1"
+                            Padding="4,3" IsEnabled="{Binding NodeHasDictionary}">
+                        <Grid>
+                            <TextBox x:Name="ValueSearchBox" TextChanged="OnValueSearchChanged"
+                                     Style="{StaticResource SearchBoxFill}"
+                                     FontSize="13" Padding="6,3,26,3" VerticalContentAlignment="Center"
+                                     ToolTip="{views:Loc Поиск по словарю}" />
+                            <TextBlock Text="{views:Loc Искать…}" Foreground="#9A9A9A" FontSize="12"
+                                       Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=ValueSearchBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <Button Click="OnClearValueSearch"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center"
+                                    Width="20" Height="20" Margin="0,0,3,0" Padding="0"
+                                    ToolTip="{views:Loc Очистить}">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=ValueSearchBox}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                                <TextBlock Text="✕" FontSize="14" Foreground="#888888" />
+                            </Button>
+                        </Grid>
+                    </Border>
+                    <ListBox x:Name="ValueList" Grid.Row="2" ItemsSource="{Binding NodeValues}"
+                             SelectionMode="Single" SelectionChanged="OnValueSelectionChanged"
+                             MouseDoubleClick="OnValueActivated" KeyDown="OnValueKeyDown"
+                             GotKeyboardFocus="OnDictionaryFocused"
+                             PreviewMouseLeftButtonDown="OnDictionaryFocused"
+                             BorderThickness="0" FontSize="14" Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <!-- ОСНОВНАЯ ВАЛЮТА — КРАСНЫМ. Два условия: показан именно словарь валют
+                             (иначе покрасилось бы одноимённое значение в чужом поле) и само
+                             значение совпадает с основной валютой из параметров системы. -->
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Value="True"
+                                                       Binding="{Binding DataContext.IsCurrencyDictionary,
+                                                                         RelativeSource={RelativeSource AncestorType=ListBox}}" />
+                                            <Condition Value="True"
+                                                       Binding="{Binding Converter={StaticResource IsMainCurrency}}" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Foreground" Value="#C62828" />
+                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+
+                    <!-- ОСНОВНАЯ ВАЛЮТА — под самим словарём валют. Прежде она задавалась в
+                         «Параметрах системы», а сюда вёл значок перехода: настройка валюты
+                         оказалась разбросана по разным окнам. Теперь она там, где лежат сами
+                         валюты, и значок стал не нужен.
+                         Список = словарь поля «Валюта» плюс валюты, уже проставленные объектам;
+                         можно выбрать из списка или вписать своё (на пустой базе выбирать не из
+                         чего). ВПИСАННОЕ ДОПИСЫВАЕТСЯ В СЛОВАРЬ: «объект в основной валюте»
+                         Система узнаёт по совпадению строк, и «руб.» против «Рубль» разошлись
+                         бы молча. -->
+                    <Border Grid.Row="3" Background="#F5F5F5" BorderBrush="#C0C0C0"
+                            BorderThickness="0,1,0,0" Padding="6,5"
+                            Visibility="{Binding ShowMainCurrencyEditor, Converter={StaticResource BoolToVis}}">
+                        <DockPanel LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Left" Text="{views:Loc Основная валюта}"
+                                       VerticalAlignment="Center" FontSize="13"
+                                       Margin="0,0,8,0" Foreground="#333333" />
+                            <ComboBox x:Name="MainCurrencyBox" Padding="6,3" FontSize="13"
+                                      IsEditable="True" VerticalContentAlignment="Center"
+                                      ItemsSource="{Binding CurrencyChoices}"
+                                      DropDownClosed="OnMainCurrencyDropDownClosed"
+                                      Text="{Binding Currency.MainCurrency, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                                      ToolTip="{views:Loc Выбрать из словаря или вписать своё – вписанное попадёт в словарь валют}" />
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Разделитель между словарём и синонимами. -->
+            <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch"
+                          Background="Transparent" ShowsPreview="False"
+                          Visibility="{Binding ShowSynonyms, Converter={StaticResource BoolToVis}}" />
+
+            <!-- СИНОНИМЫ выделенного в словаре значения (решение пользователя, 06.09.2026):
+                 список синонимов и типовые значки «добавить / изменить / удалить». Служат
+                 автозамене: вписанный или присланный синоним становится основным значением
+                 (см. SynonymBook). Панель живёт, пока в словаре выделено РОВНО ОДНО значение;
+                 иначе притушена — тем же приёмом, что словарь у ветви без словаря. -->
+            <!-- Столбец «Синонимы»: белая панель (шапка и список) и под ней — значки на тёмном
+                 фоне окна, прижатые вправо (решение пользователя: как в окне записи). -->
+            <Grid Grid.Column="4" Visibility="{Binding ShowSynonyms, Converter={StaticResource BoolToVis}}">
+                <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Opacity" Value="1" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CanEditSynonyms}" Value="False">
+                                    <Setter Property="Opacity" Value="0.45" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Background="#F5F5F5" BorderBrush="#C0C0C0"
+                                BorderThickness="0,0,0,1">
+                            <TextBlock Text="{views:Loc Синонимы}" FontWeight="Bold" Foreground="#C71585"
+                                       FontSize="14" HorizontalAlignment="Center" Padding="0,4"
+                                       ToolTip="{views:Loc Синонимы выделенного значения словаря}" />
+                        </Border>
+                        <ListBox Grid.Row="1" ItemsSource="{Binding SynonymRows}"
+                                 SelectedItem="{Binding SelectedSynonym, Mode=TwoWay}"
+                                 DisplayMemberPath="Synonym"
+                                 IsEnabled="{Binding CanEditSynonyms}"
+                                 GotKeyboardFocus="OnSynonymsFocused"
+                                 PreviewMouseLeftButtonDown="OnSynonymsFocused"
+                                 BorderThickness="0" FontSize="14" Background="Transparent"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+                            <!-- Двойной щелчок по синониму — изменить его (как везде в Системе). -->
+                            <ListBox.InputBindings>
+                                <MouseBinding MouseAction="LeftDoubleClick" Command="{Binding EditSynonymCommand}" />
+                            </ListBox.InputBindings>
+                        </ListBox>
+                    </Grid>
+                </Border>
+
+            </Grid>
+
+            <!-- «Перейти» слева, «Сохранить» у правой границы дерева. На странице фаз (IsEmbedded)
+                 кнопки те же, но ОБЩИЕ для обеих вкладок: «Перейти» – у активной стороны,
+                 «Сохранить» пишет обе стороны (PhaseStructureViewModel.SaveBothCommand). -->
+            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0" LastChildFill="False"
+                       Visibility="{Binding IsEmbedded, Converter={StaticResource FalseToVis}}">
+                <Button DockPanel.Dock="Left" Content="{views:Loc Перейти}" Command="{Binding OpenCommand}" views:ActionButton.IsAction="True"
+                        IsEnabled="{Binding CanNavigateSelected}"
+                        MinWidth="140" Padding="16,7"
+                        ToolTip="{views:Loc Открыть таблицу}" />
+                <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}"
+                        MinWidth="140" Padding="16,7"
+                        ToolTip="{views:Loc Сохранить структуру}" />
+            </DockPanel>
+            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0" LastChildFill="False"
+                       Visibility="{Binding IsEmbedded, Converter={StaticResource BoolToVis}}">
+                <Button DockPanel.Dock="Left" Content="{views:Loc Перейти}" views:ActionButton.IsAction="True"
+                        Command="{Binding DataContext.ActiveSide.OpenCommand, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
+                        IsEnabled="{Binding DataContext.ActiveSide.CanNavigateSelected, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
+                        MinWidth="140" Padding="16,7"
+                        ToolTip="{views:Loc Открыть таблицу}" />
+                <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}"
+                        Command="{Binding DataContext.SaveBothCommand, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
+                        IsEnabled="{Binding DataContext.CanSaveBoth, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
+                        MinWidth="140" Padding="16,7"
+                        ToolTip="{views:Loc Сохранить структуру обеих сторон}" />
+            </DockPanel>
+            <!-- «Архив цен» – справа, под панелями словаря и синонимов. -->
+            <Button Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" HorizontalAlignment="Right"
+                    Margin="0,12,0,0" Content="{views:Loc Архив цен}" Click="OnPriceArchive"
+                    MinWidth="140" Padding="16,7"
+                    Visibility="{Binding ShowPriceArchiveButton, Converter={StaticResource BoolToVis}}"
+                    ToolTip="{views:Loc Архив цен в основной валюте}" />
+
+        </Grid>
+    </Grid>
+</UserControl>

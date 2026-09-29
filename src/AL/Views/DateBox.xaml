@@ -1,0 +1,27 @@
+<UserControl x:Class="AL.Views.DateBox"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views">
+    <!-- Поле даты, ЕДИНОЕ для всей программы: то же, что у «Времени операции» —
+         значение и кнопка календаря. Прежде в полосах отбора стоял DatePicker со своим
+         видом и своей высотой, и окна выглядели разнобойно. -->
+    <DockPanel LastChildFill="True">
+        <ToggleButton x:Name="Pick" DockPanel.Dock="Right" Width="26"
+                      Focusable="False" ToolTip="{views:Loc Выбрать дату}">
+            <TextBlock Text="…" FontWeight="Bold" />
+        </ToggleButton>
+
+        <Popup IsOpen="{Binding IsChecked, ElementName=Pick, Mode=TwoWay}"
+               PlacementTarget="{Binding ElementName=Pick}" Placement="Bottom"
+               StaysOpen="False">
+            <Border Background="White" BorderBrush="#ABADB3" BorderThickness="1">
+                <Calendar x:Name="Days" SelectedDatesChanged="OnDayPicked" />
+            </Border>
+        </Popup>
+
+        <TextBox x:Name="Text" MinWidth="96" Padding="6,4"
+                 VerticalContentAlignment="Center"
+                 LostFocus="OnTextChanged" KeyDown="OnTextKey"
+                 ToolTip="{views:Loc Дата: ДД-ММ-ГГГГ}" />
+    </DockPanel>
+</UserControl>

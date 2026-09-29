@@ -1,0 +1,80 @@
+<UserControl x:Class="AL.Views.ManualDepartureView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:views="clr-namespace:AL.Views"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:ManualDepartureViewModel}"
+             Background="{DynamicResource App.Background}">
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <!-- Значок помощи: окно перекрывает шапку главного окна вместе с её значком (тест 66). -->
+        <views:HelpButton Grid.Row="0" Topic="Удалить" />
+
+        <!-- Объект: название (список справочника + новое) и одно числовое значение.
+             Таблица тянется на всю высоту (как таблица объектов в остальных окнах). -->
+        <DataGrid x:Name="ObjectGrid" Grid.Row="1" Margin="0,8,0,0"
+                  views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                  views:EditFlow.Primary="True"
+                  ItemsSource="{Binding ObjectFields}"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="All"
+                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                  FontSize="14" RowHeaderWidth="0"
+                  ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                    IsReadOnly="True" Width="Auto" MinWidth="140"
+                                    ElementStyle="{StaticResource FieldNameCell}" />
+                <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                        CellTemplateSelector="{StaticResource FormValueSelector}"
+                                        CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Свойства операции и расходной фазы одной таблицей, прижаты к низу за разделителем. -->
+        <Border Grid.Row="2" BorderBrush="#E0E0E0" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="240">
+                <DataGrid x:Name="FieldsGrid"
+                          views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                          ItemsSource="{Binding Fields}"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="140"
+                                            ElementStyle="{StaticResource FieldNameCell}" />
+                        <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                CellTemplateSelector="{StaticResource FormValueSelector}"
+                                                CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </ScrollViewer>
+        </Border>
+
+        <!-- «Назад» слева (возврат к выбору), «Удалить» справа. -->
+        <DockPanel Grid.Row="3" Margin="0,18,0,0">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Left" Click="OnCancel" />
+            <Button x:Name="OkButton" Content="{Binding CommitText, Converter={StaticResource Loc}}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Right" IsDefault="True" Click="OnOk" />
+        </DockPanel>
+    </Grid>
+</UserControl>

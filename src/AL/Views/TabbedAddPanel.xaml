@@ -1,0 +1,289 @@
+<UserControl x:Class="AL.Views.TabbedAddPanel"
+             KeyboardNavigation.TabNavigation="Local"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             PreviewKeyDown="OnPanelPreviewKeyDown"
+             Background="Transparent">
+    <UserControl.Resources>
+
+        <!-- Столбец названий добавляемых полей: жирный малиновый (как в отчётах);
+             на выделенной (синей) строке — белый, чтобы был виден. Поля по краям
+             ≈ по символу: ширина по содержимому включает эти поля. -->
+
+        <!-- Столбец значений: поля по краям ≈ по символу (ширина по содержимому). -->
+        <Style x:Key="FieldValueCell" TargetType="TextBlock">
+            <Setter Property="Padding" Value="8,0,8,0" />
+        </Style>
+
+        <!-- Шаблон TabControl БЕЗ полосы ярлыков: применяется при добавлении/правке
+             ОДНОЙ записи справочника (ярлыки «Было»/«Станет» там ни к чему — запись
+             справочника не операция). -->
+        <ControlTemplate x:Key="HeaderlessTabs" TargetType="TabControl">
+            <ContentPresenter ContentSource="SelectedContent" />
+        </ControlTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <!-- ПОЛОСА ЗАПИСЕЙ — ПОД ВЕРХНЕЙ ТАБЛИЦЕЙ (решение пользователя, 12.09.2026):
+                 переключатель «таблица/форма», кнопки записи и навигация относятся к ВЕРХНЕЙ
+                 таблице, а стояли внизу, под таблицей уровня операции. -->
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок встроенного окна -->
+        <TextBlock x:Name="HeaderText" Grid.Row="0"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <!-- Значок помощи: тема задаётся из кода (операция «Добавить» или справочники). -->
+        <views:HelpButton x:Name="HelpIcon" Grid.Row="0" Topic="Добавить" />
+        <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как во всех окнах Системы.
+             Делает ровно то же, что кнопка «Назад» внизу: закрывает окно, не записывая.
+             Своя кнопка, а не общий views:BackButton: тот отдаёт решение оболочке, а здесь
+             уход обязан пройти через ту же проверку несохранённого, что и «Назад». -->
+        <Button x:Name="BackIcon" Grid.Row="0" Style="{StaticResource IconButton}"
+                Width="28" Height="28" Padding="0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
+                Click="OnCancel" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+            <Viewbox Width="22" Height="22">
+                <Canvas Width="24" Height="24">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="2.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 13,6 A 8,8 0 1 1 5,14" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                </Canvas>
+            </Viewbox>
+        </Button>
+
+        <!-- Ярлыки «Было»/«Станет» — для единообразия со всеми окнами операций.
+             Добавление ничего не расходует, поэтому «Было» пуст; активен по
+             умолчанию ярлык с данными («Станет»). -->
+        <!-- Ярлыки в обход значений НЕ ВХОДЯТ: пользователь ходит по полям, а ярлык
+             переключается Ctrl+Tab, как принято в окнах с вкладками. -->
+        <TabControl x:Name="Tabs" KeyboardNavigation.TabNavigation="None" Grid.Row="1" Background="{DynamicResource App.Background}" SelectedIndex="1">
+            <TabItem x:Name="BeforeTab" Header="{views:Loc Было}" ToolTip="{views:Loc Переключение ярлыков (Ctrl+Tab)}">
+                <!-- Таблица ПУСТАЯ всегда: добавление ничего не расходует. Показана ради
+                     единообразия — во всех операциях «Было» выглядит одинаково, и пустая
+                     таблица понятнее пояснения текстом. -->
+                <DataGrid Margin="0,8,0,0" ItemsSource="{x:Null}"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Width="Auto" MinWidth="120" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Width="*" MinWidth="120" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <TabItem Header="{views:Loc Станет}" ToolTip="{views:Loc Переключение ярлыков (Ctrl+Tab)}">
+            <!-- Форма записи с навигацией; рядом — кнопка добавления новой записи -->
+            <Grid Margin="0,8,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- ЗНАЧКИ НАД ТАБЛИЦЕЙ, СЛЕВА — там, где в Системе стоят значки работы с
+                     таблицей во всех прочих окнах. Прежде «Иерархия» жила вверху справа, рядом
+                     с помощью, и читалась как значок окна, а не как действие над таблицей. -->
+                <!-- Отступ — НА САМОЙ КНОПКЕ, а не на полосе: когда дерева нет и кнопка скрыта,
+                     полоса обязана не занимать ни точки. -->
+                <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Left">
+                    <!-- ЗНАЧОК «ИЕРАРХИЯ» — возврат в дерево связанных таблиц прямо отсюда.
+                         Кнопкой «Назад» в цепочке окон легко запутаться, а дерево — общая
+                         точка отсчёта. Виден только там, где дерево есть (задаётся из кода). -->
+                    <Button x:Name="TreeIcon" Style="{StaticResource IconButton}"
+                            Margin="0,0,0,4"
+                            Visibility="Collapsed" Click="OnGoToTree"
+                            ToolTip="{views:Loc Иерархия связанных таблиц}">
+                        <Viewbox Width="28" Height="28">
+                            <Canvas Width="24" Height="24">
+                                <Path StrokeThickness="1.6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Data="M9,3 H15 V7 H9 Z M12,7 V11 M5,11 H19 M5,11 V14 M19,11 V14 M2,14 H8 V18 H2 Z M16,14 H22 V18 H16 Z" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+
+                <!-- ВИД «ТАБЛИЦА»: записи строками, поля столбцами — та же форма, повёрнутая
+                     набок. Столбцы собираются из самих полей (см. FieldTable): у каждого
+                     справочника они свои, постоянного набора здесь нет. Ячейки берут ТЕ ЖЕ
+                     шаблоны, что и форма, — значки, списки и календарь работают одинаково.
+                     Показывается вместо RecordGrid по переключателю в полосе записей. -->
+                <DataGrid x:Name="RecordTable" TabIndex="1" KeyboardNavigation.TabNavigation="Once"
+                          KeyboardNavigation.DirectionalNavigation="Contained" Grid.Row="1"
+                          Visibility="Collapsed"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0" Margin="0,8,0,0"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}"
+                          views:EditFlow.Enabled="True"
+                          views:EditFlow.AutoFocus="False"
+                          views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                          SelectionChanged="OnRecordTableSelectionChanged"
+                          CellEditEnding="OnRecordCellEditEnding" />
+
+                <DataGrid x:Name="RecordGrid" TabIndex="1" KeyboardNavigation.TabNavigation="Once"
+                          KeyboardNavigation.DirectionalNavigation="Contained" Grid.Row="1"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0" Margin="0,8,0,0"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}"
+                          views:EditFlow.Enabled="True" views:EditFlow.Primary="True"
+                          views:EditFlow.AutoFocus="False"
+                          views:EditFlow.OkButton="{Binding ElementName=OkButton}"
+                          CellEditEnding="OnRecordCellEditEnding">
+                    <!-- EditFlow.AutoFocus=False: начальный курсор ставит сама панель
+                         (FocusCurrent → FocusRecordValueCell), чтобы у существующего объекта он
+                         вставал на его числовое поле, а не на «Название» (первое редактируемое,
+                         которое забирал авто-фокус EditFlow). Зелёная подсветка ячеек остаётся. -->
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="60"
+                                            ElementStyle="{StaticResource FieldNameCell}" />
+                        <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="60"
+                                                CellTemplateSelector="{StaticResource FormValueSelector}"
+                            CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- ПОЛОСА ЗАПИСЕЙ (переключатель вида, плюс/корзина, навигация) ПЕРЕЕХАЛА ВНИЗ,
+                     в один ряд с кнопками «Назад» и «Сохранить» (решение пользователя,
+                     10.09.2026) — как в самом справочнике, откуда окно и открывают. -->
+            </Grid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Слева — переключатель вида и кнопки записи, следом навигация. -->
+        <DockPanel x:Name="RecordBar" Grid.Row="2" Margin="0,10,0,0" ClipToBounds="True"
+                    HorizontalAlignment="Left" KeyboardNavigation.TabIndex="2"
+                    KeyboardNavigation.TabNavigation="Once"
+                    KeyboardNavigation.DirectionalNavigation="Continue" VerticalAlignment="Center">
+            <!-- ПЕРЕКЛЮЧАТЕЛЬ «ТАБЛИЦА/ФОРМА» — первым в полосе, как во всех окнах
+                 операций. Виден там же, где полоса записей: у правки ОДНОЙ записи
+                 справочника её нет, и переключать там нечего. -->
+            <ToggleButton x:Name="ModeToggle" DockPanel.Dock="Left"
+                          Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
+                          VerticalAlignment="Center" IsChecked="True"
+                          Checked="OnModeChanged" Unchecked="OnModeChanged"
+                          ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+            <StackPanel x:Name="RecordEditButtons" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource IconButton}" Click="OnAddRecord" ToolTip="{views:Loc Добавить запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M19,13 H13 V19 H11 V13 H5 V11 H11 V5 H13 V11 H19 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Click="OnRemoveRecord" ToolTip="{views:Loc Удалить текущую запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,19 C6,20.1 6.9,21 8,21 H16 C17.1,21 18,20.1 18,19 V7 H6 Z M19,4 H15.5 L14.5,3 H9.5 L8.5,4 H5 V6 H19 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+
+            <!-- НАВИГАЦИЯ — СЛЕВА, РЯДОМ С КНОПКАМИ ЗАПИСИ, а не у правого края (решение
+                 пользователя): так она стои́т во всех прочих окнах. Отступ полуторный от
+                 обычного промежутка между группами (16 → 24). -->
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
+                        Margin="24,0,0,0">
+                <Button x:Name="FirstBtn" Style="{StaticResource IconButton}" Click="OnFirst" ToolTip="{views:Loc Первая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button x:Name="PrevBtn" Style="{StaticResource IconButton}" Click="OnPrev" ToolTip="{views:Loc Предыдущая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <!-- Счётчик записей + зелёная ПОДСВЕТКА (заливка) при открытии с
+                     несколькими записями — вариант «подсветка», как у счётчиков «Было-Станет».
+                     Заливка отдельным слоем ПОЗАДИ текста (базовая Opacity=0): пульсирует
+                     только фон, текст виден всегда. -->
+                <Grid Margin="12,0" VerticalAlignment="Center">
+                    <Border x:Name="CountFlashBox" CornerRadius="3"
+                            Background="#B34CD964" Opacity="0" IsHitTestVisible="False" />
+                    <TextBlock x:Name="PositionText" VerticalAlignment="Center"
+                               MinWidth="64" TextAlignment="Center" FontSize="16" FontWeight="SemiBold"
+                               Foreground="{DynamicResource App.Foreground}" />
+                </Grid>
+                <Button x:Name="NextBtn" Style="{StaticResource IconButton}" Click="OnNext" ToolTip="{views:Loc Следующая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button x:Name="LastBtn" Style="{StaticResource IconButton}" Click="OnLast" ToolTip="{views:Loc Последняя}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Уровень операции: строки таблицы (относятся ко всей операции).
+             Скрыто, если операционных полей нет (например, в справочниках). -->
+        <!-- Заголовки и пустые области фокус не берут: на снимке было видно, как он
+             уходил в промежуток между таблицами, а оттуда — за пределы окна. -->
+        <DataGrid x:Name="OpGrid" TabIndex="3" KeyboardNavigation.TabNavigation="Once"
+                          KeyboardNavigation.DirectionalNavigation="Contained" Grid.Row="3" Margin="0,12,0,0"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  HeadersVisibility="Column" GridLinesVisibility="All"
+                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                  FontSize="14" RowHeaderWidth="0"
+                  ColumnHeaderStyle="{StaticResource GridEditorHeader}"
+                  views:EditFlow.Enabled="True"
+                  views:EditFlow.OkButton="{Binding ElementName=OkButton}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                    IsReadOnly="True" Width="Auto" MinWidth="60"
+                                    ElementStyle="{StaticResource FieldNameCell}" />
+                <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="60"
+                                        CellTemplateSelector="{StaticResource FormValueSelector}"
+                    CellEditingTemplateSelector="{StaticResource FormEditSelector}">
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- НИЖНИЙ РЯД: «Назад» слева (она возвращает в предыдущее окно, а не отменяет запись),
+             следом полоса записей, «Сохранить» — справа.
+             РАЗМЕРЫ — КАК В РОДИТЕЛЬСКОМ ОКНЕ СПРАВОЧНИКА (решение пользователя, 10.09.2026):
+             кнопки 120 с отступами 16,7, значки 28, счётчик 64/16. Прежде полоса записей стояла
+             отдельной строкой над кнопками, а значки были мельче. -->
+        <!-- СЕТКА, А НЕ DOCKPANEL: у кнопок свои столбцы, у полосы записей — средний, и при узком
+             окне полоса подрезается своим столбцом, а не наезжает на «Сохранить» (в DockPanel
+             дети при нехватке места накладываются друг на друга). -->
+        <Grid Grid.Row="4" Margin="0,18,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <Button x:Name="BackButton" TabIndex="4" Grid.Column="0" Content="{views:Loc Назад}"
+                    MinWidth="120" Padding="16,7" Margin="0,0,16,0" VerticalAlignment="Center"
+                    Click="OnCancel" PreviewKeyDown="OnBackKeyDown" />
+            <Button x:Name="OkButton" TabIndex="5" Grid.Column="2" Content="{views:Loc Добавить}"
+                    MinWidth="120" Padding="16,7" Margin="16,0,0,0" VerticalAlignment="Center"
+                    PreviewKeyDown="OnOkKeyDown" IsDefault="True" Click="OnOk" />
+
+        </Grid>
+    </Grid>
+</UserControl>

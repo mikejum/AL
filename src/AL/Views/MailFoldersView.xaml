@@ -1,0 +1,91 @@
+﻿<UserControl x:Class="AL.Views.MailFoldersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:MailFoldersViewModel}">
+    <UserControl.Resources>
+        <!-- ОДНА РАЗМЕТКА НА ОБА ЯРЛЫКА. Показывают они одно и то же — общую папку и таблицу
+             индивидуальных, — а разное в них только данные, и те привязаны к открытому ярлыку
+             (см. ActiveTab). Тот же приём, что в «Корреспонденции». -->
+        <DataTemplate x:Key="FolderPage">
+            <DockPanel Margin="10,12,10,10">
+
+                <!-- ⚠️ ОБЩЕЙ ПАПКИ ЗДЕСЬ БОЛЬШЕ НЕТ (решение пользователя, 07.09.2026): она
+                     задаётся в самой «Корреспонденции», под своим ярлыком. Здесь — только
+                     индивидуальные папки контрагентов. -->
+                <!-- Подписи над таблицей нет (решение пользователя): окно и так называется
+                     «Индивидуальные настройки», а в таблице — контрагент и его папка. -->
+
+                <DataGrid ItemsSource="{Binding Rows}" IsReadOnly="True"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          FontSize="14" RowHeaderWidth="0"
+                          ColumnHeaderStyle="{StaticResource GridHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Контрагент}" Binding="{Binding Counterparty}"
+                                            Width="Auto" MinWidth="160" />
+                        <DataGridTextColumn Header="{views:Loc Папка}" Binding="{Binding Folder}"
+                                            Width="*" MinWidth="220" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!-- Поля окна — общие для встроенных окон Системы (образец: «Архив документов»,
+         «Составные части»): 28 слева и справа, 20 сверху, 24 снизу. Прежде было своё, и
+         кнопка стояла ниже общего уровня (замечено пользователем). -->
+    <DockPanel Margin="28,20,28,24">
+
+        <!-- «Назад» — слева, как во всех встроенных окнах. Записывать тут нечего: общая папка
+             сохраняется сразу, а индивидуальные только показываются. -->
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+                    HorizontalAlignment="Left" Click="OnBack" />
+        </DockPanel>
+
+        <!-- Шапка: заголовок слева, возврат и помощь справа — как во всех окнах Системы. -->
+        <DockPanel DockPanel.Dock="Top">
+            <views:HelpButton DockPanel.Dock="Right" Topic="Индивидуальные настройки" />
+
+            <!-- Значок «вернуться в предыдущее окно»: делает ровно то же, что кнопка «Назад»
+                 внизу, и тем же путём — своего ухода из окна значок не заводит. -->
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}"
+                    Width="28" Height="28" Padding="0" Margin="0,0,14,0"
+                    VerticalAlignment="Center"
+                    Click="OnBack" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+                <Viewbox Width="22" Height="22">
+                    <Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="2.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M 13,6 A 8,8 0 1 1 5,14" />
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                    </Canvas>
+                </Viewbox>
+            </Button>
+
+            <TextBlock Text="{views:Loc Индивидуальные настройки}"
+                       FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
+                       Foreground="{DynamicResource App.Foreground}" />
+        </DockPanel>
+
+        <!-- ЯРЛЫКИ: папки у входящих и исходящих разные, и общая тоже своя у каждой. -->
+        <TabControl Background="{DynamicResource App.Background}"
+                    SelectedIndex="{Binding ActiveTab, Mode=TwoWay}">
+            <TabItem Header="{views:Loc Входящие}">
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource FolderPage}" />
+            </TabItem>
+            <TabItem Header="{views:Loc Исходящие}">
+                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource FolderPage}" />
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>
