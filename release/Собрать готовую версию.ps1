@@ -293,7 +293,7 @@ try {
         $fixed = $relative -in @('AL.exe', 'AL.deps.json', 'AL.runtimeconfig.json', 'base.accdb', 'appsettings.json',
             'README.md', 'README_programmer.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'default-reports.json', 'docs/Help.docx', 'docs/Модель AL.md')
         $picture = $relative -match '^default-pics/[^/]+\.png$'
-        if (-not ($runtime -or $fixed -or $picture)) { throw "посторонний файл в релизе: $relative" }
+        if (-not ($runtime -or $fixed -or $picture)) { throw "посторонний файл в релизе: $relative (корень: $stage; файл: $($file.FullName))" }
     }
 
     # ---------- 7. архив ----------

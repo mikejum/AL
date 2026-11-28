@@ -26,6 +26,9 @@ jobs:
         run: ./release/Install-AccessRuntime.ps1
       - name: Build and verify release archive
         shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           # pwsh reads this UTF-8 command; Windows PowerShell runs the ACE checks.
           & powershell.exe -NoProfile -ExecutionPolicy Bypass -File './release/Собрать готовую версию.ps1' -Out "$env:RUNNER_TEMP/AL-release-output"
