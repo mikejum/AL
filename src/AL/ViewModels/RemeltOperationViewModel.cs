@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -16,13 +13,14 @@ namespace AL.ViewModels;
 /// «Было»/«Стало». «Было» — исходный объект целиком (просмотр). «Стало» — один элементарный
 /// объект (сплав).
 ///
-/// ЧТО В «СТАНЕТ» ПРАВИТСЯ: НАЗВАНИЕ — всегда; МАССА — только когда её надо СПРОСИТЬ (результат
-/// весовой, а у исходного массы нет, см. <c>NeedsMass</c>); количество и номинал не правятся
-/// никогда — их определяет сама операция. Разметка общая с «Изменить»/«Разобрать»
+/// ЧТО В «СТАНЕТ» ПРАВИТСЯ: НАЗВАНИЕ — всегда; ВЕЛИЧИНА — только когда её надо СПРОСИТЬ (результат
+/// в сохраняющем измерителе, а у исходного такого нет, см. <c>NeedsConserved</c>); номинал не правится
+/// никогда — его определяет сама операция. Разметка общая с «Изменить»/«Разобрать»
 /// (<c>ModifyOperationView</c>).
 /// </summary>
 public sealed partial class RemeltOperationViewModel : ObservableObject, IBeforeAfterOperation, IWorkTimeAware
 {
+    private readonly OperationInputFeedback _inputFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
@@ -43,6 +41,11 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     private readonly IShellHost _shell;
     private readonly int _sourceId;
 
+    private AL.Data.Labor? _sourceLabor;
+
+    /// <summary>Накопители Труда исходного (Пв, Ов; 16.10.2026).</summary>
+    private AL.Data.Labor SourceLabor => _sourceLabor ??= _repo.GetLabors(new[] { _sourceId }).GetValueOrDefault(_sourceId);
+
     /// <summary>
     /// ОТЛОЖЕН ЛИ ИСХОДНЫЙ ОБЪЕКТ под основание — для значка «Рз» (решение пользователя,
     /// 12.09.2026, см. ObjectReserve). Читается ОДИН раз: источник в этом окне один.
@@ -57,7 +60,6 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     private SplitSource _source = null!;
     private DateTime? _latestArrival;
     private bool _sourcePlanned;
-    private bool _adjusting;
 
     /// <summary>
     /// false — «Расплавить» (составной → сложный элементарный).
@@ -88,11 +90,11 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     /// </summary>
     public LabourField Labour { get; } = new();
 
-    public string CommitText => _meltUnits ? "Сплавить" : "Расплавить";
+    public string CommitText => CorrectionOperationId.HasValue ? "Исправить" : _meltUnits ? "Сплавить" : "Расплавить";
 
     public IReadOnlyList<string> CatalogPropertyColumns => _catalog.PropertyColumns();
 
-    public string HeaderText => "2. " + (_meltUnits ? "Сплавить объект" : "Расплавить объект");
+    public string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : "2. " + (_meltUnits ? "Сплавить объект" : "Расплавить объект");
 
     /// <summary>Глава помощи: сплавление → «Сплавить/Смешать», расплавление → «Расплавить».</summary>
     public string HelpTopic => _meltUnits ? "Сплавить/Смешать" : "Расплавить";
@@ -104,6 +106,11 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     public ObservableCollection<SplitPartRowViewModel> BeforeRows { get; } = new();
 
     public ObservableCollection<SplitPartRowViewModel> AfterRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures); строки обеих сторон подключены.</summary>
+    public ShownMeasures Shown => _shown ??= new ShownMeasures().Track(BeforeRows).Track(AfterRows);
+
+    private ShownMeasures? _shown;
 
     /// <summary>
     /// НАБЛЮДАЕМЫЙ СПИСОК, А НЕ ОБЫЧНЫЙ: строка «Работа выполнена» появляется и исчезает,
@@ -152,9 +159,6 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
 
     public string RowPosition => AfterRows.Count == 0 ? "0 / 0" : $"1 / {AfterRows.Count}";
 
-    /// <summary>Счётчик «Всего объектов» в расплавке не нужен (объект один).</summary>
-    public bool ShowObjectCount => false;
-
     // Строк по одной с каждой стороны — навигация тривиальна, но окну нужны команды.
     //
     // КНОПКИ ВСЕГДА ПРИТУШЕНЫ: листать нечего, объект один. Правило Системы — кнопка, которой
@@ -185,7 +189,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось считать информацию об объекте.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось считать информацию об объекте. {ex.Message}");
             return false;
         }
 
@@ -195,7 +199,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
             return false;
         }
 
-        if (!_source.Available)
+        if (!_source.Available && CorrectionOperationId is null)
         {
             _dialog.ShowMessage("Объект выбыл: операция с ним невозможна.");
             return false;
@@ -221,24 +225,29 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
 
         BeforeRows.Clear();
         AfterRows.Clear();
+        Shown.Update(new[] { _source.Amounts });   // О, Д, П – по правилу показа (MeasureDisplay)
 
         // «Было»: исходный объект целиком, только просмотр.
         var before = new SplitPartRowViewModel(_source.Name, editable: false,
-            hasQty: true, hasMass: true, hasSum: true, withFlags: true,
+            editableMeasures: Measures.All, withFlags: true,
             // «Рв» — СТРОКОЙ ФОРМЫ. Здесь показывается только форма (объект один), и без этого
             // рабочее время не показалось бы нигде: столбца таблицы у этого окна больше нет.
             withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
         before.SetFlags(_source.Composite, _source.Complex);
+        before.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _sourceId).Value;
         // «Пл» — разряд объекта: тот же расчёт, что во всех списках Системы.
         before.PlannedStatus = ComplectRow.PlannedCode(_source.Planned, _source.Obligation, _source.Deadline ?? DateTime.MaxValue);
         // «Рз» — резервирование (решение пользователя, 12.09.2026).
         before.Reserved = SourceReserved;
         // Рабочее время исходного объекта — для столбца «Рв» (только просмотр).
-        before.WorkField.Value = AL.Data.WorkTimeRule.EditText(_source.WorkTime);
-        before.QtyField.Value = FmtInt(_source.Quantity);
-        before.MassField.Value = FmtDouble(_source.Mass);
-        before.SumField.Value = FmtMoney(_source.Sum);
-        before.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name));
+        before.ShowLabor(SourceLabor);   // Пв и Ов вместо Труда (16.10.2026)
+        // Числа исходного — по всем измерителям (этап 3, 27.09.2026): и объём, длина, площадь.
+        foreach (var m in Measures.All)
+        {
+            before.FieldOf(m).Value = FmtAmount(m, _source.Amounts[m]);
+        }
+
+        before.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name, _source.ObjectId));
         BeforeRows.Add(before);
 
         // «Стало»: один элементарный (Составной=нет). «Расплавить» — Сложный=да; «Сплавить»-
@@ -252,10 +261,9 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         // НАЗВАНИЕ ПО УМОЛЧАНИЮ – «… расплавленный» (решение пользователя, 25.09.2026); занятое объектом
         // с другими свойствами – с цифрой (DefaultObjectName). Результат элементарный; сложный при
         // расплавлении, при сплавлении единиц – как исходный; измеритель выбирает пользователь.
-        AfterRows.Add(MakeAfter(
-            AL.Services.DefaultObjectName.Free(_repo, AL.Services.DefaultObjectName.Melted(_source.Name),
-                format: null, structure: 1, matter: _meltUnits ? (_source.Complex ? 2 : 1) : 2),
-            _source.Mass ?? 0d, _source.Sum ?? 0m));
+        _defaultName = AL.Services.DefaultObjectName.Free(_repo, AL.Services.DefaultObjectName.Melted(_source.Name),
+            format: null, structure: 1, matter: _meltUnits ? (_source.Complex ? 2 : 1) : 2);
+        AfterRows.Add(MakeAfter(_defaultName, _source.Amounts));
 
         // Правка вписанного времени тут же меняет «Рв» на «Станет».
         Labour.Changed -= RefreshAfterWork;
@@ -263,6 +271,8 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
 
         BuildCharacteristics();
         Show();
+        // ВВОД НАЧИНАЕТСЯ С «БЫЛО», ЕСЛИ ТАМ ЕСТЬ ЧТО ПРАВИТЬ (запрос пользователя, 08.10.2026), иначе – «Станет».
+        ActiveTab = BeforeRows.Any(r => r.HasEditableNumber) ? 0 : 1;
         return true;
     }
 
@@ -292,30 +302,16 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     {
         if (AfterRows.Count > 0)
         {
-            AfterRows[0].WorkField.Value = AL.Data.WorkTimeRule.EditText(
-                AL.Data.WorkTimeRule.Round((_source.WorkTime ?? 0d) + Labour.Current));
+            AfterRows[0].ShowLabor(SourceLabor + Labour.Current);
         }
     }
 
-    /// <summary>
-    /// Массу результата надо СПРОСИТЬ: у исходного её нет, а РЕЗУЛЬТАТ ЗДЕСЬ ВСЕГДА ВЕСОВОЙ
-    /// (количество 0, число — масса). Плавление — оно и есть превращение вещи в вещество, а
-    /// вещество меряется массой; это верно и для расплавления, и для сплавления единиц, и у
-    /// сложного объекта, и у простого (решение пользователя). ПРОСТОТА/СЛОЖНОСТЬ при этом
-    /// не меняется: простой остаётся простым.
-    ///
-    /// Без массы объект вышел бы либо вообще без числового значения, либо денежным (если у
-    /// исходного есть номинал) — ни то, ни другое плавлению не позволено.
-    ///
-    /// У «Сплавить единицы» вопрос задаётся ВСЕГДА: операция требует количества больше 1, то
-    /// есть исходный объект штучный, а у штучного массы не бывает вовсе.
-    /// </summary>
-    private bool NeedsMass => (_source.Mass ?? 0d) <= 0d;
-
-    private SplitPartRowViewModel MakeAfter(string name, double mass, decimal sum)
+    private SplitPartRowViewModel MakeAfter(string name, Amounts source)
     {
+        // Правятся все натуральные показатели: количество и каждый сохраняющий измеритель (масса,
+        // объём, длина, площадь — этап 3, 27.09.2026); номинал запирается ниже.
         var row = new SplitPartRowViewModel(name, editable: true,
-            hasQty: true, hasMass: true, hasSum: true, withFlags: true,
+            editableMeasures: Measures.All.Where(m => !m.IsMoney).Append(Measures.Sum).ToList(), withFlags: true,
             nameSuggestions: _repo.GetObjectCatalogNames(),
             // «Рв» — строкой формы (см. выше): таблицы у этого окна нет.
             withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
@@ -330,22 +326,32 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         row.NameField.IsReadOnly = false;
 
         // ИЗМЕРИТЕЛЬ РЕЗУЛЬТАТА ВЫБИРАЕТ ПОЛЬЗОВАТЕЛЬ (решение пользователя, 06.09.2026):
-        // «Количество» — штучный, «Масса» — весовой; заполняют ровно одно (проверка при
-        // записи). Умолчание прежнее — весовой: масса исходного, а если её нет (штучный
-        // исходный, «Собрать» даёт штуку без массы) — пусто, задаёт человек. Прежде результат
-        // был всегда весовым, количество не правилось никогда, масса — только когда её не было.
-        row.QtyField.IsReadOnly = false;
-        row.MassField.IsReadOnly = false;
+        // «Количество» — штучный, «Масса» — весовой, «Объём», «Длина», «Площадь» — объёмный,
+        // протяжённый, плоский (этап 3, 27.09.2026); заполняют ровно одно (проверка при записи).
+        // Умолчание прежнее — сохраняющий измеритель исходного (первый по перечню, у весового —
+        // масса), а если его нет (штучный исходный, «Собрать» даёт штуку без массы) — пусто,
+        // задаёт человек. Прежде результат был всегда весовым, количество не правилось никогда,
+        // масса — только когда её не было.
         // Номинал — только для чтения: неденежный объект (а расплавляются только неденежные)
         // нельзя превратить в денежный, задав ему номинал вручную.
         row.SumField.IsReadOnly = true;
 
         // ПРИ РАСПЛАВЛЕНИИ ТРУД НЕ МЕНЯЕТСЯ (правило «е») — показываем его прямо здесь; плюс
         // время, вложенное в этой операции (строка «Работа выполнена»), — база прибавит именно его.
-        row.WorkField.Value = AL.Data.WorkTimeRule.EditText(
-            AL.Data.WorkTimeRule.Round((_source.WorkTime ?? 0d) + Labour.Current));
-        row.MassField.Value = FmtDouble(mass);
-        row.SumField.Value = FmtMoney(sum);
+        row.ShowLabor(SourceLabor + Labour.Current);
+        if (source.FirstNonZero(Measures.Conserved.ToArray()) is { } own)
+        {
+            row.FieldOf(own).Value = FmtAmount(own, source[own]);
+        }
+        else
+        {
+            // ПРЕДЛОЖЕНИЕ ПО КОЭФФИЦИЕНТУ ИСХОДНОГО (решения пользователя, 12.10.2026): собственная величина × коэффициент. С
+            // количеством – коэффициент ПАРЫ с итогом (13.10.2026): название итога передаётся явно – строки в «Станет» ещё нет.
+            ProposeByFactor(row, name);
+        }
+
+        row.SumField.Value = FmtMoney(source.Sum);
+        _inputFeedback.Reset(row.SumField);
         row.LastSum = row.SumField.Value;
         row.SumField.PropertyChanged += (_, e) => OnSumChanged(row, e);
 
@@ -355,8 +361,22 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
             if (e.PropertyName == nameof(FieldEntry.Value))
             {
                 _catalog.AdjustCore(row.NameField.Value, row.CatalogProps);
+
+                // Пара зависит от итога (13.10.2026): другое название – другое предложение, если число не правили.
+                if (source.FirstNonZero(Measures.Conserved.ToArray()) is null)
+                {
+                    ProposeByFactor(row, row.NameField.Value);
+                }
             }
         };
+
+        // НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (05.10.2026): измеритель результата – единицей из списка неденежных форматов (номинал
+        // результата – только просмотр, скрыт).
+        if (Shown.UnitInput)
+        {
+            row.AttachUnits(Measures.All.Where(m => !m.IsMoney).ToList());
+        }
+
         return row;
     }
 
@@ -368,7 +388,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now, IsReadOnly = true }));
         Fields.Add(new FieldEntry
         {
-            Name = FOpTime, IsDate = true,
+            Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _sourcePlanned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _latestArrival, DateFormat, _sourcePlanned)
         });
         var defaultsOp = _meltUnits ? 6 : 7;
@@ -403,14 +423,14 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields);
+        Labour.AddTo(Fields, defaultsOp);
     }
 
     // ==================== Правка суммы ====================
 
     private void OnSumChanged(SplitPartRowViewModel row, PropertyChangedEventArgs e)
     {
-        if (_adjusting || e.PropertyName != nameof(FieldEntry.Value))
+        if (e.PropertyName != nameof(FieldEntry.Value))
         {
             return;
         }
@@ -418,6 +438,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         var text = row.SumField.Value?.Trim() ?? string.Empty;
         if (text.Length == 0)
         {
+            _inputFeedback.Reset(row.SumField);
             row.LastSum = string.Empty;
             return;
         }
@@ -425,42 +446,30 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         var normalized = text.Replace(',', '.');
         if (!double.TryParse(normalized, NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
         {
-            Revert(row, "Номинал должен быть числом.");
+            ReportInvalidSum(row, NumericField.InvalidFormatMessage);
             return;
         }
 
         if (value < 0)
         {
-            Revert(row, "Номинал не может быть отрицательным.");
+            ReportInvalidSum(row, NumericField.PositiveMessage);
             return;
         }
 
         var dot = normalized.IndexOf('.');
         if (dot >= 0 && normalized.Length - dot - 1 > 2)
         {
-            Revert(row, "Номинал – денежное поле: не более двух знаков после запятой.");
+            ReportInvalidSum(row, NumericField.TwoDecimalsMessage);
             return;
         }
 
+        _inputFeedback.Reset(row.SumField);
         row.LastSum = row.SumField.Value ?? string.Empty;
     }
 
-    private void Revert(SplitPartRowViewModel row, string message)
+    private void ReportInvalidSum(SplitPartRowViewModel row, string message)
     {
-        _adjusting = true;
-        try
-        {
-            row.SumField.Value = row.LastSum;
-        }
-        finally
-        {
-            _adjusting = false;
-        }
-
-        _dialog.ShowMessage(message);
-
-        // Общее правило: после сообщения курсор — на неладное значение (см. FieldFocus).
-        FieldFocus.Request(row.SumField);
+        _inputFeedback.RejectLater(_dialog, row.SumField, message);
     }
 
     // ==================== ОШИБКА → КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ ====================
@@ -471,7 +480,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     // пометки.
 
     /// <summary>Сообщение и просьба поставить курсор в поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     private FieldEntry? FieldNamed(string name) => Fields
@@ -481,6 +490,9 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
 
     public bool TryCommit()
     {
+        if (!_inputFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, Fields, BeforeRows.SelectMany(row => row.FormFields), AfterRows.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем (см. InvalidMarks).
         InvalidMarks.Clear(Fields);
         InvalidMarks.ClearRows(BeforeRows);
@@ -508,9 +520,16 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         {
             // Ярлык переключать не нужно: нижняя таблица стои́т ПОД ярлыками и видна
             // всегда — помеченную ячейку пользователь увидит сразу.
-            _dialog.ShowMessage(workError ?? "Ошибочное значение рабочего времени.");
-            return false;
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
         }
+
+        if (!Labour.ToolChanged && CorrectionOperationId is int original && _originalInputs?.IsTextOnly(opTime, addedWork, CorrectionInputs()) == true)
+        {
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original, Get(FComment), Fields, Collect,
+                CorrectionInitiator);
+        }
+
+        if (!OperationTimeRule.ValidateRegistration(_repo, new[] { _sourceId }, regDate, _dialog, FieldNamed(FRegTime))) return false;
 
         if (regDate > now)
         {
@@ -558,70 +577,111 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
 
         // Валюта — только номинал. Тип берём по самой строке результата (общее правило:
         // какое числовое поле задано, то и меряет объект).
+        var after = AfterRows[0];
         var curErr = ObjectNumericRule.ValidateCurrencyName(
             _repo.GetCurrencyObjectNames(), resultName,
-            isMoney: ObjectNumericRule.IsMoneyRow(
-                AfterRows[0].QtyField.Value, AfterRows[0].MassField.Value, AfterRows[0].SumField.Value));
+            isMoney: ObjectNumericRule.IsMoneyRow(Measures.All.Select(m => after.FieldOf(m).Value).ToList()));
         if (curErr is not null)
         {
-            AfterRows[0].NameField.Invalid = true;
+            after.NameField.Invalid = true;
             _dialog.ShowMessage(curErr);
             return false;
         }
 
-        var resultSum = ParseMoney(AfterRows[0].SumField.Value);
+        var resultSum = ParseMoney(after.SumField.Value);
 
         // ИЗМЕРИТЕЛЬ РЕЗУЛЬТАТА — ПО ВЫБОРУ ПОЛЬЗОВАТЕЛЯ: заполнено «Количество» — штучный,
-        // «Масса» — весовой; ровно одно из двух (правило Системы: числовое поле одно).
-        var qtyText = (AfterRows[0].QtyField.Value ?? string.Empty).Trim();
-        var massText = (AfterRows[0].MassField.Value ?? string.Empty).Trim();
+        // «Масса» — весовой, «Объём», «Длина», «Площадь» — объёмный, протяжённый, плоский (этап 3,
+        // 27.09.2026); ровно одно (правило Системы: числовое поле одно).
+        var natural = Measures.All.Where(m => !m.IsMoney).ToList();
 
         // ТЕКСТ В ЧИСЛОВОМ ПОЛЕ — НЕДОПУСТИМЫЙ ФОРМАТ (тест пользователя № 16, 14.09.2026): прежде
         // он считался «поле не задано» и при заполненной массе молча пропадал.
-        if (ObjectNumericRule.FirstBad(AfterRows[0].QtyField, AfterRows[0].MassField) is { } badField)
+        if (ObjectNumericRule.FirstBad(natural.Select(after.FieldOf).ToArray()) is { } badField)
         {
             ActiveTab = 1;
             badField.Invalid = true;
-            return Fail(ObjectNumericRule.FormatMessage(badField.Name), badField);
+            return Fail(ObjectNumericRule.FormatMessage(badField.Name, badField.Value), badField);
         }
 
-        var hasQty = ObjectNumericRule.IsSet(qtyText);
-        var hasMass = ObjectNumericRule.IsSet(massText);
-
-        if (hasQty == hasMass)
+        var set = natural.Where(m => ObjectNumericRule.IsSet(after.FieldOf(m).Value)).ToList();
+        if (set.Count != 1)
         {
             ActiveTab = 1;
-            return Fail(hasQty
-                    // Редакция пользователя, 14.09.2026.
-                    ? "Заполните одно числовое поле: либо «Количество» (штучный объект), либо «Масса» (весовой)."
-                    : "Впишите число результата: «Количество» (штучный объект) либо «Масса» (весовой).",
-                hasQty ? AfterRows[0].MassField : AfterRows[0].QtyField);
+            // Заполнено несколько — курсор во второе из заполненных (его и стирать); пусто — в «Количество».
+            return Fail(set.Count > 1
+                    ? ResultMeasureWords.TooManyMessage(set)
+                    : ResultMeasureWords.NoneMessage(),
+                set.Count > 1 ? after.FieldOf(set[1]) : after.QtyField);
         }
 
+        // ВЕЛИЧИНЫ ИТОГА ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3): ровно один натуральный показатель и номинал;
+        // прежние resultQty/resultMass — согласованно с ними (репозиторий при заданных величинах их
+        // не читает).
+        var measure = set[0];
+        var measureText = (after.FieldOf(measure).Value ?? string.Empty).Trim();
+
+        // НЕСОВМЕСТИМЫЙ ИТОГ ЗАПРЕЩЁН (решение пользователя, 01.10.2026): объём, длина и площадь между
+        // собой не переводятся. Итог годится, если его измеритель у исходного есть либо у собственного
+        // измерителя исходного («Фт» эталона названия) есть с ним прямая пара коэффициента. То же – в базе.
+        var own = Measures.ByCodeOrNull(_repo.MeasureOfObjectName(_source.Name)) ?? _source.Amounts.FirstNonZero();
+        if (own is not null && !MeasureConversion.Joins(own, _source.Amounts, measure))
+        {
+            ActiveTab = 1;
+            return Fail(MeasureConversion.MeltMessage(_source.Name, own, measure), after.FieldOf(measure));
+        }
+
+        // НОВЫЙ КОЭФФИЦИЕНТ ИСХОДНОГО НАЗВАНИЯ (этап 4): итог X из собственной величины Y – «Y↔X» = X ÷ Y.
+        // Условия – как у «Собрать»: не плановая операция (величина – прогноз), у исходного нет ни
+        // измерителя итога, ни номинала, значение отличается от уже записанного.
+        (Factor Factor, double Value)? newFactor = null;
         int? resultQty = null;
         double? resultMass = null;
-        if (hasQty)
+        Amounts resultValues;
+        if (measure.IsPiece)
         {
-            if (!int.TryParse(qtyText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var q) || q < 1)
+            if (!int.TryParse(measureText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var q) || q < 1)
             {
                 ActiveTab = 1;
-                return Fail("«Количество» результата – целое число не меньше 1.", AfterRows[0].QtyField);
+                return Fail(NumericField.PositiveIntegerMessage, after.QtyField);
             }
 
             resultQty = q;
+            resultValues = Amounts.Single(Measures.Qty, q);
+
+            // ШТУЧНЫЙ ИТОГ – ТОЖЕ ПО ПАРЕ (13.10.2026; прежде коэффициент не вычислялся): предложение, вопрос, новая пара.
+            if (!CheckMeltProposal(measure, q, after.QtyField, opTime > regDate || _sourcePlanned))
+            {
+                return false;
+            }
+
+            newFactor = NewMeltFactor(own, measure, q, opTime > regDate || _sourcePlanned);
         }
         else
         {
-            if (!double.TryParse(massText.Replace(',', '.'), NumberStyles.Any,
-                    CultureInfo.InvariantCulture, out var massValue)
-                || Math.Round(massValue, 4, MidpointRounding.AwayFromZero) <= 0d)
+            if (!double.TryParse(measureText.Replace(',', '.'), NumberStyles.Any,
+                    CultureInfo.InvariantCulture, out var value)
+                || Math.Round(value, 4, MidpointRounding.AwayFromZero) <= 0d)
             {
                 ActiveTab = 1;
-                return Fail("«Масса» результата должна быть положительным числом.", AfterRows[0].MassField);
+                return Fail(ResultMeasureWords.PositiveMessage(measure), after.FieldOf(measure));
             }
 
-            resultMass = Math.Round(massValue, 4, MidpointRounding.AwayFromZero);
+            var rounded = Math.Round(value, 4, MidpointRounding.AwayFromZero);
+
+            // ИТОГ ПО КОЭФФИЦИЕНТУ (решения пользователя, 12.10.2026): поправлен – запрет либо вопрос о переписывании.
+            if (!CheckMeltProposal(measure, rounded, after.FieldOf(measure), opTime > regDate || _sourcePlanned))
+            {
+                return false;
+            }
+
+            resultMass = measure == Measures.Mass ? rounded : null;
+            resultValues = Amounts.Single(measure, (decimal)rounded);
+
+            newFactor = NewMeltFactor(own, measure, rounded, opTime > regDate || _sourcePlanned);
         }
+
+        resultValues = resultValues.With(Measures.Sum, resultSum);
 
         var expensePhaseValues = Collect("phaseExpense");
         var incomePhaseValues = Collect("phaseIncome");
@@ -639,25 +699,44 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
                     ? new[] { made }
                     : null;
 
+            // БЕЗ ВОПРОСА, если включено «Высчитывать коэффициенты перевода автоматически» (решение пользователя, 19.09.2026), –
+            // в транзакции операции (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            if (newFactor is { } nf && WritesFactors)
+            {
+                if (nf.Factor.IsPair)
+                {
+                    _repo.StagePairFactor(_source.ObjectId, _source.Name.Trim(), resultName, nf.Factor, nf.Value);
+                }
+                else
+                {
+                    _repo.StageObjectFactor(_source.ObjectId, nf.Factor, nf.Value);
+                }
+            }
+
             if (_meltUnits)
             {
                 _repo.MeltUnits(_source.ObjectId, resultName, resultSum,
                     regDate, opTime, commentOrNull,
                     expensePhaseValues, incomePhaseValues, operationValues, createdNames, addedWork,
-                    resultMass, resultQty);
+                    resultMass, resultQty, resultValues, CorrectionOperationId, CorrectionInitiator);
             }
             else
             {
                 _repo.RemeltObject(_source.ObjectId, resultName, resultSum,
                     regDate, opTime, commentOrNull,
                     expensePhaseValues, incomePhaseValues, operationValues, createdNames,
-                    resultMass, addedWork, resultQty);
+                    resultMass, addedWork, resultQty, resultValues, CorrectionOperationId, CorrectionInitiator);
             }
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось {(_meltUnits ? "сплавить" : "расплавить")} объект.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось {(_meltUnits ? "сплавить" : "расплавить")} объект. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
 
         return true;
@@ -693,6 +772,13 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
     private static string FmtDouble(double? v) => v is null || v.Value == 0
         ? string.Empty
         : Math.Round(v.Value, 4, MidpointRounding.AwayFromZero).ToString("0.####", CultureInfo.CurrentCulture);
+
+    /// <summary>Показ величины по измерителю: целое у количества, деньги у номинала, дробь у прочих (пусто при нуле).</summary>
+    private static string FmtAmount(Measure m, decimal? v) => m.IsPiece
+        ? FmtInt(v is null ? null : decimal.ToInt32(Math.Round(v.Value, 0, MidpointRounding.AwayFromZero)))
+        : m.IsMoney
+            ? FmtMoney(v)
+            : FmtDouble(v is null ? null : (double)v.Value);
 
     private static string FmtMoney(decimal? v) => v is null || v.Value == 0
         ? string.Empty

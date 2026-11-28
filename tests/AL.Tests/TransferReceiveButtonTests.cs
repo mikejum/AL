@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using AL.Services;
@@ -15,11 +13,11 @@ namespace AL.Tests;
 /// </summary>
 public sealed class TransferReceiveButtonTests : IDisposable
 {
-    private const string Refusal = "Получить объекты можно только от «чужого» контрагента. Для получения "
+    private const string Refusal = "Получить объекты можно только от «чужого» контрагента или работника. Для получения "
                                    + "от «своего» сделайте его текущим и передайте объекты.";
 
-    private const string LendRefusal = "Взять объекты в долг можно только у «чужого» контрагента. Чтобы взять "
-                                       + "в долг у «своего», сделайте его текущим и одолжите объекты.";
+    // Совет «сделайте его текущим и одолжите» снят: между своими одалживания нет (решение пользователя, 12.10.2026).
+    private const string LendRefusal = "Взять объекты в долг можно только у «чужого» контрагента или работника.";
 
     private readonly TestBase _db;
 
@@ -66,10 +64,6 @@ public sealed class TransferReceiveButtonTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }

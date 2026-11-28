@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -26,6 +24,9 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
     private readonly IDialogService _dialog;
     private readonly IShellHost _shell;
     private readonly List<int> _siblings;
+
+    /// <summary>Память области чтения на всё окно (см. LoadFor).</summary>
+    private readonly ReadMemoStore _memoStore = new();
 
     /// <summary>Операция, детализация которой сейчас открыта (из списка «Текущих операций»).</summary>
     private int _currentOpId;
@@ -62,31 +63,9 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
     [ObservableProperty]
     private OperationBreakdownViewModel? _breakdown;
 
-    /// <summary>Активная вкладка «Было(0)/Стало(1)», общая для детализации сверху и таблицы
-    /// свойств снизу: переключение ярлыка в одной синхронно переключает другую.</summary>
+    /// <summary>Активная вкладка нижней таблицы, независимая от верхней детализации.</summary>
     [ObservableProperty]
     private int _activeTabIndex;
-
-    partial void OnActiveTabIndexChanged(int value)
-    {
-        if (Breakdown?.Sides is { } sides && value >= 0 && value < sides.Length)
-        {
-            Breakdown.ActiveSide = sides[value];
-        }
-    }
-
-    private void OnBreakdownPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(OperationBreakdownViewModel.ActiveSide)
-            && Breakdown?.Sides is { } sides)
-        {
-            var idx = Array.IndexOf(sides, Breakdown.ActiveSide);
-            if (idx >= 0)
-            {
-                ActiveTabIndex = idx;
-            }
-        }
-    }
 
     /// <summary>Нижняя таблица, ярлык «Было»: свойства операции и фаз ДО правки.</summary>
     public ObservableCollection<FieldEntry> BeforeFields { get; } = new();
@@ -159,6 +138,9 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
     /// «Было/Стало»; обычная операция — только её детализация (таблица «Было/Стало» скрыта).</summary>
     private bool LoadFor(int opId)
     {
+        // Область чтения (07.10.2026): обе стороны и уровень операции спрашивают одни и те же поля и названия – раз; память
+        // области держит окно – при листании ◄ ► справочное не перечитывается (окно только показывает).
+        using var memo = _repo.ReadMemo(_memoStore);
         CorrectionBreakdownData? data;
         try
         {
@@ -166,13 +148,24 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать детализацию.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать детализацию. {ex.Message}");
             return false;
         }
 
         // ID операции, объекты которой показываем: у исправления — исправленная операция
         // (исправление объекты не трогает), у обычной — она сама.
         var breakdownOpId = data?.CorrectedOperationId ?? opId;
+
+        // ЛИСТАНИЕ – ТА ЖЕ ДЕТАЛИЗАЦИЯ (решение пользователя, 20.10.2026: верхняя таблица «смаргивала» – детализация создавалась заново,
+        // и окно объектов строилось с нуля). Есть прежняя – она перенацеливается на новую операцию, таблицы перезаполняются на месте.
+        if (Breakdown is { } shown)
+        {
+            shown.ShowPhaseTables = data is null;
+            shown.ShowOperationLevel = data is null;
+            shown.Retarget(breakdownOpId);
+            FinishLoad(opId, data, shown);
+            return true;
+        }
 
         var breakdown = new OperationBreakdownViewModel(_repo, _appState, _dialog, _shell, breakdownOpId)
         {
@@ -191,9 +184,14 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
             ShowOperationLevel = data is null
         };
         breakdown.Load();
-        breakdown.PropertyChanged += OnBreakdownPropertyChanged;
         Breakdown = breakdown;
+        FinishLoad(opId, data, breakdown);
+        return true;
+    }
 
+    /// <summary>Нижняя таблица «Было/Стало», заголовок и ярлык – после того как детализация собрана.</summary>
+    private void FinishLoad(int opId, CorrectionBreakdownData? data, OperationBreakdownViewModel breakdown)
+    {
         BeforeFields.Clear();
         AfterFields.Clear();
         if (data is not null)
@@ -211,15 +209,7 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
 
         HasChanges = data is not null;
 
-        // Ярлык по умолчанию — тот, что выбрала детализация (сторона с объектами); нижняя
-        // таблица встаёт на ту же вкладку.
-        if (breakdown.Sides is { Length: > 0 } sides)
-        {
-            var idx = Array.IndexOf(sides, breakdown.ActiveSide);
-            ActiveTabIndex = idx >= 0 ? idx : 0;
-        }
-
-        return true;
+        ActiveTabIndex = 0;
     }
 
     /// <summary>
@@ -262,7 +252,7 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
                 + "INNER JOIN [Объекты] o ON g.[Объект] = o.[ID]) "
                 + "WHERE f.[Операция] = ? AND o.[Субъект] = ? "
                 + "AND (f.[Расход] = True OR (o.[Плановый] = True AND "
-                + "(o.[Количество] < 0 OR o.[Масса] < 0 OR o.[Сумма] < 0)))",
+                + $"{Measures.AnyNegativeSql("o")}))", // знак – по всем измерителям (этап 6, 02.10.2026)
                 new object?[] { opId, subjectId });
 
             var mine = gave is { Rows.Count: > 0 } && gave.Rows[0][0] is not (null or DBNull)
@@ -283,14 +273,15 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
             return Lang.T("Детализация операции");
         }
 
-        var name = AL.Services.OperationVerbs.Full(SideNumber(opId, kind.Number));
+        var sideNumber = SideNumber(opId, kind.Number);
+        var name = AL.Services.OperationVerbs.Full(sideNumber);
         if (name.Length == 0)
         {
             return Lang.T("Детализация операции");
         }
 
-        return Lang.F("Детализация: {0}, {1}",
-            Lang.T(name), Lang.T(AL.Services.OperationVerbs.Performer(PerformerCode(kind))));
+        var performer = Lang.T(AL.Services.OperationVerbs.Performer(PerformerCode(kind)));
+        return Lang.F("Детализация: {0}, {1}", Lang.T(name), performer);
     }
 
     /// <summary>

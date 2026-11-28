@@ -1,12 +1,11 @@
-﻿using System;
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Threading;
 using System.Windows.Controls;
 using AL.ViewModels;
 
 namespace AL.Views;
 
-/// <summary>Список документов сделок: «19. Принять решение» и «Архив документов» (см. DealListViewModel).</summary>
+/// <summary>Список документов сделок: «7. Извещения» и «Архив документов» (см. DealListViewModel).</summary>
 public partial class DealListView : UserControl
 {
     public DealListView() => InitializeComponent();
@@ -49,7 +48,9 @@ public partial class DealListView : UserControl
         UiFlash.Ok(RefreshButton);
     }
 
-    private void OnReview(object sender, RoutedEventArgs e) => Vm?.Review();
+    private void OnReceive(object sender, RoutedEventArgs e) => Vm?.Receive();
+
+    private void OnDelete(object sender, RoutedEventArgs e) => Vm?.DeleteSelected();
 
 
 

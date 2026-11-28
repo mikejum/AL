@@ -1,15 +1,12 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
+﻿using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AL.ViewModels;
 
 /// <summary>
-/// Встроенное окно операции «Исправить» (Номер 10). Сверху — детализация выбранной
-/// операции, она здесь только для справки и не редактируется. Внизу — свойства:
+/// Текстовый режим стандартного окна «Исправить» (операция 16). Сверху — объекты
+/// выбранной операции, только для просмотра. Внизу — свойства:
 /// комментарий, пользовательские поля операции и поля каждой её фазы, заполненные
 /// действующими значениями и доступные для правки.
 ///
@@ -40,52 +37,25 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
     }
 
     public IShellHost Shell => _shell;
+    internal IDialogService Dialog => _dialog;
 
-    public string HeaderText => "2. " + "Исправить текстовые формулировки";
+    public string HeaderText => "2. Исправить";
 
     /// <summary>Детализация исправляемой операции — справочно, только для чтения.</summary>
     [ObservableProperty]
     private OperationBreakdownViewModel? _breakdown;
 
-    /// <summary>
-    /// Активная вкладка «Было(0)/Станет(1)», ОБЩАЯ для верхней (детализация) и нижней
-    /// (свойства) таблиц: переключение ярлыка в одной синхронно переключает другую.
-    /// </summary>
-    [ObservableProperty]
-    private int _activeTabIndex;
-
-    /// <summary>При смене вкладки внизу — переставляем ту же сторону в детализации сверху.</summary>
-    partial void OnActiveTabIndexChanged(int value)
-    {
-        if (Breakdown?.Sides is { } sides && value >= 0 && value < sides.Length)
-        {
-            Breakdown.ActiveSide = sides[value];
-        }
-    }
-
-    /// <summary>При смене стороны в детализации сверху — переставляем ту же вкладку внизу.</summary>
-    private void OnBreakdownPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName == nameof(OperationBreakdownViewModel.ActiveSide)
-            && Breakdown?.Sides is { } sides)
-        {
-            var idx = Array.IndexOf(sides, Breakdown.ActiveSide);
-            if (idx >= 0)
-            {
-                ActiveTabIndex = idx;
-            }
-        }
-    }
-
-    /// <summary>Вторая таблица, ярлык «Было» (только чтение): характеристики фаз и операции
-    /// ДО исправления — комментарий, поля операции, поля фаз (без полей времени).</summary>
+    /// <summary>Снимок текстовых свойств до исправления.</summary>
     public List<FieldEntry> BeforeFields { get; } = new();
 
-    /// <summary>Вторая таблица, ярлык «Станет» (редактируется): те же характеристики, но новые
+    /// <summary>Текстовые свойства нижней таблицы: новые
     /// значения — что запишется. Предзаполнены текущими значениями.</summary>
     public List<FieldEntry> AfterFields { get; } = new();
 
-    /// <summary>Третья таблица (по операции исправления, без ярлыков): время регистрации
+    /// <summary>Одна нижняя таблица стандартного редактора: исходные даты заперты, текст доступен.</summary>
+    public List<FieldEntry> EditorFields { get; } = new();
+
+    /// <summary>Сворачиваемые свойства самой записи исправления: время регистрации
     /// (только чтение), время операции (редактируется, не плановое), комментарий и поля
     /// операции исправления. Заполняет пользователь.</summary>
     public List<FieldEntry> CorrectionFields { get; } = new();
@@ -99,18 +69,12 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать свойства операции.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать свойства операции. {ex.Message}");
             return false;
         }
 
-        // Детализация — справочно (только чтение).
-        //
-        // ЯРЛЫК ВЕРХНЕЙ ЧАСТИ — «СТАЛО», А НЕ «СТАНЕТ» (замечание пользователя): наверху показана
-        // операция, которую исправляют, — она УЖЕ СОВЕРШЕНА, и её объекты уже стали такими.
-        // Будущее время осталось у НИЖНЕЙ таблицы: там правятся значения, которые станут
-        // новыми после исправления. Ярлыки синхронизированы, но называются по-разному
-        // сознательно: верх говорит о свершившемся, низ — о том, что будет записано.
-        Breakdown = new OperationBreakdownViewModel(_repo, _appState, _dialog, _shell, _operationId)
+        // Стандартный редактор показывает те же объекты под «Было/Станет», но не даёт их менять.
+        Breakdown = new OperationBreakdownViewModel(_repo, _appState, _dialog, _shell, _operationId, futureTense: true)
         {
             IsEmbedded = true,
 
@@ -118,23 +82,11 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
             ShowPhaseTables = false
         };
         Breakdown.Load();
-        // Синхронизация ярлыков верх/низ; по умолчанию — ПРАВАЯ сторона: внизу она называется
-        // «Станет» (её заполняет пользователь; на неё же встаёт курсор при открытии — см.
-        // OnCorrectLoaded), вверху — «Стало», ведь верх показывает уже совершённую операцию.
-        Breakdown.PropertyChanged += OnBreakdownPropertyChanged;
-        if (Breakdown.Sides is { Length: > 1 } sides)
-        {
-            Breakdown.ActiveSide = sides[1];
-        }
-        ActiveTabIndex = 1;
-
         BeforeFields.Clear();
         AfterFields.Clear();
         _phases.Clear();
 
-        // Вторая таблица: пара «Было» (текущее значение, только чтение) и «Станет» (новое
-        // значение, редактируется). БЕЗ полей времени: «Исправить» правит формулировки, а не
-        // время. Порядок: комментарий → поля операции → поля фаз.
+        // Исходный снимок и редактируемый текст. Время исходной операции заперто.
         void AddPair(string name, string? value, int? sourceFieldId, string? group)
         {
             BeforeFields.Add(new FieldEntry { Name = name, Value = value ?? string.Empty, IsReadOnly = true });
@@ -169,7 +121,15 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
             }
         }
 
-        // Ярлык «Исправление»: свойства самой операции исправления —
+        var moments = _repo.GetOperationMoments(_operationId);
+        EditorFields.Clear();
+        EditorFields.Add(new FieldEntry { Name = "Момент регистрации", IsReadOnly = true, IsDate = true,
+            Value = (moments.Registered ?? data.RegistrationDate).ToString(DateFmt) });
+        EditorFields.Add(new FieldEntry { Name = "Момент операции", IsReadOnly = true, IsDate = true,
+            Value = (moments.Moment ?? data.OperationTime).ToString(DateFmt) });
+        EditorFields.AddRange(AfterFields);
+
+        // Дополнительный блок: свойства самой операции исправления —
         // комментарий (по умолчанию) и поля операции (пустые). Заполняет пользователь.
         CorrectionFields.Clear();
         // ВРЕМЯ БЕРЁМ У ЧАСОВ СИСТЕМЫ (AppClock), а не у Windows: часы Системы пользователь
@@ -181,7 +141,7 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
             new FieldEntry { Name = "Момент регистрации", Value = correctionNow.ToString(DateFmt), IsReadOnly = true }));
         // Время операции исправления РЕДАКТИРУЕМО; в будущее нельзя — исправление не бывает
         // плановым (проверяется в TryCommit).
-        CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = correctionNow.ToString(DateFmt), IsDate = true });
+        CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = correctionNow.ToString(DateFmt), IsDate = true, AllowsFutureMoment = () => false });
         CorrectionFields.Add(new FieldEntry
         {
             Name = FComment,
@@ -208,6 +168,7 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
     /// <summary>Записать исправления. false — не удалось (сообщение уже показано).</summary>
     public bool TryCommit()
     {
+        if (!TextLengthRule.Validate(_dialog, BeforeFields, AfterFields, CorrectionFields)) return false;
         // Исправленные значения берём из «Станет» (вторая таблица).
         var comment = AfterFields
             .FirstOrDefault(f => f.FieldGroup is null && string.Equals(f.Name, FComment, StringComparison.Ordinal))
@@ -246,14 +207,14 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
         // После сообщения — курсор в «Момент операции» (общее правило, см. FieldFocus).
         if (timeField is not null && operationTime is null)
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 // Текст — общий для всех операций (решение пользователя, 14.09.2026).
                 "Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", timeField);
         }
 
         if (operationTime is DateTime opTime && opTime > AppClock.Now)
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 "Исправление не бывает плановым; укажите текущий или прошедший момент.", timeField);
         }
 
@@ -268,7 +229,7 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось записать исправление.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось записать исправление. {ex.Message}");
             return false;
         }
     }

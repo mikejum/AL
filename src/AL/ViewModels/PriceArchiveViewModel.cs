@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using System.Globalization;
 using AL.Data;
 using AL.Services;
@@ -28,6 +25,8 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
     {
     }
 
+    public override bool StretchSearch => true;   // строка поиска – до значков правки (решение пользователя, 15.10.2026)
+
     /// <summary>Окно архива поверх таблицы справочника. <paramref name="level"/> — номер в стопке.</summary>
     public static PriceArchiveViewModel Create(IReferenceRepository repository,
         IDialogService dialog, IShellHost shell, int level)
@@ -39,6 +38,13 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
             // Структура журнала служебная и постоянная: кнопки «Поля» и «Дерево» ни к чему.
             StructureViaTree = true
         };
+
+    private IReadOnlyList<PairFactorsViewModel>? _pairTabs;
+
+    /// <summary>Журнал коэффициентов пар – ярлыками после «Основных» (решение пользователя, 13.10.2026: архив повторяет устройство
+    /// «Коэффициентов»).</summary>
+    public override IReadOnlyList<PairFactorsViewModel> PairTabs
+        => _pairTabs ??= Factors.Pairs.Select(k => new PairFactorsViewModel(Repository, Dialog, Shell, k, archive: true)).ToList();
 
     /// <summary>Значок строки — ЦЕННИК (вместо общих трёх точек допсправочника).</summary>
     public override string? TypeIconKey => "PriceTagIcon";
@@ -136,7 +142,7 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
     {
     }
 
-    protected override string? ValidateFieldValue(string column, string text)
+    protected override string? ValidateFieldValueCore(string column, string text)
         => PriceRule.Validate(column, text) ?? FactorRule.Validate(column, text);
 
     protected override object ConvertFieldValue(string column, string? text)
@@ -174,6 +180,12 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
             return;
         }
 
+        // КТО ВПИСАЛ СТРОКУ (регистрация, 24.10.2026); правка прежней строки оператора не меняет.
+        if (row.Table.Columns.Contains(Operators.Column))
+        {
+            row[Operators.Column] = Operators.CurrentValue;
+        }
+
         var now = AppClock.Now;
         row[PriceCatalog.Moment] = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
     }
@@ -185,17 +197,6 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
 
     /// <summary>Строки, которые окно выделит при показе (переход из «Операций»); пусто — не выделять.</summary>
     public IReadOnlyList<int> PendingSelectIds { get; private set; } = Array.Empty<int>();
-
-    /// <summary>
-    /// Выделить эти строки при показе. Текущей становится первая из них — уже при чтении, чтобы и
-    /// форма, и счётчик записей стояли на ней; остальные выделяет окно (выделение многих строк —
-    /// дело сетки).
-    /// </summary>
-    public void SelectOnShow(IReadOnlyList<int> ids)
-    {
-        PendingSelectIds = ids;
-        FocusSelectedOnShow = ids.Count > 0;
-    }
 
     /// <summary>Окно выделило строки — просьба погасла.</summary>
     public void SelectionShown() => PendingSelectIds = Array.Empty<int>();
@@ -250,7 +251,9 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
 
     /// <summary>Ссылка на блок — служебная: в таблице, форме и окне записи её не показываем.</summary>
     public override bool IsHiddenColumn(string? name)
-        => string.Equals(name, PriceCatalog.Block, StringComparison.OrdinalIgnoreCase) || base.IsHiddenColumn(name);
+        => string.Equals(name, PriceCatalog.Block, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(name, Operators.Column, StringComparison.OrdinalIgnoreCase)   // оператор строки (24.10.2026) – тоже служебный
+           || base.IsHiddenColumn(name);
 
     /// <summary>И в выгрузку в файл ссылка не идёт.</summary>
     protected override void OnDataLoaded(DataTable data)
@@ -260,6 +263,11 @@ public sealed class PriceArchiveViewModel : ReferenceTableViewModel
         if (data.Columns.Contains(PriceCatalog.Block))
         {
             ServiceColumn.Mark(data, PriceCatalog.Block);
+        }
+
+        if (data.Columns.Contains(Operators.Column))
+        {
+            ServiceColumn.Mark(data, Operators.Column);
         }
     }
 }
@@ -345,6 +353,13 @@ public static class FactorRule
     /// <summary>Знаков после запятой — как у массы: она и есть, что этим коэффициентом считают.</summary>
     public const int Decimals = 4;
 
+    /// <summary>
+    /// Крестик невозможного коэффициента (решение пользователя, 25.09.2026): таблица, форма записи и
+    /// окно записи показывают его на месте значения. Запертое поле с крестиком проходит проверку и
+    /// пишется пустым – значения у такого коэффициента нет.
+    /// </summary>
+    public const string Cross = "×";
+
     /// <summary>Проверить введённое значение. null — всё в порядке, иначе текст сообщения.</summary>
     public static string? Validate(string column, string? text)
     {
@@ -354,31 +369,92 @@ public static class FactorRule
         }
 
         var t = (text ?? string.Empty).Trim();
-        if (t.Length == 0)
+        if (t.Length == 0 || t == Cross)
         {
-            return null; // пусто — коэффициент не задан, переводить Система не будет
+            return null; // пусто — коэффициент не задан, переводить Система не будет; крестик — невозможен
         }
 
-        if (!PriceRule.TryParse(t, out var value))
+        return Check(t);
+    }
+
+    /// <summary>
+    /// ПРОВЕРКА ВВЕДЁННОГО КОЭФФИЦИЕНТА (непустого): десятичная дробь – не более четырёх знаков после запятой; ДРОБЬ «a/b» –
+    /// числитель и знаменатель числа, знаменатель не ноль (решение пользователя, 13.10.2026: «1/3 – одна треть»). Больше нуля.
+    /// </summary>
+    public static string? Check(string text)
+    {
+        if (!TryParse(text, out var value, out var fraction))
         {
-            return "Коэффициент – число, не более чем с четырьмя знаками после запятой.";
+            return "Коэффициент – число (не более чем с четырьмя знаками после запятой) либо дробь вида 1/3.";
         }
 
-        if (value <= 0m)
+        if (!(value > 0d) || double.IsInfinity(value))
         {
             return "Коэффициент должен быть больше нуля.";
         }
 
-        return decimal.Round(value, Decimals) != value
-            ? "У коэффициента не больше четырёх знаков после запятой."
+        return !fraction && Math.Abs(Math.Round(value, Decimals) - value) > 1e-12
+            ? "У коэффициента не больше четырёх знаков после запятой; одну треть и подобные запишите дробью: 1/3."
             : null;
+    }
+
+    /// <summary>
+    /// Разбор: «0,25», «0.25», «1/3», «2,5/7» (пробелы – разделители тысяч – убираются). Дробь хранится ТОЧНЫМ ЧАСТНЫМ, без
+    /// округления до четырёх знаков: иначе 1/3 давала бы обратное 3,0003 (13.10.2026).
+    /// </summary>
+    public static bool TryParse(string? text, out double value, out bool fraction)
+    {
+        var s = (text ?? string.Empty).Replace(" ", string.Empty).Replace(" ", string.Empty).Replace(" ", string.Empty).Trim();
+        fraction = s.Contains('/');
+        if (!fraction)
+        {
+            var ok = PriceRule.TryParse(s, out var d);
+            value = ok ? (double)d : 0d;
+            return ok;
+        }
+
+        value = 0d;
+        var parts = s.Split('/');
+        if (parts.Length != 2 || !PriceRule.TryParse(parts[0], out var top) || !PriceRule.TryParse(parts[1], out var bottom)
+            || bottom == 0m)
+        {
+            return false;
+        }
+
+        value = (double)top / (double)bottom;
+        return true;
     }
 
     /// <summary>Введённый текст → значение для строки таблицы (пусто/мусор → NULL).</summary>
     public static object ToValue(string? text)
     {
         var t = (text ?? string.Empty).Trim();
-        return t.Length > 0 && PriceRule.TryParse(t, out var value) ? (double)value : (object)DBNull.Value;
+        return t.Length > 0 && TryParse(t, out var value, out _) ? value : (object)DBNull.Value;
+    }
+
+    /// <summary>
+    /// ПОКАЗ КОЭФФИЦИЕНТА (таблица, форма, поле правки): десятичный до четырёх знаков – как есть; не записываемый четырьмя знаками
+    /// и равный дроби p/q (q до 1000) – дробью («1/3», «2/7»), как соотношение единиц (MeasureUnits.FormatRatio). Иначе правка
+    /// без изменений превращала бы 1/3 в 0,3333.
+    /// </summary>
+    public static string Format(double value)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        if (Math.Abs(Math.Round(value, Decimals) - value) <= 1e-12 || !(value > 0d) || double.IsInfinity(value))
+        {
+            return value.ToString("0.####", culture);
+        }
+
+        for (var q = 2; q <= 1000; q++)
+        {
+            var p = Math.Round(value * q);
+            if (p >= 1 && Math.Abs(p / q - value) <= 1e-12 * Math.Max(1d, value))
+            {
+                return p.ToString("0", culture) + "/" + q.ToString(culture);
+            }
+        }
+
+        return value.ToString("0.####", culture);
     }
 
     /// <summary>Значение ячейки как число (для сравнения «коэффициент изменился»).</summary>
@@ -390,5 +466,5 @@ public static class FactorRule
     /// различаются — нуля у коэффициента не бывает вовсе.
     /// </summary>
     public static string Text(double? value)
-        => value is null ? string.Empty : value.Value.ToString("0.####", CultureInfo.CurrentCulture);
+        => value is null ? string.Empty : Format(value.Value);
 }

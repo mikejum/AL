@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using System.Windows.Data;
 
@@ -36,7 +35,9 @@ public sealed class ZeroToBlankConverter : IValueConverter
         var format = parameter as string;
         return string.IsNullOrEmpty(format)
             ? value.ToString() ?? string.Empty
-            : number.ToString(format, culture);
+            // КУЛЬТУРА ПРОГРАММЫ, а не разметки: у разметки по умолчанию английская, и разделитель тысяч
+            // выходил запятой (замечено пользователем, 02.10.2026) – в отчётах он пробел.
+            : number.ToString(format, CultureInfo.CurrentCulture);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)

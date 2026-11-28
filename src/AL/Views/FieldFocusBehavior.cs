@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -44,6 +41,82 @@ public static class FieldFocusBehavior
     {
         FieldFocus.Requested += target =>
             window.Dispatcher.BeginInvoke(new Action(() => Resolve(window, target, attempts: 3)), Idle);
+
+        // ОШИБКА ПОЛЯ БЕЗ СООБЩЕНИЯ (первая попытка, 07.10.2026; см. FieldErrorGate): указать на поле – после того, как
+        // исполнена просьба модели (она – на простое, мы – ещё ниже).
+        FieldErrorGate.Held += message =>
+        {
+            var stamp = _resolvedStamp;
+            window.Dispatcher.BeginInvoke(new Action(() => PointAtError(window, message, stamp)), DispatcherPriority.SystemIdle);
+        };
+        FieldErrorGate.Reported += () =>
+        {
+            var stamp = _resolvedStamp;
+            window.Dispatcher.BeginInvoke(new Action(() => PointAtError(window, null, stamp)), DispatcherPriority.SystemIdle);
+        };
+    }
+
+    /// <summary>Последняя ячейка, куда поставлен курсор по просьбе модели, и номер этой постановки.</summary>
+    private static (DataGrid Grid, object Item, DataGridColumn Column)? _lastResolved;
+
+    private static int _resolvedStamp;
+    private static bool _lastResolvedFlashed;
+
+    /// <summary>
+    /// Сообщение придержано: курсор на ошибочное поле (по просьбе модели – уже стоит, иначе – по пометке Invalid) и мигнуть
+    /// им красным. Поля не нашлось – показать придержанное сообщение, чтобы ошибка не пропала.
+    /// </summary>
+    private static void PointAtError(Window window, string? message, int stamp)
+    {
+        if (_resolvedStamp != stamp && _lastResolved is { } done)
+        {
+            if (!_lastResolvedFlashed) FlashLater(done.Grid, done.Item, done.Column);
+            return;
+        }
+
+        var root = window.Content as DependencyObject ?? window;
+        if (EditFlow.FocusInvalid(root))
+        {
+            // Правка открывается тактом позже (Background) – мигаем тем, что стало текущей ячейкой.
+            window.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                var grid = Grids(window).FirstOrDefault(g => g.IsKeyboardFocusWithin) ?? Grids(window).FirstOrDefault(g => g.IsVisible && g.CurrentCell.Column is not null);
+                if (grid?.CurrentCell is { Item: { } item, Column: { } column })
+                {
+                    FlashLater(grid, item, column);
+                }
+            }), DispatcherPriority.SystemIdle);
+            return;
+        }
+
+        if (message is not null) FieldErrorGate.Release(message);
+    }
+
+    /// <summary>Мигнуть ячейкой (и её редактором), когда правка в ней уже открыта.</summary>
+    private static void FlashLater(DataGrid grid, object item, DataGridColumn column, bool error = true)
+        => grid.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            var content = column.GetCellContent(item);
+            var cell = content as DataGridCell ?? FindParent<DataGridCell>(content);
+            // Составные поля формы подсвечиваем целиком: редактор и список единицы
+            // цены должны мигать вместе с названием строки.
+            if (item is FieldEntry { Name: LabourField.FieldName } or FieldEntry { FieldGroup: ActionPriceFields.Group }
+                && grid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row)
+            {
+                UiFlash.Flash(row, beats: error ? 1 : 3, error: error);
+                return;
+            }
+            FlashEffects.PulseField(cell, beats: error ? 1 : 3, error: error);
+        }), DispatcherPriority.SystemIdle);
+
+    private static T? FindParent<T>(DependencyObject? node) where T : DependencyObject
+    {
+        while (node is not null and not T)
+        {
+            node = VisualTreeHelper.GetParent(node) ?? (node as FrameworkElement)?.Parent;
+        }
+
+        return node as T;
     }
 
     private static void Resolve(Window window, FieldFocus.Target target, int attempts)
@@ -110,6 +183,14 @@ public static class FieldFocusBehavior
         {
             FieldFocus.Done();
             EditFlow.FocusCell(visible.Grid, visible.Item, visible.Column);
+            _lastResolved = (visible.Grid, visible.Item, visible.Column);
+            _resolvedStamp++;
+            if (target.Flash)
+            {
+                FlashLater(visible.Grid, visible.Item, visible.Column, target.Error);
+            }
+            _lastResolvedFlashed = target.Flash;
+
             return;
         }
 

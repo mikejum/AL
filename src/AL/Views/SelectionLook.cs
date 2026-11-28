@@ -20,4 +20,19 @@ public static class SelectionLook
     public static bool GetHoldActive(DependencyObject o) => (bool)o.GetValue(HoldActiveProperty);
 
     public static void SetHoldActive(DependencyObject o, bool value) => o.SetValue(HoldActiveProperty, value);
-}
+    /// <summary>Сохранить активные цвета выбранных строк, пока меню забирает фокус.</summary>
+    public static void HoldWhileOpen(System.Windows.Controls.ContextMenu menu, FrameworkElement owner)
+    {
+        menu.Opened += (_, _) =>
+        {
+            owner.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = SystemColors.HighlightBrush;
+            owner.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = SystemColors.HighlightTextBrush;
+            SetHoldActive(owner, true);
+        };
+        menu.Closed += (_, _) =>
+        {
+            owner.Resources.Remove(SystemColors.InactiveSelectionHighlightBrushKey);
+            owner.Resources.Remove(SystemColors.InactiveSelectionHighlightTextBrushKey);
+            SetHoldActive(owner, false);
+        };
+    }}

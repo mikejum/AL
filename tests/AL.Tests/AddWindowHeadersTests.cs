@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -64,10 +61,6 @@ public sealed class AddWindowHeadersTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -117,7 +110,7 @@ public sealed class AddWindowHeadersTests : IDisposable
             catalog.Load();
             var vm = new AddOperationViewModel(catalog, _db.Repo, new State { CurrentSubjectId = _db.Me }, dialog, shell);
             var tabs = new List<ObjectTab> { new(vm.BuildOperationFieldsFor(null), null, "Объект 1", isAdd: true) };
-            var panel = new TabbedAddPanel(shell, dialog, "2. Добавить новые объекты в базу", tabs,
+            var panel = new TabbedAddPanel(shell, dialog, "2. Добавить объекты", tabs,
                 () => vm.BuildOperationFieldsFor(null), vm.RequiredField, vm.BuildOperationLevelFields(),
                 (_, _) => true);
 
@@ -129,17 +122,17 @@ public sealed class AddWindowHeadersTests : IDisposable
             {
                 // б) форма (по умолчанию): название поля «Фт» – с подсказкой.
                 var fieldName = UiThread.Find<TextBlock>(panel).First(t => t.Text == "Фт" && t.IsVisible);
-                Assert.Equal("Формат: штучный, весовой, денежный", fieldName.ToolTip as string);
+                Assert.Equal("Формат: " + AL.Data.ObjectTraits.FormatWordsList, fieldName.ToolTip as string);
 
                 // а) таблица «Станет»: заголовки малиновые, у «Фт» – подсказка.
-                UiThread.Find<ToggleButton>(panel).First(b => b.Name == "ModeToggle").IsChecked = false;
+                ((AL.Views.ViewModeBox)panel.FindName("ModeToggle")).IsForm = false;
                 UiThread.DoEvents();
                 var table = (DataGrid)panel.FindName("RecordTable");
                 var headers = UiThread.Find<DataGridColumnHeader>(table).Where(h => h.Column is not null).ToList();
                 Assert.NotEmpty(headers);
                 Assert.All(headers, h => Assert.Equal(Color.FromRgb(0xC7, 0x15, 0x85), ((SolidColorBrush)h.Foreground).Color));
                 var format = headers.First(h => h.Content as string == "Фт");
-                Assert.Equal("Формат: штучный, весовой, денежный", format.ToolTip as string);
+                Assert.Equal("Формат: " + AL.Data.ObjectTraits.FormatWordsList, format.ToolTip as string);
                 Assert.Equal("Составные части: элементарный, составной",
                     headers.First(h => h.Content as string == "Сч").ToolTip as string);
 
@@ -153,6 +146,39 @@ public sealed class AddWindowHeadersTests : IDisposable
                 tabControl.SelectedIndex = 1;
                 UiThread.DoEvents();
                 Assert.Equal(Visibility.Visible, bar.Visibility);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    /// <summary>
+    /// ТЕСТ 270 (решение пользователя, 15.10.2026): длинный заголовок окна записи не обрезается, а переносится на следующую строку и не
+    /// заходит под значки «Назад» и «?» справа.
+    /// </summary>
+    [Fact]
+    public void Тест270_длинный_заголовок_переносится()
+        => UiThread.Run(() =>
+        {
+            var dialog = new Dialog();
+            var shell = new Shell();
+            var fields = new List<FieldEntry> { new() { Name = "Название", Value = "Иван", IsReadOnly = true }, new() { Name = "Цена" } };
+            var panel = new TabbedAddPanel(shell, dialog, "Укажите цену добавляемого объекта в основной валюте для записи в базу",
+                new List<ObjectTab> { new(fields, null, "Запись № 1") }, () => fields, "Название", operationFields: null,
+                commit: (_, _) => true, hideTabs: true, allowRecordAddRemove: false);
+            var window = new Window { Content = panel, Width = 600, Height = 500, ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+            window.Show();
+            UiThread.DoEvents();
+            try
+            {
+                var header = (TextBlock)panel.FindName("HeaderText");
+                Assert.Equal(TextWrapping.Wrap, header.TextWrapping);
+                Assert.True(header.ActualHeight > header.FontSize * 1.9, "заголовок в одну строку – обрезан");
+                var back = (FrameworkElement)panel.FindName("BackIcon");
+                var right = header.TranslatePoint(new Point(header.ActualWidth, 0), panel).X;
+                Assert.True(right <= back.TranslatePoint(new Point(0, 0), panel).X, "заголовок заходит под значки");
             }
             finally
             {

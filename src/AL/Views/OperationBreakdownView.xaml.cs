@@ -26,6 +26,12 @@ public partial class OperationBreakdownView : UserControl
 
         Unloaded += (_, _) =>
             AL.Services.UserSettings.WorkTimeShownChanged -= OnWorkTimeShownChanged;
+
+        // Стрелки ← → листают операции списка, и без фокуса в окне (решения пользователя, 20.10.2026) – только отдельным окном:
+        // встроенное листает хозяин.
+        OperationPaging.Attach(this, () => DataContext is OperationBreakdownViewModel { ShowBack: true } vm
+            ? new OperationPaging.State(vm.PrevOperationCommand, vm.CanGoPrev, vm.NextOperationCommand, vm.CanGoNext)
+            : null);
     }
 
     private void OnWorkTimeShownChanged()

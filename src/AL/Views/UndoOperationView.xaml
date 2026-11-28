@@ -51,21 +51,21 @@
 
 
         <!-- Кнопки — всегда внизу. «Назад» слева (возврат в окно выбора, а не отмена уже
-             выполненного), «Отменить операцию» справа — как в «Исправить». -->
+             выполненного), «Отменить» справа — как в «Исправить». -->
         <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnCancel" />
-            <Button Content="{views:Loc Отменить операцию}" Width="160" Padding="0,7"
+            <views:RestoreOperationButton DockPanel.Dock="Left" Content="{views:Loc Восстановить}" MinWidth="120" Padding="8,7" Margin="8,0,0,0" Style="{DynamicResource {x:Type Button}}" />
+            <Button ToolTip="Ctrl+Enter" Content="{views:Loc Отменить}" Width="160" Padding="0,7"
                     HorizontalAlignment="Right" IsDefault="True" Click="OnOk" />
         </DockPanel>
 
         <!-- ТРЕТЬЯ таблица (без ярлыков): свойства самой операции отмены — время регистрации
              (только чтение), время операции (правка, не плановое), комментарий и поля операции
              отмены. Заполняет пользователь. -->
-        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
-            <TextBlock Text="{views:Loc Операция отмены}" FontSize="14" FontWeight="SemiBold"
-                       Margin="2,0,0,4" Foreground="{DynamicResource App.Foreground}" />
-            <DataGrid x:Name="CorrectionGrid" MaxHeight="200"
+        <Grid DockPanel.Dock="Bottom" Margin="0,12,0,0" MaxHeight="200"
+              views:HeightSplitter.Key="Отменить операцию: высота свойств отмены">
+            <DataGrid views:OperationColumnWidths.Group="Bottom" x:Name="CorrectionGrid"
                       views:EditFlow.MarkOnly="True" views:EditFlow.Highlight="True"
                       views:EditFlow.Enabled="True"
                       ItemsSource="{Binding CorrectionFields}"
@@ -85,7 +85,7 @@
                     </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
-        </StackPanel>
+        </Grid>
 
         <!-- ВТОРАЯ таблица: характеристики фаз и операции (без времени). «Было» — данные
              ОТМЕНЯЕМОЙ операции (только чтение), «Станет» — пусто (отмена ничего не создаёт).
@@ -98,12 +98,12 @@
              а сверху ограничена пределом 240 — тем же, что прежде ограничивал «Было».
              Пустой ярлык растянут донизу. Постоянные 240 не годятся: при двух-трёх строках
              они отняли бы место у детализации сверху. -->
-        <TabControl x:Name="LowerTabs" DockPanel.Dock="Bottom" MaxHeight="240" Margin="0,14,0,0"
+        <TabControl x:Name="LowerTabs" DockPanel.Dock="Bottom" MaxHeight="240" views:HeightSplitter.Key="Отменить операцию: высота нижней таблицы" Margin="0,14,0,0"
                     SizeChanged="OnLowerTabsSizeChanged"
                     SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}"
                     Background="{DynamicResource App.Background}">
-            <TabItem Header="{views:Loc Было}">
-                <DataGrid x:Name="BeforeGrid" VerticalAlignment="Stretch" IsReadOnly="True"
+            <TabItem views:ExecutionPalette.Side="Before" Header="{views:Loc Было}">
+                <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" x:Name="BeforeGrid" VerticalAlignment="Stretch" IsReadOnly="True"
                           ItemsSource="{Binding BeforeFields}"
                           AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
@@ -121,8 +121,8 @@
                     </DataGrid.Columns>
                 </DataGrid>
             </TabItem>
-            <TabItem Header="{views:Loc Станет}">
-                <DataGrid x:Name="AfterGrid" VerticalAlignment="Stretch" IsReadOnly="True"
+            <TabItem views:ExecutionPalette.Side="After" Header="{views:Loc Станет}">
+                <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" x:Name="AfterGrid" VerticalAlignment="Stretch" IsReadOnly="True"
                           ItemsSource="{Binding AfterFields}"
                           AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"

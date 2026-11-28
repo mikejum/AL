@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -111,7 +108,7 @@ public sealed class BalanceReportCumulativeTurnoverTests : IDisposable
                 rows,
                 HideZeroRows: hideZero,
                 FilterPlanned: CurrentObjectsViewModel.PlannedActual,
-                ExpandRows: true,
+                TreeAllExpanded: true,
                 ColumnHierarchy: periodColumns
                     ? new List<CharacteristicKey> { new(CharacteristicKey.PeriodCategory, "Месяц") }
                     : null,
@@ -277,15 +274,16 @@ public sealed class BalanceReportCumulativeTurnoverTests : IDisposable
 
     [Fact]
     public void Тест71_без_промежутков_галочка_ни_на_что_не_влияет()
-    {
-        Fill();
-
-        var with = Report(To, cumulative: true, periodRows: false, periodColumns: false, hideZero: false);
-        var without = Report(To, cumulative: false, periodRows: false, periodColumns: false, hideZero: false);
-        foreach (var n in Names)
+        => UiThread.Run(() =>
         {
-            Assert.Equal(Read(without.Rows.Single(r => r.Label.Trim() == n).Cells),
-                Read(with.Rows.Single(r => r.Label.Trim() == n).Cells));
-        }
-    }
+            Fill();
+
+            var with = Report(To, cumulative: true, periodRows: false, periodColumns: false, hideZero: false);
+            var without = Report(To, cumulative: false, periodRows: false, periodColumns: false, hideZero: false);
+            foreach (var n in Names)
+            {
+                Assert.Equal(Read(without.Rows.Single(r => r.Label.Trim() == n).Cells),
+                    Read(with.Rows.Single(r => r.Label.Trim() == n).Cells));
+            }
+        });
 }

@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -111,8 +107,7 @@ public sealed class BranchBadNameTests : IDisposable
                 () => null!)
             {
                 OpensAsPage = true,
-                PhaseSide = phaseSide,
-                IsEmbedded = phaseSide is not null // дерево стороны фаз живёт во вкладке страницы
+                PhaseSide = phaseSide
             };
             vm.Load();
 
@@ -161,11 +156,11 @@ public sealed class BranchBadNameTests : IDisposable
             vm.CancelEdit(vm.Selected);
             Assert.False(vm.Dirty);
 
-            // в) значок «дерево» из таблицы: дерево стороны фаз окном не показывается (страница
-            // фаз с кнопками — под стопкой окон), прочие деревья — встроенным окном, как прежде.
+            // в) значок «дерево» из таблицы: дерево само по себе – встроенным окном (и сторона фаз: страницы фаз с общими
+            // кнопками больше нет, 07.10.2026); раздел общего дерева «Свойства» – переход на него (тест 171).
             vm.ShowFromTable();
-            Assert.Equal(phaseSide is null ? 1 : 0, shell.Shown);
-            Assert.Equal(phaseSide is null ? 0 : 1, shell.ClosedAll);
+            Assert.Equal(1, shell.Shown);
+            Assert.Equal(0, shell.ClosedAll);
         });
     }
 }

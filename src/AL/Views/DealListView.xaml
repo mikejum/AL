@@ -9,10 +9,8 @@
              d:DataContext="{d:DesignInstance Type=vm:DealListViewModel}"
              Loaded="OnLoaded"
              Background="{DynamicResource App.Background}">
-    <!-- «18. ОДОБРИТЬ/ОТКЛОНИТЬ» (прежде «19. Принять решение») — документы контрагентов, ждущие
-         решения: таблица либо форма, навигация, кнопки. Облик — как у «Корреспонденции». Архив
-         документов живёт в самой «Корреспонденции», третьим ярлыком (решение пользователя,
-         08.09.2026); «Корреспонденция» открывается отсюда кнопкой (19.09.2026). -->
+    <!-- «4. ИЗВЕЩЕНИЯ» (решение пользователя, 12.10.2026; прежде «Одобрить/Отклонить») — полученные извещения, по
+         которым получение не оформлено: таблица либо форма, навигация, кнопки. Архив – в «Корреспонденции». -->
     <Grid Margin="4,8,20,0">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -24,7 +22,7 @@
                       SelectedItem="{Binding Selected, Mode=TwoWay}"
                       SelectionMode="Single" SelectionUnit="FullRow"
                       Tag="документы" Loaded="OnGridLoaded"
-                      MouseDoubleClick="OnReview"
+                      MouseDoubleClick="OnReceive"
                       Visibility="{Binding IsFormMode, Converter={StaticResource FalseToVis}}"
                       ScrollViewer.HorizontalScrollBarVisibility="Auto"
                       AutoGenerateColumns="False" IsReadOnly="True"
@@ -34,18 +32,12 @@
                       RowHeaderWidth="0" FontSize="14"
                       ColumnHeaderStyle="{StaticResource GridHeader}">
                 <DataGrid.Columns>
-                    <!-- ТЕМА — ПЕРВЫМ СТОЛБЦОМ (решение пользователя): по ней документы
-                         складываются в сделку. -->
-                    <DataGridTextColumn Header="{views:Loc Тема}" Binding="{Binding ThemeText}" Width="Auto" MinWidth="44" />
                     <DataGridTextColumn Header="№" Binding="{Binding NumberText}" Width="Auto" MinWidth="44" />
                     <DataGridTextColumn Header="{views:Loc Момент}" Binding="{Binding Moment, StringFormat='dd-MM-yyyy HH:mm'}"
                                         Width="Auto" MinWidth="44" />
-                    <DataGridTextColumn Header="{views:Loc Документ}" Binding="{Binding Kind}" Width="Auto" MinWidth="44" />
-                    <DataGridTextColumn Header="{views:Loc Действие}" Binding="{Binding Action}" Width="Auto" MinWidth="44" />
                     <DataGridTextColumn Header="{views:Loc Отправитель}" Binding="{Binding Sender}" Width="Auto" MinWidth="44" />
                     <DataGridTextColumn Header="{views:Loc Получатель}" Binding="{Binding Receiver}" Width="Auto" MinWidth="44" />
-                    <DataGridTextColumn Header="{views:Loc Ответ на}" Binding="{Binding ReplyText}" Width="Auto" MinWidth="44" />
-                    <DataGridTextColumn Header="{views:Loc Статус}" Binding="{Binding Status}" Width="Auto" MinWidth="44" />
+                    <DataGridTextColumn Header="{views:Loc Объекты}" Binding="{Binding ItemsText}" Width="320" MinWidth="44" />
                 </DataGrid.Columns>
             </DataGrid>
 
@@ -61,13 +53,13 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
                                         Width="Auto" MinWidth="44" ElementStyle="{StaticResource FieldNameCell}" />
-                    <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}" Width="*" MinWidth="44" />
+                    <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}" Width="320" MinWidth="44" />
                 </DataGrid.Columns>
             </DataGrid>
         </Grid>
 
         <!-- КНОПКИ (решение пользователя): слева навигация, переключатель, «Обновить»;
-             справа «Корреспонденция» (встроенное окно) и «Рассмотреть». -->
+             справа «Корреспонденция» (встроенное окно) и «Оформить получение». -->
         <DockPanel Grid.Row="1" Margin="0,18,0,0" LastChildFill="False">
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первая запись}">
@@ -94,8 +86,8 @@
                               Data="M17,6 H19 V18 H17 Z M6,6 L6,18 L15,12 Z" /></Canvas></Viewbox>
                 </Button>
 
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="27,0,0,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="27,0,0,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
 
                 <Button x:Name="RefreshButton" Style="{StaticResource IconButton}" Click="OnRefresh"
@@ -114,16 +106,23 @@
                         </Canvas>
                     </Viewbox>
                 </Button>
+                <Button Style="{StaticResource IconButton}" Click="OnDelete"
+                        IsEnabled="{Binding CanReceive}" ToolTip="{views:Loc Удалить}" Margin="12,0,0,0">
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,19 C6,20.1 6.9,21 8,21 H16 C17.1,21 18,20.1 18,19 V7 H6 Z M19,4 H15.5 L14.5,3 H9.5 L8.5,4 H5 V6 H19 Z" />
+                    </Canvas></Viewbox>
+                </Button>
             </StackPanel>
 
-            <Button DockPanel.Dock="Right" Content="{views:Loc Рассмотреть}" MinWidth="140" Padding="16,7"
-                    Click="OnReview" IsEnabled="{Binding CanView}" views:ActionButton.IsAction="True"
-                    ToolTip="{views:Loc 'Открыть документ: одобрить, выполнить или отклонить'}" />
+            <Button DockPanel.Dock="Right" Content="{views:Loc Оформить получение}" MinWidth="140" Padding="16,7"
+                    Click="OnReceive" IsEnabled="{Binding CanReceive}" views:ActionButton.IsAction="True"
+                    ToolTip="{views:Loc 'Записать получение объектов по извещению (окно «Получить») (Ctrl+Enter)'}" />
             <!-- «КОРРЕСПОНДЕНЦИЯ» на месте прежней «Архив документов» (решение пользователя,
                  19.09.2026): входящие, исходящие и архив – встроенным окном, «Назад» – сюда. -->
             <Button DockPanel.Dock="Right" Content="{views:Loc Корреспонденция}" MinWidth="140" Padding="16,7"
                     Margin="0,0,12,0" Click="OnCorrespondence"
-                    ToolTip="{views:Loc 'Входящая и исходящая корреспонденция, архив документов'}" />
+                    ToolTip="{views:Loc 'Входящие и исходящие извещения, архив'}" />
         </DockPanel>
     </Grid>
 </UserControl>

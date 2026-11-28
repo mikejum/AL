@@ -1,5 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Globalization;
@@ -14,7 +12,7 @@ namespace AL.ViewModels;
 /// <summary>
 /// Базовый отчёт (только просмотр): загрузка данных, поиск, сортировка.
 /// </summary>
-public abstract partial class ReportViewModelBase : NavItemViewModel, IExportableView
+public abstract partial class ReportViewModelBase : NavItemViewModel, IExportableView, IOnDemandPage
 {
     protected readonly IReferenceRepository Repo;
     protected readonly IAppState AppState;
@@ -35,8 +33,10 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             // «Разрезать на части», «Разобрать» — «Разобрать/Вынуть»…), и в заголовке окна
             // стояло бы одно слово, а в меню другое — ровно то, чего мы избегаем.
             var t = (MenuTitle ?? Title ?? string.Empty).Trim();
-            var dot = t.IndexOf('.');
-            return dot >= 0 && dot + 1 < t.Length ? t[(dot + 1)..].Trim() : t;
+            // Номер – только ведущие цифры с точкой: точка внутри подписи («Добавить (Пл.+)») номером не считается (15.10.2026;
+            // прежде заголовок выходил «…: +)»).
+            var m = System.Text.RegularExpressions.Regex.Match(t, @"^\d+\.\s*");
+            return m.Success && m.Length < t.Length ? t[m.Length..].Trim() : t;
         }
     }
 
@@ -101,14 +101,54 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
 
     partial void OnSearchTextChanged(string value) => ApplyFilter();
 
+    /// <summary>
+    /// Список не перечитывается: действие окна выбора выполняется правым меню, не будучи показанным (CurrentObjectsView.RunFromMenu), а
+    /// таблица у окна выбора общая – чтение подменило бы строки показанного.
+    /// </summary>
+    public bool HoldLoad { get; set; }
+
     /// <summary>Загрузить/пересчитать отчёт.</summary>
     [RelayCommand]
     public void Load()
     {
+        if (HoldLoad)
+        {
+            return;
+        }
+
+        _currentFieldsDirty = true;
+        _currentFieldsPublished = false;
+
+        // ВЫБОРКА ПО ЗАПРОСУ: не перечитываем. Только окно выбора, сменив действие, показывает общую таблицу (то, что видно и
+        // было, – «ничего не происходит»), а не свою прежнюю.
+        if (OnDemandBlocked)
+        {
+            if (Host is { SharedData: { } sharedTable } && !ReferenceEquals(Data, sharedTable))
+            {
+                Data = sharedTable;
+                View = sharedTable.DefaultView;
+            }
+
+            return;
+        }
+
         try
         {
-            var fresh = BuildData();
+            // Запись формы до перечитывания – по ключу (строки таблицы после чтения новые).
+            // Удалённая строка (общая таблица окна выбора перезаполнена другим действием) полей не отдаёт – тест 176.
+            var keptId = SelectedRow is { } kept && kept.Row.RowState != DataRowState.Detached && kept.Row.Table.Columns.Contains("ID")
+                ? kept["ID"] : null;
+            System.Data.DataTable? fresh;
+            // ОДНИМ СОЕДИНЕНИЕМ (18.10.2026): чтение списка открывало 9 соединений на 8 запросов (~60 мс из ~90) – область
+            // чтения одалживает одно на всё чтение. Список только читает.
+            using (AL.Services.NavTiming.Scope("список: чтение и обработка"))
+            using (Repo.ReadMemo())
+            {
+                fresh = BuildData();
+            }
 
+            // Замер перехода (07.10.2026, NavTiming): всё ниже, до конца загрузки.
+            using var refill = AL.Services.NavTiming.Scope("список: перезаполнение, отбор, выделение");
             if (fresh is null)
             {
                 Data = null;
@@ -119,7 +159,31 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
                 return;
             }
 
-            if (Data is not null && HaveSameColumns(Data, fresh))
+            // ОКНО ВЫБОРА ДЕЙСТВИЯ – ОДНА ТАБЛИЦА НА ВСЕ ДЕЙСТВИЯ (решение пользователя, 07.10.2026): смена действия
+            // перезаполняет её на месте, как смена отбора, – сетка не получает новую таблицу и не строит столбцы заново
+            // («смаргивание»). Другой набор столбцов (напр. «Контрагент» у сделок) – своя таблица, как прежде.
+            if (Host is { SharedData: { } shared } && !ReferenceEquals(Data, shared) && HaveSameColumns(shared, fresh))
+            {
+                Data = shared;
+                View = shared.DefaultView;
+            }
+
+            // СТРОКИ ТЕ ЖЕ – ТАБЛИЦУ НЕ ТРОГАЕМ (09.10.2026): перезаполнение (даже на месте) сбрасывает список у сетки, и она строит
+            // все видимые строки заново (~25 мс строка) – при каждом заходе в окно, хотя показать нужно то же самое.
+            var unchanged = false;
+            if (Data is not null && HaveSameColumns(Data, fresh) && SameRows(Data, fresh))
+            {
+                // ничего: прежние строки (и отбор строкой поиска – он не менялся; заново применённый, он заставлял сетку
+                // раскладывать все строки, ~240 мс при каждом заходе в окно выбора)
+                unchanged = true;
+            }
+            else if (Data is not null && HaveSameColumns(Data, fresh) && RefillByDiff(Data, fresh))
+            {
+                // ПЕРЕЗАПОЛНЕНИЕ РАЗНИЦЕЙ (решение пользователя, 09.10.2026): лишние строки удалены, недостающие добавлены,
+                // изменённые значения переписаны – совпавшие строки остаются теми же, и сетка их не строит заново.
+                unchanged = true;
+            }
+            else if (Data is not null && HaveSameColumns(Data, fresh))
             {
                 try
                 {
@@ -158,15 +222,39 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             }
             else
             {
+                // Строки – прочитанное, без правок (служебные столбцы BuildData дописывает после загрузки, строки выходили
+                // «изменёнными»): иначе следующий заход счёл бы их другими (SameRows) и перезаполнил таблицу (09.10.2026).
+                fresh.AcceptChanges();
                 Data = fresh;
                 View = Data.DefaultView;
             }
 
-            ApplyFilter();
+            if (Host is { } chooser)
+            {
+                chooser.SharedData = Data;
+            }
+
+            // Отбор строкой поиска – только если он другой: таблица (и перезаполненная) его держит, а заново применённый он
+            // заставлял сетку раскладывать все строки (~240 мс при каждом заходе в окно выбора).
+            if (View?.RowFilter != FilterText())
+            {
+                ApplyFilter();
+            }
+
+            AL.Services.NavTiming.Note($"строк в списке {Data.Rows.Count}, показано {View?.Count ?? 0}, столбцов {Data.Columns.Count}");
             // В режиме «Форма» после перезагрузки сразу выделяем первую запись —
             // иначе форма остаётся пустой (например, при возврате в отчёт, который
             // уже находится в режиме формы: смена IsFormMode не срабатывает).
-            SelectedRow = IsFormMode && View is { Count: > 0 } ? View[0] : null;
+            // В форме перечитывание оставляет ТУ ЖЕ запись, если она ещё в списке (тест ReserveFocusTests:
+            // прежде всегда первая – выбранная пользователем запись терялась).
+            // Строки те же – прежнее выделение остаётся (сброс и повторный выбор заставляли сетку раскладываться заново).
+            if (!(unchanged && (SelectedRow is null ? !(IsFormMode || IsIconMode) : SelectedRow.Row.Table == Data && SelectedRow.Row.RowState != DataRowState.Detached)))
+            {
+                SelectedRow = !(IsFormMode || IsIconMode) || View is not { Count: > 0 } ? null
+                    : View.Cast<DataRowView>().FirstOrDefault(r => keptId is not (null or DBNull)
+                        && r.Row.Table.Columns.Contains("ID") && Equals(r["ID"], keptId)) ?? View[0];
+            }
+
             OnPropertyChanged(nameof(RecordPosition));
             NotifyNavCommands();
 
@@ -174,6 +262,7 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             // определённую строку: список перечитывается и при открытии окна, и при смене
             // отбора, и всякий раз выделение снимается строкой выше (решение пользователя,
             // 12.09.2026: «Посмотреть резерв» выделения не показывал).
+            RefreshCurrentFieldsForMode();
             AfterLoad();
         }
         catch (Exception ex)
@@ -187,7 +276,7 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             // программа замирает намертво — на экране остаётся прежняя страница, а ответить
             // не на что. Откладываем показ до конца раскладки: к этому времени окно уже на
             // экране, и сообщение ведёт себя как обычно.
-            var text = $"Не удалось построить отчёт «{Title}».\n{ex.Message}";
+            var text = $"Не удалось построить отчёт «{Title}». {ex.Message}";
             var app = System.Windows.Application.Current;
             if (app is null)
             {
@@ -217,6 +306,148 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
         => ExportHelper.Run(View, Title, Repo, Dialog, accessPath, excelPath);
 
     /// <summary>Совпадают ли колонки двух таблиц по количеству и именам (в порядке).</summary>
+    /// <summary>Строки совпадают по порядку и значениям (столбцы уже совпали), у показанной нет правок (09.10.2026).</summary>
+    private static bool SameRows(DataTable shown, DataTable fresh)
+    {
+        if (shown.Rows.Count != fresh.Rows.Count)
+        {
+            return false;
+        }
+
+        var columns = shown.Columns.Count;
+        for (var r = 0; r < shown.Rows.Count; r++)
+        {
+            var a = shown.Rows[r];
+            if (a.RowState != DataRowState.Unchanged)
+            {
+                return false;
+            }
+
+            var b = fresh.Rows[r];
+            for (var c = 0; c < columns; c++)
+            {
+                if (!Equals(a[c], b[c]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Предел строк, удаляемых и добавляемых поштучно: больше – одним перезаполнением (событие на строку дороже сброса).</summary>
+    private const int DiffLimit = 2000;
+
+    /// <summary>
+    /// ПЕРЕЗАПОЛНЕНИЕ РАЗНИЦЕЙ (решение пользователя, 09.10.2026; смена действия в окне выбора): строки, которых нет в прочитанном, –
+    /// удалить, недостающие – добавить, у совпавших (по «ID») – переписать изменившиеся значения. Сетка получает поштучные
+    /// извещения, а не сброс, и совпавшие строки на экране не строит заново (~17 мс строка). Нельзя – false, таблица не тронута
+    /// (кроме сбоя посреди правки: тогда её перезаполнит обычный путь). Условия: ключ «ID» есть и уникален, правок нет, оставшиеся
+    /// идут в прочитанном порядке. Новая строка встаёт на своё место (InsertAt; представление без сортировки этот порядок держит).
+    /// </summary>
+    private static bool RefillByDiff(DataTable shown, DataTable fresh)
+    {
+        var id = shown.Columns.IndexOf("ID");
+        if (id < 0 || shown.Rows.Count == 0 || fresh.Rows.Count == 0)
+        {
+            return false;
+        }
+
+        var freshAt = new Dictionary<object, int>(fresh.Rows.Count);
+        for (var i = 0; i < fresh.Rows.Count; i++)
+        {
+            if (fresh.Rows[i][id] is not { } key || key is DBNull || !freshAt.TryAdd(key, i))
+            {
+                return false;
+            }
+        }
+
+        var shownRows = new Dictionary<object, DataRow>(shown.Rows.Count);
+        var last = -1;
+        var removed = 0;
+        foreach (DataRow row in shown.Rows)
+        {
+            if (row.RowState != DataRowState.Unchanged || row[id] is not { } key || key is DBNull || !shownRows.TryAdd(key, row))
+            {
+                return false;
+            }
+
+            if (!freshAt.TryGetValue(key, out var at))
+            {
+                removed++;
+            }
+            else if (at < last)
+            {
+                return false;   // порядок оставшихся сменился
+            }
+            else
+            {
+                last = at;
+            }
+        }
+
+        var kept = shown.Rows.Count - removed;
+        var added = fresh.Rows.Count - kept;
+        if (kept == 0 || removed + added > DiffLimit)
+        {
+            return false;   // общего нет либо разница велика – одно перезаполнение дешевле
+        }
+
+        try
+        {
+            for (var i = shown.Rows.Count - 1; i >= 0 && removed > 0; i--)
+            {
+                if (!freshAt.ContainsKey(shown.Rows[i][id]))
+                {
+                    shown.Rows.RemoveAt(i);
+                    removed--;
+                }
+            }
+
+            // Изменения принимаются ПОШТУЧНО: AcceptChanges всей таблицы пересобирает индексы и шлёт представлению сброс.
+            var touched = new List<DataRow>();
+            var columns = shown.Columns.Count;
+            for (var i = 0; i < fresh.Rows.Count; i++)
+            {
+                var b = fresh.Rows[i];
+                if (shownRows.TryGetValue(b[id], out var a))
+                {
+                    for (var c = 0; c < columns; c++)
+                    {
+                        if (!Equals(a[c], b[c]))
+                        {
+                            a[c] = b[c];
+                            if (touched.Count == 0 || !ReferenceEquals(touched[^1], a))
+                            {
+                                touched.Add(a);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    // Строки до i уже на местах (лишние удалены, оставшиеся в прочитанном порядке).
+                    var row = shown.NewRow();
+                    row.ItemArray = b.ItemArray;
+                    shown.Rows.InsertAt(row, i);
+                    touched.Add(row);
+                }
+            }
+
+            foreach (var row in touched)
+            {
+                row.AcceptChanges();
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool HaveSameColumns(DataTable a, DataTable b)
     {
         if (a.Columns.Count != b.Columns.Count)
@@ -239,14 +470,88 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsTableMode))]
+    [NotifyPropertyChangedFor(nameof(ViewModeCode))]
     private bool _isFormMode;
 
-    public bool IsTableMode => !IsFormMode;
+    /// <summary>
+    /// РЕЖИМ «ИКОНКИ» (решение пользователя, 06.10.2026, попытка № 2; пока только «Все объекты» –
+    /// <see cref="SupportsIconMode"/>): плитка круглых значков, как папки в Проводнике, название под значком,
+    /// прочее – строкой состояния под полем иконок.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsTableMode))]
+    [NotifyPropertyChangedFor(nameof(ViewModeCode))]
+    private bool _isIconMode;
+
+    public bool IsTableMode => !IsFormMode && !IsIconMode;
+
+    /// <summary>Есть ли у окна режим «Иконки».</summary>
+    public virtual bool SupportsIconMode => false;
+
+    /// <summary>Набор режимов переключателя (<see cref="AL.Views.ViewModeBox.Modes"/>).</summary>
+    public string ViewModes => SupportsIconMode ? "0,1,4" : "0,1";
+
+    public string ViewModesTip => SupportsIconMode ? "Режим просмотра: таблица, форма, иконки" : "Режим просмотра: таблица, форма";
+
+    /// <summary>Код режима для переключателя: 0 – таблица, 1 – форма, 4 – иконки.</summary>
+    public int ViewModeCode
+    {
+        get => IsIconMode ? 4 : IsFormMode ? 1 : 0;
+        set
+        {
+            if (value == ViewModeCode)
+            {
+                return;
+            }
+
+            IsIconMode = value == 4 && SupportsIconMode;
+            IsFormMode = value == 1;
+        }
+    }
+
+    partial void OnIsIconModeChanged(bool value)
+    {
+        if (value)
+        {
+            IsFormMode = false;
+            // Строке состояния нужен объект – как форме.
+            if (SelectedRow is null && View is { Count: > 0 })
+            {
+                SelectedRow = View[0];
+            }
+        }
+
+        if (value) RefreshCurrentFieldsForMode();
+
+        UserSettings.Current.SetViewMode(SettingsKey, value ? 4 : 0);
+        UserSettings.Current.Save();
+    }
 
     [ObservableProperty]
     private DataRowView? _selectedRow;
 
-    public ObservableCollection<FieldEntry> CurrentFields { get; } = new();
+    private readonly ObservableCollection<FieldEntry> _currentFields = new();
+    private readonly List<FieldEntry> _selectedFields = new();
+    private bool _currentFieldsDirty = true;
+    private bool _currentFieldsPublished;
+
+    /// <summary>Отложить подготовку скрытой формы; иконки получают поля без уведомлений коллекции формы.</summary>
+    protected virtual bool DeferHiddenFormFields => false;
+
+    protected IReadOnlyList<FieldEntry> SelectedFields
+    {
+        get { EnsureCurrentFieldsBuilt(); return _selectedFields; }
+    }
+
+    public ObservableCollection<FieldEntry> CurrentFields
+    {
+        get
+        {
+            EnsureCurrentFieldsBuilt();
+            PublishCurrentFields();
+            return _currentFields;
+        }
+    }
 
     public string RecordPosition
     {
@@ -265,13 +570,20 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
 
     partial void OnIsFormModeChanged(bool value)
     {
+        if (value)
+        {
+            IsIconMode = false;
+        }
+
         if (value && SelectedRow is null && View is { Count: > 0 })
         {
             SelectedRow = View[0];
         }
 
+        if (value) RefreshCurrentFieldsForMode();
+
         // Запоминаем режим просмотра (Таблица/Форма) между сеансами.
-        UserSettings.Current.SetFormMode(Title, value);
+        UserSettings.Current.SetFormMode(SettingsKey, value);
         UserSettings.Current.Save();
     }
 
@@ -290,17 +602,30 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
     }
 
     /// <summary>Восстановить сохранённый режим просмотра (Таблица/Форма) для этого отчёта.</summary>
-    protected void RestoreFormMode() => IsFormMode = UserSettings.Current.GetFormMode(Title, IsFormMode);
+    protected void RestoreFormMode()
+    {
+        IsFormMode = UserSettings.Current.GetFormMode(SettingsKey, IsFormMode);
+        // «Иконки» – отдельной памятью (FormModeByReport двухпозиционный): форма при них сохранена снятой.
+        // «1. Объекты» открывается иконками при первом запуске; явный выбор режима уже
+        // хранится по ключу и всегда имеет приоритет. Для остальных списков старое умолчание.
+        var defaultMode = Host is ObjectChooserViewModel || GetType() == typeof(CurrentObjectsViewModel) ? 4 : 0;
+        if (SupportsIconMode && !IsFormMode && UserSettings.Current.GetViewMode(SettingsKey, defaultMode) == 4)
+        {
+            IsIconMode = true;
+        }
+    }
 
     partial void OnSelectedRowChanged(DataRowView? value)
     {
-        RebuildCurrentFields(value);
+        RebuildCurrentFields();
         OnPropertyChanged(nameof(RecordPosition));
         OnPropertyChanged(nameof(SelectedIsMoney));
         // Значок «Посмотреть резерв» доступен только на зарезервированной строке. Свойство
         // живёт в списках объектов (см. CurrentObjectsViewModel.SelectedIsReserved), и здесь
         // о нём достаточно сказать по имени: привязка разбирается по самому окну.
         OnPropertyChanged("SelectedIsReserved");
+        // Значок извещения в списках объектов и операций зависит от выбранной строки.
+        OnPropertyChanged("SelectedHasNotice");
         NotifyNavCommands();
     }
 
@@ -446,9 +771,43 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             : (TimeSpan?)null;
     }
 
-    private void RebuildCurrentFields(DataRowView? row)
+    private void RebuildCurrentFields()
     {
-        CurrentFields.Clear();
+        _currentFieldsDirty = true;
+        _currentFieldsPublished = false;
+        RefreshCurrentFieldsForMode();
+    }
+
+    private void RefreshCurrentFieldsForMode()
+    {
+        if (!DeferHiddenFormFields || IsFormMode || IsIconMode) EnsureCurrentFieldsBuilt();
+        if (!DeferHiddenFormFields || IsFormMode) PublishCurrentFields();
+    }
+
+    private void EnsureCurrentFieldsBuilt()
+    {
+        if (!_currentFieldsDirty) return;
+        BuildCurrentFields(SelectedRow);
+        _currentFieldsDirty = false;
+        AfterCurrentFieldsBuilt();
+    }
+
+    private void PublishCurrentFields()
+    {
+        if (_currentFieldsPublished) return;
+        _currentFieldsPublished = true;
+        _currentFields.Clear();
+        foreach (var field in _selectedFields) _currentFields.Add(field);
+    }
+
+    /// <summary>Поля формы построены (строка состояния режима «Иконки» строится из них).</summary>
+    protected virtual void AfterCurrentFieldsBuilt()
+    {
+    }
+
+    private void BuildCurrentFields(DataRowView? row)
+    {
+        _selectedFields.Clear();
         if (Data is null || row is null)
         {
             return;
@@ -464,7 +823,8 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
         foreach (DataColumn col in Data.Columns)
         {
             if (string.Equals(col.ColumnName, "ID", StringComparison.OrdinalIgnoreCase)
-                || (AL.Data.ServiceColumn.Is(col) && !ShowsServiceInForm(col)))
+                || (AL.Data.ServiceColumn.Is(col) && !ShowsServiceInForm(col))
+                || HiddenInForm(col))
             {
                 continue; // служебные столбцы (см. ServiceColumn) в форме не показываем
             }
@@ -474,7 +834,7 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
                 var entry = MapFormField(col, dr);
                 if (entry is not null)
                 {
-                    CurrentFields.Add(entry);
+                    _selectedFields.Add(entry);
                 }
             }
             catch
@@ -492,6 +852,9 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
     /// что таблица показывает столбцом.
     /// </summary>
     protected virtual bool ShowsServiceInForm(DataColumn col) => false;
+
+    /// <summary>Столбец есть в данных, но окну не нужен (окна выбора действия: общий набор столбцов, см. CurrentObjectsViewModel).</summary>
+    protected virtual bool HiddenInForm(DataColumn col) => false;
 
     /// <summary>
     /// Построить строку режима «Форма» для одного столбца. По умолчанию — название
@@ -539,10 +902,17 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
 
             // Масса — не более четырёх знаков после запятой (столько же и хранится),
             // иначе в форму попадает длинный «хвост» двоичной дроби.
+            // Показатели измерителей – с разделителем тысяч, как в отчётах (решение пользователя, 02.10.2026).
+            var grouped = AL.Data.Measures.ByColumn(col.ColumnName) is not null;
             if (t == typeof(double) && v is double dv)
             {
                 return Math.Round(dv, 4, MidpointRounding.AwayFromZero)
-                    .ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
+                    .ToString(grouped ? "#,##0.####" : "0.####", System.Globalization.CultureInfo.CurrentCulture);
+            }
+
+            if (grouped && (t == typeof(int) || t == typeof(long) || t == typeof(short)))
+            {
+                return Convert.ToInt64(v).ToString("#,##0", System.Globalization.CultureInfo.CurrentCulture);
             }
         }
 
@@ -557,32 +927,70 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
     /// <summary>Построить набор данных отчёта.</summary>
     protected abstract DataTable? BuildData();
 
+    // ==================== Выборка по запросу («Показать») ====================
+
+    /// <summary>
+    /// ВЫБОРКА ПО ЗАПРОСУ (решение пользователя, 09.10.2026): флажок и кнопка «Показать» в шапке окна, состояние флажка – между
+    /// сеансами (<see cref="UserSettings.LoadOnDemand"/>). Флажок снят – всё как прежде. Поставлен – таблица окна (списки
+    /// объектов и операций окон выбора «Действий» и «Отчётов», <see cref="NavItemViewModel.SupportsOnDemand"/>) заполняется
+    /// только по «Показать»: открытие, смена действия, строка поиска и отборы её не перечитывают и не фильтруют; уход на другой
+    /// пункт и включение флажка её очищают (MainViewModel). Переход с целью («Посмотреть операцию», «Посмотреть резерв»,
+    /// брошенные на пункт объекты) читает список сам – ему надо, что выделить (<see cref="DemandLoad"/>).
+    /// </summary>
+    public static bool LoadOnDemandMode => UserSettings.Current.LoadOnDemand;
+
+    /// <summary>Чтение разрешено до конца текущей работы интерфейса (см. <see cref="DemandLoad"/>).</summary>
+    private bool _demanded;
+
+    /// <summary>Чтение и фильтрация не выполняются: режим «по запросу», а «Показать» не нажимали.</summary>
+    protected bool OnDemandBlocked => SupportsOnDemand && LoadOnDemandMode && !_demanded;
+
+    /// <summary>
+    /// Разрешить чтение списка до простоя интерфейса: «Показать» и переходы с целью. До простоя, а не на одно чтение: переход
+    /// перечитывает список не раз (момент, отборы, выделение).
+    /// </summary>
+    public void DemandLoad()
+    {
+        if (_demanded)
+        {
+            return;
+        }
+
+        _demanded = true;
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle, new Action(() => _demanded = false));
+    }
+
+    /// <summary>«Показать»: прочитать список по нынешним отборам и строке поиска.</summary>
+    public virtual void ShowOnDemand()
+    {
+        DemandLoad();
+        Load();
+    }
+
+    /// <summary>Очистить таблицу (уход с пункта, включение флажка): столбцы остаются, строк нет.</summary>
+    public void ClearForDemand()
+    {
+        if (Data is { } data)
+        {
+            data.Rows.Clear();
+        }
+
+        SelectedRow = null;
+        OnPropertyChanged(nameof(RecordPosition));
+        NotifyNavCommands();
+    }
+
     protected void ApplyFilter()
     {
-        if (View is null || Data is null)
+        if (View is null || Data is null || OnDemandBlocked)
         {
             return;
         }
 
         try
         {
-            if (string.IsNullOrWhiteSpace(SearchText))
-            {
-                View.RowFilter = string.Empty;
-                return;
-            }
-
-            var term = EscapeLike(SearchText.Trim());
-            var parts = new List<string>();
-            foreach (DataColumn col in Data.Columns)
-            {
-                if (col.DataType == typeof(string))
-                {
-                    parts.Add($"[{col.ColumnName}] LIKE '*{term}*'");
-                }
-            }
-
-            View.RowFilter = parts.Count > 0 ? string.Join(" OR ", parts) : string.Empty;
+            View.RowFilter = FilterText();
         }
         catch
         {
@@ -592,6 +1000,27 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
         {
             SyncSelectionAfterFilter();
         }
+    }
+
+    /// <summary>Отбор строкой поиска (текст для DataView.RowFilter); пусто – без отбора.</summary>
+    private string FilterText()
+    {
+        if (Data is null || string.IsNullOrWhiteSpace(SearchText))
+        {
+            return string.Empty;
+        }
+
+        var term = EscapeLike(SearchText.Trim());
+        var parts = new List<string>();
+        foreach (DataColumn col in Data.Columns)
+        {
+            if (col.DataType == typeof(string))
+            {
+                parts.Add($"[{col.ColumnName}] LIKE '*{term}*'");
+            }
+        }
+
+        return parts.Count > 0 ? string.Join(" OR ", parts) : string.Empty;
     }
 
     /// <summary>

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -121,7 +118,7 @@ public sealed class MultipleObjectCompositionTests : IDisposable
         var five = Five();
         Setup(singleUnit, method);
 
-        var composition = _db.Repo.GetMaterialComposition(five);
+        var composition = _db.Repo.GetMaterialComposition(five, singleUnit);
         var names = string.Join(", ", composition.Parts.Select(p => p.Name.Trim()).OrderBy(n => n));
         _out.WriteLine($"вещественный состав: {names}");
 
@@ -151,8 +148,7 @@ public sealed class MultipleObjectCompositionTests : IDisposable
         Setup(singleUnit, method);
 
         // Тот же вызов, что у окна «Составные части» (ComplectViewModel.Load).
-        var tree = _db.Repo.GetObjectHistory(five, forward: false,
-            UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth), StopOperations);
+        var tree = _db.Repo.GetComposition(five, UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth), singleUnit);
         Assert.NotNull(tree);
         Dump(tree!);
 

@@ -1,11 +1,6 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
-using AL.Services.Exchange;
-using AL.ViewModels;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -35,6 +30,7 @@ namespace AL.Tests;
 [Collection("Настройки программы")]
 public sealed class ExchangePurchasePriceTests : IDisposable
 {
+    private readonly bool _wasSync = UserSettings.Current.SyncWithCounterparties;
     private const string Currency = "RUB";
 
     /// <summary>Наши деньги.</summary>
@@ -66,6 +62,7 @@ public sealed class ExchangePurchasePriceTests : IDisposable
 
     public void Dispose()
     {
+        UserSettings.Current.SyncWithCounterparties = _wasSync;
         UserSettings.Current.AutoPrice = _wasAutoPrice;
         UserSettings.Current.MainCurrency = _wasCurrency;
         _db.Dispose();
@@ -126,7 +123,9 @@ public sealed class ExchangePurchasePriceTests : IDisposable
         ОбеСмешанные,
 
         /// <summary>Тест 10 в): доска → неденежное.</summary>
-        ТолькоНеденежные
+        ТолькоНеденежные,
+
+        ДеньгиЗаДваТовара
     }
 
     private static readonly Content[] NoPriceContents =
@@ -150,13 +149,13 @@ public sealed class ExchangePurchasePriceTests : IDisposable
     public static IEnumerable<object[]> Price7 => Cases(Kind.ЧужойБезСинхронизации, new[] { Content.ДеньгиЗаТовар });
     public static IEnumerable<object[]> Price8 => Cases(Kind.ЧужойССинхронизацией, new[] { Content.ДеньгиЗаТовар });
     public static IEnumerable<object[]> Price9 => Cases(Kind.Свой, new[] { Content.ДеньгиЗаТовар });
-    public static IEnumerable<object[]> NoPrice7 => Cases(Kind.ЧужойБезСинхронизации, NoPriceContents);
-    public static IEnumerable<object[]> NoPrice8 => Cases(Kind.ЧужойССинхронизацией, NoPriceContents);
+    public static IEnumerable<object[]> NoPrice7 => Cases(Kind.ЧужойБезСинхронизации, NoPriceContents.Append(Content.ДеньгиЗаДваТовара));
+    public static IEnumerable<object[]> NoPrice8 => Cases(Kind.ЧужойССинхронизацией, NoPriceContents.Append(Content.ДеньгиЗаДваТовара));
     public static IEnumerable<object[]> NoPrice9 => Cases(Kind.Свой, NoPriceContents);
 
-    private static bool GivesMoney(Content c) => c is Content.ДеньгиЗаТовар or Content.СмешаннаяОтдача or Content.ОбеСмешанные;
+    private static bool GivesMoney(Content c) => c is Content.ДеньгиЗаТовар or Content.СмешаннаяОтдача or Content.ОбеСмешанные or Content.ДеньгиЗаДваТовара;
 
-    private static bool GivesBoard(Content c) => c != Content.ДеньгиЗаТовар;
+    private static bool GivesBoard(Content c) => c is not (Content.ДеньгиЗаТовар or Content.ДеньгиЗаДваТовара);
 
     private static bool TakesMoney(Content c) => c is Content.СмешанноеПолучение or Content.ОбеСмешанные;
 
@@ -179,37 +178,18 @@ public sealed class ExchangePurchasePriceTests : IDisposable
 
     private OleDbConnection Open()
     {
-        var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         return conn;
     }
 
-    /// <summary>Пометить название деньгами: «Валюта» во втором уровне справочника объектов.</summary>
+    /// <summary>Пометить название деньгами: «Валюта» справочника объектов.</summary>
     private void MarkMoney(string name, string currency)
     {
         CatalogRef(name);
 
-        // ВТОРОЙ УРОВЕНЬ «НАЗВАНИЯ» С «ВАЛЮТОЙ» заводит очистка базы (ClearAllData), но молча: под
-        // нагрузкой параллельных тестов провайдер ему иногда отказывал, и таблицы не оказывалось.
-        // Заводим ещё раз — вызов безопасен многократно — и берём её имя из реестра допсправочников.
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            using var probe = Open();
-            using var find = new OleDbCommand(
-                "SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = ? AND [Поле] = ?", probe);
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Справочник объектов";
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Название";
-            table = find.ExecuteScalar() is string t ? t : string.Empty;
-        }
-
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        using var conn = Open();
-        using var cmd = new OleDbCommand($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", conn);
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = name;
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = currency;
-        cmd.ExecuteNonQuery();
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, currency);
     }
 
     private const string Rubles = "Рубль";
@@ -303,9 +283,21 @@ public sealed class ExchangePurchasePriceTests : IDisposable
         }
 
         takeItems.Add(item);
+        if (content == Content.ДеньгиЗаДваТовара)
+        {
+            takeItems.Add(BoardItem);
+        }
 
         var (give, take) = Sides(givePlanned, takePlanned);
         var planned = givePlanned || takePlanned;
+
+        // С ОБМЕНОМ ИЗВЕЩЕНИЯМИ (12.10.2026; прежде – синхронизация документами сделки) учёт тот же, что без него: извещение
+        // лишь сообщает отданное. Тест 8 пользователя идёт тем же путём при включённом обмене извещениями.
+        if (kind == Kind.ЧужойССинхронизацией)
+        {
+            UserSettings.Current.SyncWithCounterparties = true;
+            kind = Kind.ЧужойБезСинхронизации;
+        }
 
         switch (kind)
         {
@@ -324,38 +316,6 @@ public sealed class ExchangePurchasePriceTests : IDisposable
                         mainCurrency: UserSettings.Current.MainCurrency);
                 }
 
-                break;
-            }
-
-            case Kind.ЧужойССинхронизацией:
-            {
-                var seller = _db.AddSubject("Пётр");
-
-                // Согласованный документ исполняет у себя каждая сторона (п. 6 протокола): «Предлагаю» —
-                // наше, «Прошу» — контрагента; момент в будущем — плановая сторона.
-                var now = AppClock.Now;
-                DealItem ToDeal(PlannedExchangeItem it) => it.TypeField switch
-                {
-                    0 => new DealItem { Name = it.Name, Quantity = (int)it.Magnitude },
-                    1 => new DealItem { Name = it.Name, Mass = (double)it.Magnitude },
-                    _ => new DealItem { Name = it.Name, Sum = it.Magnitude }
-                };
-
-                var doc = new DealDocument
-                {
-                    Theme = Guid.NewGuid(),
-                    Kind = DealKind.Done,
-                    Action = DealAction.Exchange,
-                    Sender = "Я сам",
-                    Receiver = "Пётр",
-                    Proposer = "Я сам",
-                    Give = new DealSide { Moment = givePlanned ? now.AddDays(7) : null },
-                    Want = new DealSide { Moment = takePlanned ? now.AddDays(7) : null }
-                };
-                doc.Give.Items.AddRange(giveItems.Select(ToDeal));
-                doc.Want.Items.AddRange(takeItems.Select(ToDeal));
-
-                DealFlow.Execute(_db.Repo, new Dialog(), doc, _db.Me, "Я сам", seller);
                 break;
             }
 
@@ -446,6 +406,42 @@ public sealed class ExchangePurchasePriceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ОбменВалют_ЗаписываетКурсНеосновнойВалюты(bool planned, bool givesForeign)
+    {
+        MarkMoney(Rubles, Currency);
+        MarkMoney(Dollars, ForeignCurrency);
+        var seller = _db.AddSubject("Пётр");
+        var paidName = givesForeign ? Dollars : Rubles;
+        var receivedName = givesForeign ? Rubles : Dollars;
+        var paidSum = givesForeign ? 20m : 1800m;
+        var receivedSum = givesForeign ? 1800m : 20m;
+        var paid = new PlannedExchangeItem(paidName, 2, paidSum);
+        var received = new PlannedExchangeItem(receivedName, 2, receivedSum);
+        var (give, take) = Sides(planned, planned);
+
+        if (planned)
+        {
+            _db.Repo.ExchangePlannedByNames(_db.Me, seller, new[] { paid }, new[] { received },
+                give, take, 12, mainCurrency: Currency);
+        }
+        else
+        {
+            var source = Add(_db.Me, paidName, sum: paidSum);
+            var given = new[] { new MergePartInput(source, true, null, null, null) };
+            _db.Repo.ExchangeWithoutSync(_db.Me, seller, given, give, new[] { received }, take, Currency);
+        }
+
+        var (catalog, archive) = Prices(Dollars);
+        Assert.Equal(DollarPrice, catalog);
+        Assert.Equal(DollarPrice, Assert.Single(archive));
+        Assert.Null(Prices(Rubles).Catalog);
+    }
+
     // ================= Тесты 7–9: деньги за товар — цена пишется =================
 
     [Theory]
@@ -468,8 +464,7 @@ public sealed class ExchangePurchasePriceTests : IDisposable
     [MemberData(nameof(Price9))]
     public void Тест9_Свой_контрагент(Content content, Route route, bool givePlanned, bool takePlanned, Goods goods)
     {
-        Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods);
-        AssertPriceWritten(goods);
+        OwnRefused(() => Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods));
     }
 
     // ================= Тест 10: смешанные и неденежные стороны — цены нет =================
@@ -494,8 +489,7 @@ public sealed class ExchangePurchasePriceTests : IDisposable
     [MemberData(nameof(NoPrice9))]
     public void Тест10_Свой_контрагент(Content content, Route route, bool givePlanned, bool takePlanned, Goods goods)
     {
-        Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods);
-        AssertNoPrice(goods);
+        OwnRefused(() => Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods));
     }
 
     // ================= Тесты 13–15: платим неосновной валютой =================
@@ -550,7 +544,17 @@ public sealed class ExchangePurchasePriceTests : IDisposable
     public void Тест15_Неосновная_валюта_свой_контрагент(Content content, Route route, bool givePlanned,
         bool takePlanned, Goods goods, bool priced)
     {
-        Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods, Dollars, priced ? DollarPrice : null);
-        AssertForeign(goods, priced);
+        OwnRefused(() => Exchange(Kind.Свой, route, content, givePlanned, takePlanned, goods, Dollars,
+            priced ? DollarPrice : null));
+    }
+
+    /// <summary>
+    /// ОБМЕН СО СВОИМ ЗАПРЕЩЁН (решение пользователя, 12.10.2026; прежде тесты 9, 10, 15 проверяли цену покупки при таком
+    /// обмене): запись отклонена текстом <see cref="SubjectSide.OwnSwapRefusal"/>.
+    /// </summary>
+    private static void OwnRefused(Action exchange)
+    {
+        var ex = Assert.ThrowsAny<Exception>(exchange);
+        Assert.Contains(SubjectSide.OwnSwapRefusal, ex.ToString());
     }
 }

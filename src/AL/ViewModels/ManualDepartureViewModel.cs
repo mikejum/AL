@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -21,16 +18,13 @@ namespace AL.ViewModels;
 /// • если объекта нет и дата БУДУЩАЯ — объект заводится в справочнике и регистрируется приход
 ///   ОТРИЦАТЕЛЬНОГО планового объекта (`RegisterPlannedDeparture`) — его затем актуализируют.
 /// </summary>
-public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTimeAware
+public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTimeAware, IGiveWindow
 {
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
     public const string FComment = "Комментарий";
     private const string FName = "Название";
-    private const string FQty = "Количество";
-    private const string FMass = "Масса";
-    private const string FSum = "Номинал";
 
     private readonly IReferenceRepository _repo;
     private readonly IAppState _appState;
@@ -57,6 +51,18 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
 
     /// <summary>Защита от повторного входа при программной правке знака.</summary>
     private bool _adjusting;
+    private readonly OperationInputFeedback _signFeedback = new();
+    private readonly FieldEntry _recipient = new() { Name = "Получатель", FieldGroup = "phaseExpense", IsCounterpartyChoice = true };
+    private string RecipientName => ObjectCounterpartyField.ReadName(_recipient.Value);
+    private readonly GiveSwitch _recipientSwitch = new(GiveKind.Transfer, new[] { GiveKind.Transfer, GiveKind.Exchange });
+    public bool HasGiveSwitch => !_correctionOperationId.HasValue && RecipientName.Length > 0;
+    public GiveSwitch? GiveSwitch => HasGiveSwitch ? _recipientSwitch : null;
+    public void ChooseGive(GiveKind kind)
+    {
+        if (!HasGiveSwitch) return;
+        _recipientSwitch.Choose(kind);
+        OnPropertyChanged(nameof(CommitText));
+    }
 
     public ManualDepartureViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell)
@@ -75,11 +81,14 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
     /// Заголовок и кнопка — ПО СМЫСЛУ ЗАПИСИ, как в окне «Удалить» по выбранному объекту
     /// (решение пользователя, 18.09.2026): будущий момент создаёт отрицательный плановый объект.
     /// </summary>
-    public string HeaderText => _planned
-        ? "2. Удалить: Создать отрицательный плановый объект"
-        : "2. Удалить – вписать объект";
+    public string HeaderText => _correctionOperationId.HasValue ? "2. Исправить"
+        : RecipientName.Length > 0 ? Lang.T("2. Передать") : "2. Удалить объекты";
 
-    public string CommitText => _planned ? "Создать" : "Удалить";
+    public string CommitText => _correctionOperationId.HasValue ? "Исправить"
+        : RecipientName.Length > 0 ? _recipientSwitch.ButtonText : "Удалить";
+
+    /// <summary>«Сохранить как шаблон» – только текущим моментом: будущим «Удалить» шаблона нет (решение пользователя, 23.10.2026).</summary>
+    public bool SavesTemplate => !_planned && !_correctionOperationId.HasValue;
 
     /// <summary>Момент операции позже регистрации — плановое выбытие.</summary>
     private bool _planned;
@@ -95,9 +104,25 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
     /// <summary>Объект: название (список справочника + новое) и числа (заполняется одно — оно задаёт тип).</summary>
     public ObservableCollection<FieldEntry> ObjectFields { get; } = new();
 
+    /// <summary>
+    /// Показываемые поля объекта: в новом интерфейсе величин (05.10.2026) вместо полей измерителей – «Число» и «Единица
+    /// измерения» (данные – прежние ObjectFields), иначе сами ObjectFields.
+    /// </summary>
+    public IList<FieldEntry> ShownObjectFields => (IList<FieldEntry>?)_units?.Display ?? ObjectFields;
+
+    private UnitFieldSet? _units;
+
+    /// <summary>Связь «Фт» ↔ «Единица измерения» (новый интерфейс величин, 06.10.2026).</summary>
+    private FormatUnitLink? _unitLink;
+
     /// <inheritdoc />
+    public LabourField Labour { get; } = new();
+
     public void RefreshWorkTime()
-        => WorkRow.Toggle(ObjectFields, UserSettings.Current.ShowWorkTime, AL.Data.WorkTimeRule.Unknown);
+    {
+        WorkRow.Toggle(ObjectFields, UserSettings.Current.ShowWorkTime, AL.Data.WorkTimeRule.Unknown);
+        Labour.SetVisible(UserSettings.Current.ShowWorkTime);
+    }
 
     /// <summary>Нижняя таблица: время операции, комментарий, свойства операции и расходной фазы.</summary>
     public ObservableCollection<FieldEntry> Fields { get; } = new();
@@ -133,32 +158,32 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
             ObjectFields.Add(f);
         }
 
-        var qtyField = new FieldEntry { Name = FQty };
-        var massField = new FieldEntry { Name = FMass };
-        var sumField = new FieldEntry { Name = FSum };
-        ObjectFields.Add(qtyField);
-        ObjectFields.Add(massField);
-        ObjectFields.Add(sumField);
+        // Числа — по перечню измерителей (этап 3, 27.09.2026): К, М, Н, О, Д, П; заполняется одно.
+        // О, Д, П – по правилу показа для ввода по названию (MeasureDisplay.ShownForCatalog).
+        // Новый интерфейс величин (05.10.2026): поля – все форматы, показ – «Число» и «Единица измерения» (UnitFieldSet).
+        var unitInput = NumberUnitPreview.Enabled;
+        var numberFields = (unitInput ? Measures.All : MeasureDisplay.ShownForCatalog(_repo))
+            .Select(m => new FieldEntry { Name = m.Field }).ToList();
+        foreach (var f in numberFields)
+        {
+            ObjectFields.Add(f);
+        }
 
         // «Рв» — СПРАВОЧНО и со знаком вопроса, при включённом показе. Объект здесь
         // ОПИСЫВАЕТСЯ вручную, а находится в базе уже при записи: сколько в нём вложенного
         // труда, окну неизвестно. Пустая ячейка означала бы НОЛЬ — неправду.
         if (UserSettings.Current.ShowWorkTime)
         {
-            ObjectFields.Add(new FieldEntry
-            {
-                Name = AL.Data.WorkTimeRule.Column,
-                Value = AL.Data.WorkTimeRule.Unknown,
-                IsReadOnly = true
-            });
+            WorkRow.Add(ObjectFields, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
         }
 
         // Число показываем ОТРИЦАТЕЛЬНЫМ (красным), когда время операции больше времени
         // регистрации: это будущее выбытие — будет создан отрицательный плановый объект.
         // Знак меняем и при правке числа, и при правке времени операции.
-        qtyField.PropertyChanged += OnSignSourceChanged;
-        massField.PropertyChanged += OnSignSourceChanged;
-        sumField.PropertyChanged += OnSignSourceChanged;
+        foreach (var f in numberFields)
+        {
+            f.PropertyChanged += OnSignSourceChanged;
+        }
 
         var nameField = Field(ObjectFields, FName)!;
         nameField.PropertyChanged += (_, e) =>
@@ -175,6 +200,16 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
                 LockMeasure();
             }
         };
+
+        if (unitInput)
+        {
+            UnitShow.Refresh();
+            _units = new UnitFieldSet(ObjectFields, () => nameField.Value, withNew: true);
+
+            // «ФТ» ↔ «ЕДИНИЦА ИЗМЕРЕНИЯ» (решение пользователя, 06.10.2026; общий механизм): новое название – «???», единица
+            // ставит «Фт», «Фт» – единицу; «???» при записи – окно «Единицы измерения» (TryCommit).
+            _unitLink = FormatUnitLink.Attach(_traits, _units.Unit, () => nameField.Value, _units.RebuildItems);
+        }
 
         var now = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
         // Момент регистрации идёт по часам, а от него зависит знак чисел (плановое выбытие =
@@ -208,14 +243,44 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
                 FieldGroup = "phaseExpense", Suggestions = _repo.GetFieldSuggestions(pf.Name, true)
             });
         }
+        ObjectFields.Add(new FieldEntry { Name = "Контрагент", IsReadOnly = true, IsObjectLevel = true });
+        _recipient.Suggestions = ObjectCounterpartyField.Suggestions(_repo);
+        _recipient.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(FieldEntry.Value)) return;
+            if (RecipientName.Length == 0) _recipientSwitch.Choose(GiveKind.Transfer);
+            UpdateSign();
+            OnPropertyChanged(nameof(HeaderText));
+            OnPropertyChanged(nameof(CommitText));
+            OnPropertyChanged(nameof(HasGiveSwitch));
+        };
+        Fields.Add(_recipient);
+        Labour.AddTo(Fields, 14);
     }
 
     private void OnSignSourceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(FieldEntry.Value))
+        if (e.PropertyName != nameof(FieldEntry.Value) || _adjusting) return;
+        if (_planned && sender is FieldEntry field
+            && Measures.All.Any(m => ReferenceEquals(NumberField(m), field))
+            && double.TryParse(field.Value.Replace(',', '.'), NumberStyles.Any,
+                CultureInfo.InvariantCulture, out var number) && number >= 0)
         {
-            UpdateSign();
+            if (_signFeedback.Pending) return;
+            _signFeedback.Begin(field, OperationInputFeedback.Negative);
+            // После фиксации ячейки только предупреждаем; число исправляет пользователь.
+            void Reject()
+            {
+                _signFeedback.Show(_dialog, field, OperationInputFeedback.Negative);
+            }
+            if (System.Windows.Application.Current is { } app)
+                app.Dispatcher.BeginInvoke(new Action(Reject), System.Windows.Threading.DispatcherPriority.Background);
+            else Reject();
+            return;
         }
+        if (sender is FieldEntry edited && Measures.All.Any(m => ReferenceEquals(NumberField(m), edited)))
+            _signFeedback.Reset(edited);
+        UpdateSign();
     }
 
     /// <summary>
@@ -236,11 +301,13 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         var planned = TryParseDate(Get(FRegTime), out var r)
                       && TryParseDate(Get(FOpTime), out var o) && o > r;
 
-        if (planned != _planned)
+        var signChanged = planned != _planned;
+        if (signChanged)
         {
             _planned = planned;
             OnPropertyChanged(nameof(HeaderText));
             OnPropertyChanged(nameof(CommitText));
+            OnPropertyChanged(nameof(SavesTemplate));
 
             // Единственная штука: в плановом выбытии «Количество» открыто, в текущем — заперто.
             LockMeasure();
@@ -249,12 +316,13 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         _adjusting = true;
         try
         {
-            foreach (var name in new[] { FQty, FMass, FSum })
+            foreach (var m in Measures.All)
             {
-                var fld = ObjectFields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+                var fld = NumberField(m);
                 if (fld is not null)
                 {
-                    fld.Value = ApplySign(fld.Value, planned);
+                    if (signChanged) _signFeedback.Reset(fld);
+                    if (!_signFeedback.IsInvalid(fld)) fld.Value = ApplySign(fld.Value, planned);
                 }
             }
         }
@@ -299,18 +367,19 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
     {
         // Измеритель — формат эталона названия (у валюты денежный) либо выбранный пользователем в
         // строке «Фт» (решение пользователя, 11.09.2026).
-        var measure = _traits.Measure;
+        // В НОВОМ ИНТЕРФЕЙСЕ ВЕЛИЧИН запирает только эталон: выбранный «Фт» нового названия единиц не притушивает – единица
+        // другого формата его и меняет (FormatUnitLink, 06.10.2026); число одно и лежит в поле измерителя единицы.
+        var measure = _units is not null && !_traits.Format.IsReadOnly ? null : _traits.Measure;
 
-        for (var i = 0; i < 3; i++)
+        foreach (var mm in Measures.All)
         {
-            var field = ObjectFields.FirstOrDefault(f => string.Equals(
-                f.Name, i switch { 0 => FQty, 1 => FMass, _ => FSum }, StringComparison.OrdinalIgnoreCase));
+            var field = ObjectFields.FirstOrDefault(f => string.Equals(f.Name, mm.Field, StringComparison.OrdinalIgnoreCase));
             if (field is null)
             {
                 continue;
             }
 
-            var locked = measure is int m && m != i;
+            var locked = measure is int m && m != mm.Code;
             if (locked && field.Value.Length > 0)
             {
                 // Вписанное в чужое поле стираем: иначе оно осталось бы в запертой ячейке и
@@ -319,7 +388,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
             }
 
             // Единственная штука в текущем моменте удаляется целиком: количество — единица.
-            if (!locked && i == 0 && _singleUnit && !_planned)
+            if (!locked && mm.IsPiece && _singleUnit && !_planned)
             {
                 locked = true;
                 field.Value = "1";
@@ -376,7 +445,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
     // довольно назвать поле; ячейку открывает главное окно (FieldFocusBehavior).
 
     /// <summary>Показать сообщение и попросить курсор в неладное поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле набора по имени (null — нет такого).</summary>
     private static FieldEntry? Field(ObservableCollection<FieldEntry> fields, string name)
@@ -389,8 +458,8 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
     /// </summary>
     private FieldEntry? NumberField()
     {
-        var numeric = new[] { FQty, FMass, FSum }
-            .Select(n => Field(ObjectFields, n))
+        var numeric = Measures.All
+            .Select(NumberField)
             .Where(f => f is not null && !f.IsReadOnly)
             .Select(f => f!)
             .ToList();
@@ -398,9 +467,21 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         return numeric.FirstOrDefault(f => f.Value.Trim().Length > 0) ?? numeric.FirstOrDefault();
     }
 
+    /// <summary>Числовое поле измерителя в наборе объекта (null — нет такого).</summary>
+    private FieldEntry? NumberField(Measure m) => Field(ObjectFields, m.Field);
+
     /// <summary>Выполнить операцию. true — окно можно закрыть.</summary>
     public bool TryCommit()
     {
+        if (!_signFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, ObjectFields, Fields)) return false;
+        using var tool = Labour.UseTool();
+        // «???» – сперва единица (окно «Единицы измерения»); выбрана – запись идёт дальше (15.10.2026), «Назад» – остаёмся в окне.
+        if (_unitLink?.ResolveNewUnit(_repo, _shell, _dialog) == true)
+        {
+            return false;
+        }
+
         string GetObj(string n) => Field(ObjectFields, n)?.Value ?? string.Empty;
         string Get(string n) => Field(Fields, n)?.Value ?? string.Empty;
 
@@ -410,8 +491,9 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
             return Fail("Впишите название объекта.", Field(ObjectFields, FName));
         }
 
-        // Ровно одно числовое поле — оно задаёт тип объекта.
-        if (!TryReadNumbers(GetObj(FQty), GetObj(FMass), GetObj(FSum), out var typeField, out var magnitude, out var numErr))
+        // Ровно одно числовое поле — оно задаёт тип объекта (по перечню измерителей).
+        var numbers = Measures.All.Select(m => (string?)GetObj(m.Field)).ToArray();
+        if (!TryReadNumbers(numbers, out var typeField, out var magnitude, out var numErr))
         {
             return Fail(numErr!, NumberField());
         }
@@ -425,6 +507,9 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         {
             return Fail("Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", Field(Fields, FOpTime));
         }
+
+        if (!Labour.TryRead(out var addedWork, out var workError))
+            return Fail(workError ?? "Ошибочное значение трудового времени.", Labour.Field);
 
         var comment = Get(FComment).Trim();
         var phaseValues = Fields
@@ -450,6 +535,16 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         }
 
         var subjectId = Convert.ToInt32(subjectObj);
+        var recipientId = 0;
+        if (RecipientName.Length > 0 && !_correctionOperationId.HasValue)
+        {
+            var found = _repo.FindId("Справочник субъектов", "Имя", RecipientName);
+            if (found is null or DBNull || Convert.ToInt32(found) == subjectId)
+                return Fail("Выберите получателя, отличного от текущего субъекта.", _recipient);
+            recipientId = Convert.ToInt32(found);
+        }
+        var side = new ExchangeSideInput(regDate, opTime, comment.Length == 0 ? null : comment,
+            phaseValues, Array.Empty<PhaseValueData>(), operationValues);
 
         // НАЗВАНИЕ ЗАВОДИТСЯ НЕ ЗДЕСЬ, А В САМОЙ ВЕТВИ ПЛАНОВОГО ВЫБЫТИЯ (ниже): запись
         // справочника идёт вне транзакции, и, случись отказ («удалять нечего»), опечатка
@@ -458,24 +553,58 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
 
         try
         {
-            // Существует ли фактический тёзка?
-            var existing = _repo.FindCurrentObjectByName(subjectId, name);
+            if (_correctionOperationId is int original && _originalInputs is { } initial
+                && initial.Moment == opTime && initial.Work == addedWork
+                && initial.Fields.SequenceEqual(CorrectionInputs()))
+            {
+                var source = _repo.GetOperationCorrection(original);
+                var editable = Fields.Where(f => f.FieldGroup == "phaseExpense" && f.SourceFieldId.HasValue)
+                    .Select(f => f.SourceFieldId!.Value).ToHashSet();
+                var phases = source.Phases.Where(p => !p.IsExpense)
+                    .Select(p => new PhaseCorrection(p.PhaseId, phaseValues
+                        .Concat(p.Values.Where(v => !editable.Contains(v.Key))
+                            .Select(v => new PhaseValueData(v.Key, v.Value))).ToList())).ToList();
+                _repo.CorrectOperation(original, comment, operationValues, phases, null,
+                    Array.Empty<PhaseValueData>(), initiatorSubjectId: subjectId);
+                return true;
+            }
+
+            var now = AppClock.Now;
+            now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
+            var future = opTime > now;
+
+            // Существует ли фактический тёзка? БУДУЩИМ МОМЕНТОМ тёзка не ищется: «Удалить» без выбора
+            // объекта ничего не резервирует (решение пользователя, 03.10.2026) – прежде выбытие шло
+            // через найденный объект как выбранный, и при включённом резервировании вещь резервировалась.
+            var existing = future ? null : _repo.FindCurrentObjectByName(subjectId, name);
             if (existing is { } objId)
             {
-                // Обычное удаление: немедленное или, при будущей дате, плановое (само решит DeleteObjectParts).
-                var part = new MergePartInput(objId, WholeObject: false,
-                    TakenQty: typeField == 0 ? (int?)decimal.ToInt32(decimal.Round(magnitude, 0, MidpointRounding.AwayFromZero)) : null,
-                    TakenMass: typeField == 1 ? (double?)(double)magnitude : null,
-                    TakenSum: typeField == 2 ? (decimal?)magnitude : null);
-                _repo.DeleteObjectParts(new[] { part }, regDate, opTime,
-                    comment.Length == 0 ? null : comment, phaseValues, operationValues);
+                // Немедленное удаление существующего объекта.
+                // Взятое — в измерителе по перечню (этап 3, 27.09.2026).
+                var measure = Measures.ByCode(typeField);
+                var part = MergePartInput.Of(objId, wholeObject: false,
+                    Amounts.Single(measure, measure.IsInteger ? measure.Round(magnitude) : magnitude));
+                if (recipientId != 0 && _recipientSwitch.Chosen == GiveKind.Exchange)
+                    return ExecutionExchange.Receive(_repo, _appState, _dialog, _shell, recipientId, RecipientName,
+                        receive =>
+                        {
+                            _repo.StageReceivedWork(subjectId, receive.CollectedWork, receive.Labour.ToolId);
+                            _repo.ExchangeWithoutSync(subjectId, recipientId, new[] { part }, side,
+                                receive.CollectedItems!, receive.CollectedSide!, UserSettings.Current.MainCurrency,
+                                givenWork: addedWork, receivedFromCounterpartyId: receive.CollectedCounterpartyId);
+                        });
+                if (recipientId != 0)
+                    _repo.ExchangeObjects(subjectId, recipientId, new[] { part }, Array.Empty<MergePartInput>(),
+                        side, side, 11, UserSettings.Current.MainCurrency, addedWork);
+                else
+                    _repo.DeleteObjectParts(new[] { part }, regDate, opTime,
+                    comment.Length == 0 ? null : comment, phaseValues, operationValues, addedWork,
+                    _correctionOperationId, subjectId);
                 return true;
             }
 
             // Фактического нет. Удалять нечего, если дата не будущая.
-            var now = AppClock.Now;
-            now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
-            if (opTime <= now)
+            if (!future)
             {
                 // Нет вещи — неладно НАЗВАНИЕ (скорее всего опечатка), как и в ручном вводе
                 // обмена (TryResolveParts): будущий момент — второй выход, о нём говорит текст.
@@ -494,84 +623,101 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
             //
             // ⚠️ Возврат EnsureRecord — ЗАВЕДЁННОЕ НАЗВАНИЕ, а не отказ. Здесь он не нужен:
             // служит он цене, а цену операции не задают.
+            if (recipientId != 0 && _recipientSwitch.Chosen == GiveKind.Exchange)
+                return ExecutionExchange.Receive(_repo, _appState, _dialog, _shell, recipientId, RecipientName,
+                    receive =>
+                    {
+                        _catalog.EnsureRecord(name, PropertyFields);
+                        _repo.StageReceivedWork(subjectId, receive.CollectedWork, receive.Labour.ToolId);
+                        _repo.ExchangePlannedByNames(subjectId, recipientId,
+                            new[] { new PlannedExchangeItem(name, typeField, magnitude, _traits.Values) },
+                            receive.CollectedItems!, side, receive.CollectedSide!, 12,
+                            mainCurrency: UserSettings.Current.MainCurrency, givenWork: addedWork);
+                    });
+
             _catalog.EnsureRecord(name, PropertyFields);
 
+            if (recipientId != 0)
+            {
+                _repo.ExchangePlannedByNames(subjectId, recipientId,
+                    new[] { new PlannedExchangeItem(name, typeField, magnitude, _traits.Values) },
+                    Array.Empty<PlannedExchangeItem>(), side, side, 11,
+                    mainCurrency: UserSettings.Current.MainCurrency, givenWork: addedWork);
+                return true;
+            }
+
             _repo.RegisterPlannedDeparture(subjectId, name, typeField, magnitude, opTime,
-                comment.Length == 0 ? null : comment, phaseValues, operationValues, _traits.Values);
+                comment.Length == 0 ? null : comment, phaseValues, operationValues, _traits.Values, addedWork,
+                _correctionOperationId);
             return true;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось выполнить операцию.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось выполнить операцию. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
     }
 
-    /// <summary>Прочитать числовые поля: должно быть заполнено РОВНО одно (>0). Оно задаёт тип.</summary>
-    private static bool TryReadNumbers(string qtyText, string massText, string sumText,
+    /// <summary>Прочитать числовые поля (в порядке перечня измерителей): должно быть заполнено РОВНО одно (>0). Оно задаёт тип.</summary>
+    private static bool TryReadNumbers(IReadOnlyList<string?> values,
         out int typeField, out decimal magnitude, out string? error)
     {
         typeField = 0;
         magnitude = 0m;
         error = null;
 
-        var haveQty = TryPos(qtyText, out var q);
-        var haveMass = TryPos(massText, out var m);
-        var haveSum = TryPos(sumText, out var s);
+        string? At(Measure m) => m.Code < values.Count ? values[m.Code] : null;
 
         // Непустое, но некорректное значение — ошибка (не молчаливый пропуск).
-        if (IsBad(qtyText) || IsBad(massText) || IsBad(sumText))
+        if (Measures.All.Any(m => IsBad(At(m))))
         {
-            error = "Числовое значение должно быть положительным числом.";
+            error = NumericField.InvalidFormatMessage;
             return false;
         }
 
-        var count = (haveQty ? 1 : 0) + (haveMass ? 1 : 0) + (haveSum ? 1 : 0);
-        if (count == 0)
+        var have = Measures.All.Where(m => TryPos(At(m), out _)).ToList();
+        if (have.Count == 0)
         {
-            error = "Впишите одно числовое значение: количество, массу или номинал.";
+            error = $"Впишите одно числовое значение: {ObjectNumericRule.FieldListAccusative()}.";
             return false;
         }
 
-        if (count > 1)
+        if (have.Count > 1)
         {
-            error = "Заполните РОВНО одно числовое поле – оно задаёт тип объекта.";
+            error = "Заполните ровно одно числовое поле – оно задаёт тип объекта.";
             return false;
         }
 
-        if (haveQty)
+        var measure = have[0];
+        typeField = measure.Code;
+        TryPos(At(measure), out var v);
+        if (measure.IsInteger)
         {
-            if (Math.Abs(q - Math.Round(q)) > 1e-9)
+            if (Math.Abs(v - Math.Round(v)) > 1e-9)
             {
-                error = "«Количество» должно быть целым числом.";
+                error = NumericField.IntegerMessage;
                 return false;
             }
 
-            typeField = 0;
-            magnitude = (decimal)q;
+            magnitude = (decimal)v;
+            return true;
         }
-        else if (haveMass)
+
+        // ДО ХРАНИМОЙ ТОЧНОСТИ (4 знака у массы, 2 у номинала). Величина меньше наименьшей доли иначе
+        // округлялась бы в базе до нуля, и в плановых повисал бы объект БЕЗ ВЕЛИЧИНЫ: ни
+        // актуализировать, ни отменить его нельзя — обе операции требуют отрицательного числа, а там ноль.
+        magnitude = measure.Round((decimal)v);
+        if (magnitude <= 0m)
         {
-            // ДО ХРАНИМОЙ ТОЧНОСТИ (4 знака). Масса меньше наименьшей доли иначе округлялась бы
-            // в базе до нуля, и в плановых повисал бы объект БЕЗ ВЕЛИЧИНЫ: ни актуализировать,
-            // ни отменить его нельзя — обе операции требуют отрицательного числа, а там ноль.
-            typeField = 1;
-            magnitude = decimal.Round((decimal)m, 4, MidpointRounding.AwayFromZero);
-            if (magnitude <= 0m)
-            {
-                error = "«Масса» меньше наименьшей хранимой доли (0,0001).";
-                return false;
-            }
-        }
-        else
-        {
-            typeField = 2;
-            magnitude = decimal.Round((decimal)s, 2, MidpointRounding.AwayFromZero);
-            if (magnitude <= 0m)
-            {
-                error = "«Номинал» меньше копейки.";
-                return false;
-            }
+            error = measure.IsMoney
+                ? NumericField.TwoDecimalsMessage
+                : NumericField.RoundingMessage;
+            return false;
         }
 
         return true;

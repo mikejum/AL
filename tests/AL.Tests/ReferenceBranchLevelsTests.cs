@@ -1,12 +1,6 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
-using System.Windows.Automation.Peers;
-using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
-using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -118,7 +112,9 @@ public sealed class ReferenceBranchLevelsTests : IDisposable
 
             try
             {
-                var plus = UiThread.Find<Button>(over).First(b => ReferenceEquals(b.Command, vm.AddHereCommand));
+                // «+» у дерева с 10.10.2026 – кнопка со списком видов поля (решение пользователя): нажатие открывает список, пункт
+                // «Текстовое поле» – AddBranchCommand.
+                var plus = UiThread.Find<Button>(over).First(b => b.Name == "AddHereButton");
 
                 void Select(string name)
                 {
@@ -134,7 +130,8 @@ public sealed class ReferenceBranchLevelsTests : IDisposable
                 {
                     Select(parent);
                     plus.Focus();
-                    ((IInvokeProvider)new ButtonAutomationPeer(plus).GetPattern(PatternInterface.Invoke)).Invoke();
+                    Assert.True(plus.IsEnabled, $"«{parent}»: «+» притушен");
+                    vm.AddBranchCommand.Execute(null);   // «+» → «Текстовое поле»
                     Pump(30);
 
                     var box = UiThread.Find<TextBox>(over)

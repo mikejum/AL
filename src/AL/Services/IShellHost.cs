@@ -38,6 +38,12 @@ public interface IShellHost
     /// </summary>
     bool? ShowModal(object content, bool blocksMenu = true);
 
+    /// <summary>
+    /// ОТКРЫТЫЕ ВСТРОЕННЫЕ ОКНА СНИЗУ ВВЕРХ (20.10.2026): история страниц помнит их при уходе по меню, «Вернуться в предыдущее окно»
+    /// открывает снова (см. MainViewModel, IReturnableWindow).
+    /// </summary>
+    System.Collections.Generic.IReadOnlyList<object> Overlays => OverlayContent is { } top ? new[] { top } : System.Array.Empty<object>();
+
     /// <summary>Закрыть текущее встроенное окно с указанным результатом.</summary>
     void CloseModal(bool? result);
 
@@ -47,4 +53,7 @@ public interface IShellHost
     /// попасть на корневую страницу, не разбирая стопку окон по одному.
     /// </summary>
     void CloseAllModals();
+
+    /// <summary>При смене варианта действия сохранять прежнее окно на экране до готовности следующего.</summary>
+    IDisposable? RetainModalPresentation() => null;
 }

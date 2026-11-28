@@ -31,31 +31,55 @@ public interface IWorkTimeAware
 /// </summary>
 public static class WorkRow
 {
-    /// <summary>Показать строку последней либо убрать её. Значение задаёт зовущий: у окон, где
-    /// величина неизвестна, это знак вопроса (см. WorkTimeRule.Unknown).</summary>
-    public static void Toggle(System.Collections.Generic.IList<FieldEntry> fields,
-        bool show, string value)
+    /// <summary>
+    /// Показать строки последними либо убрать их. С 18.10.2026 – ДВЕ СТРОКИ «Пв» И «Ов» вместо «Труда» (Труд – расчётный, решение
+    /// пользователя, 16.10.2026; прежде здесь оставался «Труд» – замечено пользователем в «Получить»). Значения задаёт зовущий: у окон,
+    /// где величина неизвестна, это знак вопроса (см. WorkTimeRule.Unknown). Прежняя строка «Труд», если есть, убирается.
+    /// </summary>
+    public static void Toggle(System.Collections.Generic.IList<FieldEntry> fields, bool show, string value)
+        => Toggle(fields, show, value, value);
+
+    /// <summary>То же с разными значениями Пв и Ов.</summary>
+    public static void Toggle(System.Collections.Generic.IList<FieldEntry> fields, bool show, string consumed, string spent)
     {
-        var at = -1;
+        Remove(fields, AL.Data.WorkTimeRule.Column);
+        if (!show)
+        {
+            Remove(fields, AL.Data.Labor.ConsumedShort);
+            Remove(fields, AL.Data.Labor.SpentShort);
+            return;
+        }
+
+        if (IndexOf(fields, AL.Data.Labor.ConsumedShort) < 0)
+        {
+            fields.Add(new FieldEntry { Name = AL.Data.Labor.ConsumedShort, Value = consumed, IsReadOnly = true });
+        }
+
+        if (IndexOf(fields, AL.Data.Labor.SpentShort) < 0)
+        {
+            fields.Add(new FieldEntry { Name = AL.Data.Labor.SpentShort, Value = spent, IsReadOnly = true });
+        }
+    }
+
+    /// <summary>Строки «Пв» и «Ов» для набора полей окна (открытие окна): значения – как у <see cref="Toggle(System.Collections.Generic.IList{FieldEntry}, bool, string)"/>.</summary>
+    public static void Add(System.Collections.Generic.IList<FieldEntry> fields, string value) => Toggle(fields, true, value, value);
+
+    private static int IndexOf(System.Collections.Generic.IList<FieldEntry> fields, string name)
+    {
         for (var i = 0; i < fields.Count; i++)
         {
-            if (string.Equals(fields[i].Name, AL.Data.WorkTimeRule.Column, System.StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(fields[i].Name, name, System.StringComparison.OrdinalIgnoreCase))
             {
-                at = i;
-                break;
+                return i;
             }
         }
 
-        if (show && at < 0)
-        {
-            fields.Add(new FieldEntry
-            {
-                Name = AL.Data.WorkTimeRule.Column,
-                Value = value,
-                IsReadOnly = true
-            });
-        }
-        else if (!show && at >= 0)
+        return -1;
+    }
+
+    private static void Remove(System.Collections.Generic.IList<FieldEntry> fields, string name)
+    {
+        if (IndexOf(fields, name) is var at and >= 0)
         {
             fields.RemoveAt(at);
         }

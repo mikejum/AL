@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using System.Linq;
+﻿using System.Data.OleDb;
 
 namespace AL.Data;
 
@@ -12,41 +9,6 @@ namespace AL.Data;
 /// </summary>
 public sealed partial class AccessReferenceRepository
 {
-    private bool _lotsChecked;
-
-    /// <summary>Завести таблицу «Фифо» при первом обращении (как реестр словарей, см. CLAUDE.md).</summary>
-    private void EnsureLotsTable()
-    {
-        if (_lotsChecked)
-        {
-            return;
-        }
-
-        _lotsChecked = true;
-        try
-        {
-            var tables = GetTableNames();
-            if (tables.Any(t => string.Equals(t, Lots.Table, StringComparison.OrdinalIgnoreCase)))
-            {
-                return;
-            }
-
-            ExecuteDdl($"CREATE TABLE {Q(Lots.Table)} ("
-                       + $"{Q(Lots.Id)} AUTOINCREMENT PRIMARY KEY, "
-                       + $"{Q(Lots.Owner)} LONG, "
-                       + $"{Q(Lots.Origin)} LONG, "
-                       + $"{Q(Lots.Created)} DATETIME, "
-                       + $"{Q(Lots.Quantity)} LONG, "
-                       + $"{Q(Lots.Mass)} DOUBLE, "
-                       + $"{Q(Lots.Sum)} CURRENCY, "
-                       + $"{Q(Lots.Departed)} DATETIME)");
-        }
-        catch
-        {
-            _lotsChecked = false; // базы ещё нет — попробуем при следующем обращении
-        }
-    }
-
     /// <summary>ЛИФО ли выбран в «Параметрах системы» (иначе ФИФО).</summary>
     private static bool WriteOffLifo
         => string.Equals(AL.Services.UserSettings.Current.WriteOffMethod, Lots.Lifo, StringComparison.OrdinalIgnoreCase);
@@ -54,12 +16,11 @@ public sealed partial class AccessReferenceRepository
     /// <summary>Измеритель объекта: 0 — штучный, 1 — весовой, 2 — денежный; и его величина.</summary>
     private static (int Measure, decimal Value, DateTime Created) MeasureAndValue(OleDbConnection conn, OleDbTransaction? tx, int objectId)
     {
-        int qty, objRef;
-        double mass;
-        decimal sum;
+        Amounts amounts;
+        int objRef;
         DateTime created;
         using (var cmd = new OleDbCommand(
-            "SELECT [Количество], [Масса], [Сумма], [Дата создания], [Объект] FROM [Объекты] WHERE [ID] = ?", conn, tx))
+            $"SELECT {Measures.ColumnsSql()}, [Дата создания], [Объект] FROM [Объекты] WHERE [ID] = ?", conn, tx))
         {
             cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
             using var r = cmd.ExecuteReader();
@@ -68,9 +29,7 @@ public sealed partial class AccessReferenceRepository
                 return (0, 0m, default);
             }
 
-            qty = r["Количество"] is null or DBNull ? 0 : Convert.ToInt32(r["Количество"]);
-            mass = r["Масса"] is null or DBNull ? 0d : Convert.ToDouble(r["Масса"]);
-            sum = r["Сумма"] is null or DBNull ? 0m : Convert.ToDecimal(r["Сумма"]);
+            amounts = Amounts.Read(r);
             created = r["Дата создания"] is null or DBNull ? default : Convert.ToDateTime(r["Дата создания"]);
             objRef = r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]);
         }
@@ -78,42 +37,49 @@ public sealed partial class AccessReferenceRepository
         // ИЗМЕРИТЕЛЬ — ПО ЭТАЛОНУ НАЗВАНИЯ («Фт»), а не по числам (ошибка, найденная 17.09.2026):
         // штучный сплав несёт и массу частей и по числам сходил за весовой — «Разделить» раздавал
         // тогда партии по массе, все доставались одной части, а остаток кучи оставался без партий.
-        switch (ReadTraits(conn, tx, objRef).Format)
-        {
-            case 1:
-                return (0, qty, created);
-            case 2:
-                return (1, (decimal)mass, created);
-            case 3:
-                return (2, sum, created);
-        }
-
+        //
         // Формат не известен (старые базы, где эталон ещё не заполнен) — по числам: в таких базах у
-        // весового могло лежать и количество, поэтому измеритель узнаётся по массе и номиналу, а
+        // весового могло лежать и количество, поэтому измеритель узнаётся по прочим показателям, а
         // штучный — по их отсутствию.
-        if (mass > 0d)
-        {
-            return (1, (decimal)mass, created);
-        }
-
-        return sum > 0m ? (2, sum, created) : (0, qty, created);
+        var measure = Measures.ByFormat(ReadTraits(conn, tx, objRef).Format) ?? LotMeasureOf(amounts);
+        return (measure.Code, amounts.Value(measure), created);
     }
+
+    /// <summary>Измеритель по числам партии: первый положительный из нештучных, иначе количество.</summary>
+    private static Measure LotMeasureOf(Amounts a)
+        => Measures.All.FirstOrDefault(m => !m.IsPiece && a.Value(m) > 0m) ?? Measures.Qty;
+
+    // Та же точность, что при записи и последующем чтении из Access.
+    private static decimal StoredLotValue(Amounts amounts, Measure measure)
+        => measure.DbValue(amounts[measure]) switch
+        {
+            null => 0m,
+            decimal currency => decimal.FromOACurrency(decimal.ToOACurrency(currency)),
+            object value => Convert.ToDecimal(value)
+        };
+
+    private static Measure StoredLotMeasure(Amounts amounts)
+        => Measures.All.FirstOrDefault(m => !m.IsPiece && StoredLotValue(amounts, m) > 0m) ?? Measures.Qty;
 
     private static decimal LotValue(OleDbDataReader r)
     {
-        var qty = r[Lots.Quantity] is null or DBNull ? 0 : Convert.ToInt32(r[Lots.Quantity]);
-        var mass = r[Lots.Mass] is null or DBNull ? 0d : Convert.ToDouble(r[Lots.Mass]);
-        var sum = r[Lots.Sum] is null or DBNull ? 0m : Convert.ToDecimal(r[Lots.Sum]);
-        return mass > 0d ? (decimal)mass : sum > 0m ? sum : qty;
+        var a = Amounts.ReadLot(r);
+        return a.Value(LotMeasureOf(a));
     }
 
     /// <summary>Собственные живые партии объекта, по поступлению и номеру.</summary>
-    private static List<LotRow> OwnLots(OleDbConnection conn, OleDbTransaction? tx, int objectId)
+    /// <param name="lifetime">
+    /// Партии ЗА ВСЮ ЖИЗНЬ объекта, и выбывшие (обходы назад; ошибка 12.10.2026, тест 243). Состав объекта не меняется – всякое
+    /// изменение числа даёт новый объект, – а изъятие части помечает выбывшими только взятые партии: у выбывшей кучи живые строки –
+    /// лишь нетронутые, и по ним одним куча из двух истоков казалась однородной. У живого объекта разницы нет.
+    /// </param>
+    private static List<LotRow> OwnLots(OleDbConnection conn, OleDbTransaction? tx, int objectId, bool lifetime = false)
     {
         var list = new List<LotRow>();
         using var cmd = new OleDbCommand(
-            $"SELECT [ID], [Объект], [Исток], [Создан], [Количество], [Масса], [Номинал] FROM {Q(Lots.Table)} "
-            + "WHERE [Объект] = ? AND [Выбыл] IS NULL ORDER BY [Создан], [Исток], [ID]", conn, tx);
+            $"SELECT [ID], [Объект], [Исток], [Создан], {Measures.LotColumnsSql()} FROM {Q(Lots.Table)} "
+            + (lifetime ? "WHERE [Объект] = ? " : "WHERE [Объект] = ? AND [Выбыл] IS NULL ")
+            + "ORDER BY [Создан], [Исток], [ID]", conn, tx);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
         using var r = cmd.ExecuteReader();
         while (r.Read())
@@ -141,10 +107,22 @@ public sealed partial class AccessReferenceRepository
     /// Партий нет ни у объекта, ни у его целых источников: единственная «партия» — сам объект на
     /// начале цепочки целых переходов («Изменить», передача). Истоком состава это не является.
     /// </param>
-    private List<LotRow> LotsOf(OleDbConnection conn, OleDbTransaction? tx, int objectId, out bool own, out bool selfOnly)
+    private List<LotRow> LotsOf(OleDbConnection conn, OleDbTransaction? tx, int objectId, out bool own, out bool selfOnly,
+        bool lifetime = false)
     {
         selfOnly = false;
-        var mine = OwnLots(conn, tx, objectId);
+
+        // ОБЪЕКТ «ИЗ НИЧЕГО» ЭТОЙ ТРАНЗАКЦИИ (ускорение, 07.10.2026; см. TxMemory): ни партий, ни источника – партия он
+        // сам. Обход ниже пришёл бы к тому же, потратив несколько запросов.
+        if (IsWithoutSource(tx, objectId))
+        {
+            own = false;
+            selfOnly = true;
+            var (_, v0, c0) = MeasureAndValue(conn, tx, objectId);
+            return new List<LotRow> { new(0, objectId, objectId, c0, v0) };
+        }
+
+        var mine = OwnLots(conn, tx, objectId, lifetime);
         if (mine.Count > 0)
         {
             own = true;
@@ -152,7 +130,7 @@ public sealed partial class AccessReferenceRepository
         }
 
         own = false;
-        var (measure, value, _) = MeasureAndValue(conn, tx, objectId);
+        var (measure, value, firstCreated) = MeasureAndValue(conn, tx, objectId);
         var cur = objectId;
         for (var guard = 0; guard < 64; guard++)
         {
@@ -163,14 +141,15 @@ public sealed partial class AccessReferenceRepository
             }
 
             cur = prev.Value;
-            var theirs = OwnLots(conn, tx, cur);
+            var theirs = OwnLots(conn, tx, cur, lifetime);
             if (theirs.Count > 0)
             {
                 return theirs.Select(l => new LotRow(0, objectId, l.Origin, l.Created, l.Value)).ToList();
             }
         }
 
-        var (_, _, created) = MeasureAndValue(conn, tx, cur);
+        // Цепочка не сдвинулась – дата поступления уже прочитана (тем же запросом не ходим второй раз).
+        var created = cur == objectId ? firstCreated : MeasureAndValue(conn, tx, cur).Created;
         selfOnly = true;
         return new List<LotRow> { new(0, objectId, cur, created, value) };
     }
@@ -201,40 +180,44 @@ public sealed partial class AccessReferenceRepository
         // Актуализация плановое с фактическим не соотносит (решение пользователя). Сборка,
         // сплавление, расплавление и разложение дают ОДНОРОДНЫЙ новый объект: его состав к
         // партиям источника не восходит, пока он не сложится с новым количеством.
-        if (number is 10 or 2 or 6 or 7 or 8)
+        // «Добавить» (1) расхода не имеет – источника у её объекта нет; второй запрос не нужен (ускорение, 07.10.2026).
+        if (number is 1 or 10 or 2 or 6 or 7 or 8)
         {
             return null;
         }
 
         var expense = new List<int>();
-        var incomeCount = 0;
+        var income = new List<int>();
         using (var cmd = new OleDbCommand(
                    "SELECT g.[Объект], f.[Расход] FROM [Группы] AS g INNER JOIN [Фаза] AS f ON g.[Фаза] = f.[ID] "
-                   + "WHERE f.[Операция] = ?", conn, tx))
+                   + "WHERE f.[Операция] = ? ORDER BY g.[ID]", conn, tx))
         {
             cmd.Parameters.Add("?", OleDbType.Integer).Value = opId;
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 var isExpense = r[1] is not (null or DBNull) && Convert.ToBoolean(r[1]);
-                if (isExpense)
-                {
-                    expense.Add(Convert.ToInt32(r[0]));
-                }
-                else
-                {
-                    incomeCount++;
-                }
+                (isExpense ? expense : income).Add(Convert.ToInt32(r[0]));
             }
         }
 
-        if (expense.Count != 1 || incomeCount != 1)
+        // ПОСТРОЧНЫЕ ОПЕРАЦИИ (9, 15, «Начислить труд» 34 – 15.10.2026): объектов в операции несколько, источник – той же строки.
+        int source;
+        if (expense.Count == 1 && income.Count == 1)
+        {
+            source = expense[0];
+        }
+        else if (OperationLabor.IsRowWise(number) && expense.Count == income.Count && income.IndexOf(objectId) is var at and >= 0)
+        {
+            source = expense[at];
+        }
+        else
         {
             return null;
         }
 
-        var (m, v, _) = MeasureAndValue(conn, tx, expense[0]);
-        return m == measure && v == value ? expense[0] : null;
+        var (m, v, _) = MeasureAndValue(conn, tx, source);
+        return m == measure && v == value ? source : null;
     }
 
     private static void WriteLot(OleDbConnection conn, OleDbTransaction tx, int owner, int origin, DateTime created,
@@ -245,16 +228,19 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        InsertTx(conn, tx, Lots.Table,
+        // Партия несёт ровно свой измеритель: у нештучной количества нет (прежде писалась единица
+        // как «число куч»; снято 26.09.2026, решение пользователя). LotValue читает нештучные
+        // показатели, затем количество. Прочие столбцы — нулями (столбцы партии пустоты не терпят).
+        var own = Measures.ByCode(measure);
+        var fields = new List<(string col, OleDbType type, object? val)>
+        {
             (Lots.Owner, OleDbType.Integer, owner),
             (Lots.Origin, OleDbType.Integer, origin),
-            (Lots.Created, OleDbType.DBTimeStamp, created),
-            // Партия несёт ровно свой измеритель: у нештучной количества нет (прежде писалась единица
-            // как «число куч»; снято 26.09.2026, решение пользователя). LotValue читает массу, номинал,
-            // затем количество.
-            (Lots.Quantity, OleDbType.Integer, measure == 0 ? decimal.ToInt32(value) : 0),
-            (Lots.Mass, OleDbType.Double, measure == 1 ? (double)value : 0d),
-            (Lots.Sum, OleDbType.Currency, measure == 2 ? value : 0m));
+            (Lots.Created, OleDbType.DBTimeStamp, created)
+        };
+        fields.AddRange(Measures.All.Select(m => (m.LotColumn, m.DbType, m.DbValue(m == own ? value : 0m))));
+        ForgetWithoutSource(tx, owner); // партия есть – пометка «без партий» снята (см. TxMemory)
+        InsertRowTx(conn, tx, Lots.Table, fields.ToArray());
     }
 
     /// <summary>
@@ -330,11 +316,17 @@ public sealed partial class AccessReferenceRepository
     /// АВТО-СОЕДИНЕНИЕ: куча <paramref name="newObjectId"/> сложена из <paramref name="sources"/> —
     /// её партии суть партии источников (свои либо прослеженные), с исходными датами.
     /// </summary>
-    private void WriteMergeLots(OleDbConnection conn, OleDbTransaction tx, int newObjectId, IEnumerable<int> sources)
+    private void WriteMergeLots(OleDbConnection conn, OleDbTransaction tx, int newObjectId, IEnumerable<int> sources,
+        (int ObjectRef, int AddedId, DateTime Created, Amounts Added, Amounts Result)? accepted = null)
     {
         try
         {
-            var (measure, _, _) = MeasureAndValue(conn, tx, newObjectId);
+            var format = accepted is { } input
+                ? Measures.ByFormat(ReadTraits(conn, tx, input.ObjectRef).Format)
+                : null;
+            var measure = accepted is { } result
+                ? (format ?? StoredLotMeasure(result.Result)).Code
+                : MeasureAndValue(conn, tx, newObjectId).Measure;
 
             // ПАРТИИ ПИШУТСЯ ПО ПОРЯДКУ ПОСТУПЛЕНИЯ, а не по порядку источников: так строки
             // кучи читаются как очередь, и ничья по моменту не зависит от того, кто из двух
@@ -342,7 +334,16 @@ public sealed partial class AccessReferenceRepository
             var all = new List<LotRow>();
             foreach (var source in sources)
             {
-                all.AddRange(LotsOf(conn, tx, source, out _));
+                if (accepted is { } addition && source == addition.AddedId
+                    && addition.Created == Sec(addition.Created) && IsWithoutSource(tx, source))
+                {
+                    var sourceMeasure = format ?? StoredLotMeasure(addition.Added);
+                    all.Add(new LotRow(0, source, source, addition.Created, StoredLotValue(addition.Added, sourceMeasure)));
+                }
+                else
+                {
+                    all.AddRange(LotsOf(conn, tx, source, out _));
+                }
             }
 
             foreach (var l in all.OrderBy(l => l.Created).ThenBy(l => l.Origin).ThenBy(l => l.Id))
@@ -473,7 +474,6 @@ public sealed partial class AccessReferenceRepository
     /// <summary>Живые партии объекта — для проверок и иерархии (свои либо прослеженные).</summary>
     public IReadOnlyList<LotRow> GetLots(int objectId)
     {
-        EnsureLotsTable();
         using var conn = OpenConnection();
         return LotsOf(conn, null, objectId, out _);
     }
@@ -516,10 +516,13 @@ public sealed partial class AccessReferenceRepository
                 return (id, share, true); // не куча: штука и есть сам объект
             }
 
-            var lots = InWriteOffOrder(LotsOf(conn, tx, id, out _))
-                .Where(l => l.Origin > 0 && l.Origin != id)
-                .ToList();
-            if (lots.Count == 0)
+            var all = InWriteOffOrder(LotsOf(conn, tx, id, out _)).ToList();
+            var lots = all.Where(l => l.Origin > 0 && l.Origin != id).ToList();
+            // ОДИН ИСТОК У ВСЕХ ПАРТИЙ – КУЧА ТОЖЕ ОДНОРОДНА (ошибка пользователя, 23.10.2026: «Трассировка» «Предмет: какие орудия на него
+            // воздействовали» с «одной штукой» не видела Сервант, Табуретку, Стул – часть кучи после «Начислить труд»). Партии ведут к
+            // объекту, с которого куча началась, – к версии ДО поздних событий (акт труда 34 – построчное продолжение, партии переходят
+            // как есть); переход к нему терял эти события. Все штуки такой кучи одинаковы – штука есть доля самой кучи.
+            if (lots.Count == 0 || all.All(l => l.Origin == lots[0].Origin))
             {
                 // Однородная куча: штука — её доля. Числа частей целыми не выйдут.
                 return (id, share is double s ? s / qty : null, false);
@@ -558,7 +561,7 @@ public sealed partial class AccessReferenceRepository
     {
         try
         {
-            var taken = LotsOf(conn, null, objectId, out _).Where(l => l.Origin == origin).Sum(l => l.Value);
+            var taken = LotsOf(conn, null, objectId, out _, out _, lifetime: true).Where(l => l.Origin == origin).Sum(l => l.Value);
             var (_, whole, _) = MeasureAndValue(conn, null, origin);
             return whole > 0m && taken > 0m ? (double)(taken / whole) : null;
         }
@@ -579,7 +582,7 @@ public sealed partial class AccessReferenceRepository
             // из «Объекта 1-2» (прежнего себя): лишний уровень, разборка предлагала в «Станет»
             // «Объект 3» вместо единственной оставшейся части, а прежнее «я» можно было вынуть.
             // Без истоков обход идёт по связке операций, где узел-изменение уровня не образует.
-            var lots = LotsOf(conn, null, objectId, out _, out var selfOnly);
+            var lots = LotsOf(conn, null, objectId, out _, out var selfOnly, lifetime: true);
             if (selfOnly)
             {
                 return result;
@@ -602,5 +605,132 @@ public sealed partial class AccessReferenceRepository
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// ИЗНОС (решение пользователя, 01.10.2026): сведения по объектам с резервом. Берутся только те,
+    /// чья вторая половина – НЕОБЯЗАТЕЛЬСТВО (плановый без контрагента, будущее «Удалить»); срок
+    /// выбытия – его «Дата создания». Поступление – по партиям (см. WearLotsOf).
+    /// </summary>
+    private Dictionary<int, WearInfo> WearInfosOf(OleDbConnection conn, IEnumerable<KeyValuePair<int, int>> reserved)
+    {
+        var result = new Dictionary<int, WearInfo>();
+        foreach (var (objectId, groundId) in reserved)
+        {
+            DateTime due;
+            using (var cmd = new OleDbCommand(
+                       "SELECT [Плановый], [Контрагент], [Дата создания] FROM [Объекты] WHERE [ID] = ?", conn))
+            {
+                cmd.Parameters.Add("?", OleDbType.Integer).Value = groundId;
+                using var r = cmd.ExecuteReader();
+                if (!r.Read())
+                {
+                    continue;
+                }
+
+                var planned = r[0] is not (null or DBNull) && Convert.ToBoolean(r[0]);
+                var counterparty = r[1] is null or DBNull ? 0 : Convert.ToInt32(r[1]);
+                if (!planned || counterparty != 0 || r[2] is not DateTime d)
+                {
+                    continue;   // обязательство отдать либо не плановый – износа нет
+                }
+
+                due = d;
+            }
+
+            var (measure, value, _) = MeasureAndValue(conn, null, objectId);
+            var lots = WearLotsOf(conn, objectId, measure, value);
+            // Вес в группе (вариант «а»): штучный – количеством, весовой и денежный – единицей.
+            result[objectId] = new WearInfo(due, measure == 0 ? Math.Max(value, 1m) : 1m,
+                lots.Select(l => (l.Created, l.Value)).ToList(), ReservedFromOf(conn, objectId, groundId, measure, value));
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// НАЧАЛО РЕЗЕРВИРОВАНИЯ объекта (решение пользователя, 01.10.2026; для амортизации): идём по цепочке
+    /// целых переходов назад (WholeSourceOf) до объекта, рождённого в блоке, где родилось само
+    /// необязательство, – его появление и есть начало резерва. Резерв, переходя на новый объект, у
+    /// прежнего стирается (RepointReserve), поэтому по одним живым ссылкам этого момента не узнать.
+    /// Не нашли (основание пересоздано делением) – появление самого объекта.
+    /// </summary>
+    private static DateTime? ReservedFromOf(OleDbConnection conn, int objectId, int groundId, int measure, decimal value)
+    {
+        var groundBlock = CreatingBlockOf(conn, groundId);
+        DateTime? own = null;
+        var cur = objectId;
+        for (var guard = 0; guard < 64; guard++)
+        {
+            var (_, _, created) = MeasureAndValue(conn, null, cur);
+            own ??= created;
+            if (groundBlock is not null && CreatingBlockOf(conn, cur) == groundBlock)
+            {
+                return created;
+            }
+
+            if (WholeSourceOf(conn, null, cur, measure, value) is not int prev)
+            {
+                break;
+            }
+
+            cur = prev;
+        }
+
+        return own;
+    }
+
+    /// <summary>Блок операции, создавшей объект (null – не найден).</summary>
+    private static int? CreatingBlockOf(OleDbConnection conn, int objectId)
+    {
+        using var cmd = new OleDbCommand(
+            "SELECT TOP 1 op.[Блок] FROM ([Группы] AS g INNER JOIN [Фаза] AS f ON g.[Фаза] = f.[ID]) "
+            + "INNER JOIN [Операции] AS op ON f.[Операция] = op.[ID] WHERE g.[Объект] = ? AND f.[Расход] = False", conn);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
+        return cmd.ExecuteScalar() is { } v and not DBNull ? Convert.ToInt32(v) : null;
+    }
+
+    /// <summary>
+    /// Партии объекта ЗА ВСЮ ЕГО ЖИЗНЬ (выбывшие тоже: отчёт смотрит и в прошлое, а у живущего
+    /// объекта состав не меняется – всякое изменение числа даёт новый объект). Своих нет – по
+    /// цепочке целых переходов, как в LotsOf; цепочка кончилась – сам её начальный объект со своим
+    /// поступлением.
+    /// </summary>
+    private static List<LotRow> WearLotsOf(OleDbConnection conn, int objectId, int measure, decimal value)
+    {
+        var cur = objectId;
+        for (var guard = 0; guard < 64; guard++)
+        {
+            var lots = new List<LotRow>();
+            using (var cmd = new OleDbCommand(
+                       $"SELECT [ID], [Объект], [Исток], [Создан], {Measures.LotColumnsSql()} FROM {Q(Lots.Table)} " // все измерители (этап 6, 02.10.2026)
+                       + "WHERE [Объект] = ? ORDER BY [Создан], [Исток], [ID]", conn))
+            {
+                cmd.Parameters.Add("?", OleDbType.Integer).Value = cur;
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    lots.Add(new LotRow(Convert.ToInt32(r["ID"]), objectId,
+                        r["Исток"] is null or DBNull ? 0 : Convert.ToInt32(r["Исток"]),
+                        r["Создан"] is null or DBNull ? default : Convert.ToDateTime(r["Создан"]),
+                        LotValue(r)));
+                }
+            }
+
+            if (lots.Count > 0)
+            {
+                return lots;
+            }
+
+            if (WholeSourceOf(conn, null, cur, measure, value) is not int prev)
+            {
+                break;
+            }
+
+            cur = prev;
+        }
+
+        var (_, _, created) = MeasureAndValue(conn, null, cur);
+        return new List<LotRow> { new(0, objectId, cur, created, value) };
     }
 }

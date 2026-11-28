@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -102,7 +100,7 @@ public partial class UndoOperationView : UserControl
     /// </summary>
     private void ApplyLowerTabsHeight()
     {
-        if (LowerTabs is null || _lowerNeed <= 0 || ActualHeight <= 0)
+        if (LowerTabs is null || !double.IsNaN(LowerTabs.Height) || _lowerNeed <= 0 || ActualHeight <= 0)
         {
             return;
         }
@@ -132,6 +130,7 @@ public partial class UndoOperationView : UserControl
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();

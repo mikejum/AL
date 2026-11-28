@@ -19,7 +19,10 @@ public enum MessageKind
     Confirm,
 
     /// <summary>Ввод строки: поле ввода + «ОК» / «Назад» (прежде «Отмена», решение пользователя, 19.09.2026).</summary>
-    Prompt
+    Prompt,
+
+    /// <summary>Выбор одного значения из списка: список + «ОК» / «Назад» (10.10.2026).</summary>
+    Choose
 }
 
 /// <summary>
@@ -31,7 +34,7 @@ public partial class MessagePanel : UserControl
     private readonly IShellHost _host;
     private readonly MessageKind _kind;
 
-    public MessagePanel(IShellHost host, MessageKind kind, string title, string message, string initial = "")
+    public MessagePanel(IShellHost host, MessageKind kind, string title, string message, string initial = "", System.Collections.Generic.IReadOnlyList<string>? choices = null, bool preserveLineBreaks = false)
     {
         InitializeComponent();
         _host = host;
@@ -40,7 +43,7 @@ public partial class MessagePanel : UserControl
         // Справочная надпись вверху всегда «Сообщение системы»; параметр title
         // сохранён для совместимости интерфейса диалогов, но не показывается.
         _ = title;
-        MessageText.Text = message;
+        MessageText.Text = preserveLineBreaks ? message : SystemMessageText.SingleParagraph(message);
 
         switch (kind)
         {
@@ -52,6 +55,13 @@ public partial class MessagePanel : UserControl
             case MessageKind.Prompt:
                 InputBox.Text = initial;
                 InputBox.Visibility = Visibility.Visible;
+                OkButton.Visibility = Visibility.Visible;
+                CancelButton.Visibility = Visibility.Visible;
+                break;
+
+            case MessageKind.Choose:
+                ChoiceBox.ItemsSource = choices;
+                ChoiceBox.Visibility = Visibility.Visible;
                 OkButton.Visibility = Visibility.Visible;
                 CancelButton.Visibility = Visibility.Visible;
                 break;
@@ -68,6 +78,9 @@ public partial class MessagePanel : UserControl
     /// <summary>Введённое значение (для режима ввода).</summary>
     public string Value => InputBox.Text;
 
+    /// <summary>Номер выбранного значения (для режима выбора); -1 – не выбрано.</summary>
+    public int ChosenIndex => ChoiceBox.SelectedIndex;
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         Dispatcher.BeginInvoke(new System.Action(() =>
@@ -76,6 +89,10 @@ public partial class MessagePanel : UserControl
             {
                 InputBox.Focus();
                 InputBox.SelectAll();
+            }
+            else if (_kind == MessageKind.Choose)
+            {
+                ChoiceBox.Focus();
             }
             else
             {

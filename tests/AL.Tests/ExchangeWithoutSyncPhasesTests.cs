@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -67,7 +63,7 @@ public sealed class ExchangeWithoutSyncPhasesTests : IDisposable
 
     private OleDbConnection Open()
     {
-        var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         return conn;
     }
@@ -131,13 +127,25 @@ public sealed class ExchangeWithoutSyncPhasesTests : IDisposable
         return Convert.ToInt32(cmd.ExecuteScalar());
     }
 
+    /// <summary>
+    /// Каждое сочетание – при выключенном и при включённом резервировании (решение пользователя,
+    /// 03.10.2026; прежде тест брал параметр из настроек пользователя). Отданное будущим моментом:
+    /// выключено – вещь та же, фактического расхода нет, обязательство свободно; включено – вещь
+    /// выбывает служебным «Изменить» (9), на её месте такая же зарезервированная, обязательство
+    /// зарезервировано за ней.
+    /// </summary>
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public void Передача_в_расход_получение_в_приход(bool giveFuture, bool receiveFuture)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public void Передача_в_расход_получение_в_приход(bool giveFuture, bool receiveFuture, bool reserve)
     {
+        using var reserveMode = TestBase.Reserve(reserve);
         var other = _db.AddSubject("Пётр");
         var brick = Add("Кирпич", 10);
         var reg = Moment();
@@ -174,7 +182,24 @@ public sealed class ExchangeWithoutSyncPhasesTests : IDisposable
             Assert.Equal(other, obligation.CounterpartyId);
             Assert.Equal(giveMoment, obligation.ArrivalDate);   // срок
             Assert.Equal(_db.Me, obligation.SubjectId);
-            Assert.DoesNotContain(phases, p => p.Obj == brick && p.Expense && !p.Planned); // фактического расхода нет
+            if (!reserve)
+            {
+                Assert.Equal(brick, kept.Id);                   // вещь та же
+                Assert.False(kept.Reserved);
+                Assert.False(obligation.Reserved);
+                Assert.DoesNotContain(phases, p => p.Obj == brick && p.Expense && !p.Planned); // фактического расхода нет
+            }
+            else
+            {
+                Assert.False(Info(brick).Available);            // вещь выбыла...
+                Assert.NotEqual(brick, kept.Id);                // ...на её месте такая же зарезервированная
+                Assert.Equal(obligation.Id, kept.ReserveKey);
+                Assert.Equal(kept.Id, obligation.ReserveKey);
+                var spent = phases.Where(p => p.Obj == brick && p.Expense).ToList();
+                Assert.NotEmpty(spent);
+                Assert.All(spent, p => Assert.Equal(9, p.Num)); // выбытие – только служебным «Изменить»
+                Assert.Contains(phases, p => p.Obj == kept.Id && !p.Expense && p.Num == 9);
+            }
         }
 
         // ---- ПОЛУЧЕНИЕ ----

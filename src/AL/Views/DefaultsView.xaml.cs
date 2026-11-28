@@ -1,4 +1,3 @@
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -57,19 +56,10 @@ public partial class DefaultsView : UserControl
     {
         InitializeComponent();
 
-        // Ширина столбцов запоминается между сеансами — как во всех таблицах. Здесь
-        // столбцы заданы разметкой, поэтому подключаем при загрузке, а не при их
-        // построении.
-        Loaded += (_, _) =>
-        {
-            if (DataContext is not NavItemViewModel vm)
-            {
-                return;
-            }
-
-            GridStatePersistence.Track(UserGrid, vm.Title + ": операции пользователя");
-            GridStatePersistence.Track(ServiceGrid, vm.Title + ": служебные операции");
-        };
+        // ШИРИНЫ СТОЛБЦОВ ЗАПОМИНАЮТСЯ КЛЮЧОМ В РАЗМЕТКЕ (GridStatePersistence.Key; ошибка пользователя, 06.10.2026):
+        // прежде подключались здесь один раз при загрузке окна, а таблицы живут на ярлыках – смена ярлыка выгружала
+        // таблицу, подписка снималась, и ширины больше не запоминались. Ключи – прежние («Умолчания: операции
+        // пользователя», «…: служебные операции»): запомненное не теряется.
     }
 
     /// <summary>«Сохранить в файл» — тот же стандартный приём, что в справочниках/отчётах.</summary>

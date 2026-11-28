@@ -1,6 +1,4 @@
-using System;
 using System.ComponentModel;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using AL.Services;
@@ -10,11 +8,8 @@ using Xunit;
 namespace AL.Tests;
 
 /// <summary>
-/// ТЕСТ 78 (найдено пользователем, 22.09.2026). Поле «Основная валюта» под словарём «Валюты» в
-/// дереве «Справочника объектов»: стоило уйти с ветки «Валюта» на другую и вернуться – поле
-/// показывало пустоту, а значение параметра сбрасывалось. Уход с ветки прячет поле и опустошает
-/// список выбора; редактируемый ComboBox при смене списка стирает свой текст, и пустота уходила
-/// в параметр по потере фокуса.
+/// ТЕСТ 78. Поле «Основная валюта» – в «Параметрах системы» (решение пользователя, 07.10.2026; прежде – под словарём
+/// валют в дереве, где и вскрылась ошибка 22.09.2026: уход с ветки стирал поле). Красная обводка, только выбор.
 /// </summary>
 [Collection("Настройки программы")]
 public sealed class MainCurrencyBoxTests : IDisposable
@@ -72,10 +67,6 @@ public sealed class MainCurrencyBoxTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -91,228 +82,130 @@ public sealed class MainCurrencyBoxTests : IDisposable
         }
     }
 
-    [Fact]
-    public void Уход_с_ветки_Валюта_и_возврат_не_сбрасывают_основную_валюту()
-    {
-        var dialog = new Dialog();
-        var state = new State { CurrentSubjectId = _db.Me };
+    private static System.Windows.Media.Color BrushColor(System.Windows.Media.Brush? brush)
+        => (brush as System.Windows.Media.SolidColorBrush)?.Color ?? default;
 
-        UiThread.Run(() =>
+    [Fact]
+    public void Текущий_момент_с_обоими_переключателями_и_датой_в_красной_рамке()
+        => UiThread.Run(() =>
         {
+            var (window, _, _) = OpenParameters(new Dialog());
+            try
+            {
+                var view = (AL.Views.SystemParametersView)window.Content;
+                view.Tabs.SelectedIndex = 1;
+                Pump();
+                var frame = (Border)view.FindName("CurrentMomentFrame");
+                Assert.True(frame.IsVisible);
+                Assert.True(frame.ActualWidth > 0 && frame.ActualHeight > 0);
+                Assert.Equal(System.Windows.Media.Color.FromRgb(0xD3, 0x2F, 0x2F), BrushColor(frame.BorderBrush));
+                Assert.Equal(new Thickness(3), frame.BorderThickness);
+                Assert.Contains(UiThread.Find<TextBlock>(frame), t => t.Text == "Текущий момент");
+                Assert.Equal(2, UiThread.Find<RadioButton>(frame).Count());
+                Assert.Single(UiThread.Find<TextBox>(frame));
+                Assert.Contains(UiThread.Find<TextBlock>(frame), t => t.Text == "дд-мм-гггг чч:мм");
+            }
+            finally { window.Close(); }
+        });
+
+    private (Window Window, ComboBox Box, SystemParametersViewModel Vm) OpenParameters(Dialog dialog)
+    {
+        var vm = new SystemParametersViewModel(new State { CurrentSubjectId = _db.Me }, _db.Repo, dialog);
+        vm.OnOpened();
+        var view = new AL.Views.SystemParametersView { DataContext = vm };
+        var window = new Window { Content = view, Width = 1200, Height = 900, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
+        window.Show();
+        Pump();
+        view.Tabs.SelectedIndex = 0;   // основная валюта — на вкладке «Вычисления и интерфейс»
+        Pump();
+        return (window, UiThread.Find<ComboBox>(view).First(c => c.Name == "MainCurrencyBox"), vm);
+    }
+
+    /// <summary>
+    /// а) ОСНОВНАЯ ВАЛЮТА – В «ПАРАМЕТРАХ СИСТЕМЫ» (решение пользователя, 07.10.2026): поле показывает «Рубли» выбранным
+    /// элементом (на экране – элемент, не текст), только выбор, в красной обводке, как у «Очистить базу».
+    /// </summary>
+    [Fact]
+    public void а_Поле_в_Параметрах_системы_рубли_в_красной_рамке()
+        => UiThread.Run(() =>
+        {
+            var (window, box, _) = OpenParameters(new Dialog());
+            try
+            {
+                Assert.False(box.IsEditable);
+                Assert.Equal("Рубли", box.SelectedItem?.ToString());
+                // Рамка – вокруг подписи и поля (07.10.2026).
+                var frame = (System.Windows.Controls.Border)window.FindName("MainCurrencyFrame")
+                            ?? UiThread.Find<System.Windows.Controls.Border>((DependencyObject)window.Content).First(b => b.Name == "MainCurrencyFrame");
+                Assert.Equal(System.Windows.Media.Color.FromRgb(0xD3, 0x2F, 0x2F), BrushColor(frame.BorderBrush));
+                Assert.Contains(UiThread.Find<TextBlock>(frame), t => t.Text == "Основная валюта:");
+                Assert.Contains(box, UiThread.Find<ComboBox>(frame));
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    /// <summary>б) Выбор в поле (закрытие списка) меняет основную валюту; цен в базе нет – без вопросов.</summary>
+    [Fact]
+    public void б_Выбор_в_поле_меняет_основную_валюту()
+        => UiThread.Run(() =>
+        {
+            _db.Repo.AddCurrencyToDictionary("Евро");
+            var (window, box, vm) = OpenParameters(new Dialog());
+            try
+            {
+                Assert.Contains("Евро", box.Items.Cast<object>().Select(o => o.ToString()));
+                box.SelectedItem = "Евро";
+                typeof(ComboBox).GetMethod("OnDropDownClosed",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(box, new object[] { EventArgs.Empty });
+                Pump();
+
+                Assert.Equal("Евро", UserSettings.Current.MainCurrency);
+                Assert.Equal("Евро", vm.MainCurrencyItem);
+                Assert.Equal("Евро", box.SelectedItem?.ToString());
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+
+    /// <summary>в) В дереве «Цен и коэффициентов» поля основной валюты больше нет (ветка «Валюта» – только словарь).</summary>
+    [Fact]
+    public void в_В_дереве_поля_нет()
+        => UiThread.Run(() =>
+        {
+            var dialog = new Dialog();
             var vm = new ReferenceNavViewModel(_db.Repo, dialog, new Shell(),
                 "Справочник объектов", "Справочник объектов", () => null!)
             {
                 OpensAsPage = true,
-                Currency = new SystemParametersViewModel(state, _db.Repo, dialog)
+                ObjectScope = AL.ViewModels.ObjectFieldsScope.Service,
+                Currency = new SystemParametersViewModel(new State { CurrentSubjectId = _db.Me }, _db.Repo, dialog)
             };
-
             var view = new AL.Views.ReferenceNavView { DataContext = vm };
-            var window = new Window { Content = view, Width = 1200, Height = 800 };
+            var window = new Window { Content = view, Width = 1200, Height = 800, ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
             window.Show();
-            window.Activate();
-            vm.Load();
-            Pump();
-
             try
             {
-                TreeViewItem Item(string name) => UiThread.Find<TreeViewItem>(view)
-                    .First(t => t.DataContext is ObjectHistoryNode n && n.Name == name);
-
-                void Select(string name)
-                {
-                    var item = Item(name);
-                    item.Focus();
-                    item.IsSelected = true;
-                    Pump();
-                }
-
-                Item("Название").IsExpanded = true;
+                vm.Load();
+                Pump();
+                var item = UiThread.Find<TreeViewItem>(view)
+                    .First(t => t.DataContext is AL.ViewModels.ObjectHistoryNode n && n.Name == "Валюта");
+                item.IsSelected = true;
                 Pump();
 
-                ComboBox Box() => UiThread.Find<ComboBox>(view).First(c => c.Name == "MainCurrencyBox");
-
-                Select("Валюта");
-                Assert.Equal("Рубли", Box().Text);
-
-                // Курсор побывал в поле – как у человека, который смотрел на валюту, – и ушёл
-                // на другую ветку дерева.
-                Box().Focus();
-                Pump();
-                Select("Название");
-                Select("Валюта");
-
-                Assert.Equal("Рубли", Box().Text);
-                Assert.Equal("Рубли", UserSettings.Current.MainCurrency);
-                Assert.Equal("Рубли", vm.Currency!.MainCurrency);
+                Assert.True(vm.IsCurrencyDictionary);
+                Assert.DoesNotContain(UiThread.Find<ComboBox>(view), c => c.Name == "MainCurrencyBox");
             }
             finally
             {
                 window.Close();
             }
         });
-    }
-
-    /// <summary>
-    /// ПЕРЕХОД ПО МЕНЮ: представление дерева ОДНО на справочники объектов и субъектов (шаблон
-    /// переиспользуется, меняется DataContext), и на каждом переходе дерево перечитывается
-    /// (MainViewModel.Navigate → Load). У дерева субъектов модели параметров нет – поле и список
-    /// пропадают, а по возврату к объектам поле должно снова показать «Рубли».
-    /// </summary>
-    [Fact]
-    public void Переход_на_другой_справочник_и_обратно_не_сбрасывает_основную_валюту()
-    {
-        var dialog = new Dialog();
-        var state = new State { CurrentSubjectId = _db.Me };
-
-        UiThread.Run(() =>
-        {
-            var objects = new ReferenceNavViewModel(_db.Repo, dialog, new Shell(),
-                "Справочник объектов", "Справочник объектов", () => null!)
-            {
-                OpensAsPage = true,
-                Currency = new SystemParametersViewModel(state, _db.Repo, dialog)
-            };
-            var subjects = new ReferenceNavViewModel(_db.Repo, dialog, new Shell(),
-                "Справочник субъектов", "Справочник субъектов", () => null!)
-            {
-                OpensAsPage = true
-            };
-
-            var view = new AL.Views.ReferenceNavView { DataContext = objects };
-            var window = new Window { Content = view, Width = 1200, Height = 800 };
-            window.Show();
-            window.Activate();
-            objects.Load();
-            Pump();
-
-            try
-            {
-                TreeViewItem Item(string name) => UiThread.Find<TreeViewItem>(view)
-                    .First(t => t.DataContext is ObjectHistoryNode n && n.Name == name);
-
-                void Select(string name)
-                {
-                    var item = Item(name);
-                    item.Focus();
-                    item.IsSelected = true;
-                    Pump();
-                }
-
-                ComboBox Box() => UiThread.Find<ComboBox>(view).First(c => c.Name == "MainCurrencyBox");
-
-                Item("Название").IsExpanded = true;
-                Pump();
-                Select("Валюта");
-                Assert.Equal("Рубли", Box().Text);
-
-                // «Справочник субъектов» → «Справочник объектов» (как в MainViewModel.Navigate).
-                subjects.Load();
-                view.DataContext = subjects;
-                Pump();
-                objects.Load();
-                view.DataContext = objects;
-                Pump();
-
-                // Ветка «Валюта» осталась выбранной (Load хранит путь); поле показано.
-                Assert.True(objects.ShowMainCurrencyEditor);
-                Assert.Equal("Рубли", Box().Text);
-                Assert.Equal("Рубли", UserSettings.Current.MainCurrency);
-
-                // И после повторного выбора ветки – тоже.
-                Item("Название").IsExpanded = true;
-                Pump();
-                Select("Название");
-                Select("Валюта");
-                Assert.Equal("Рубли", Box().Text);
-                Assert.Equal("Рубли", UserSettings.Current.MainCurrency);
-            }
-            finally
-            {
-                window.Close();
-            }
-        });
-    }
-
-    /// <summary>
-    /// ВОЗВРАТ НА СТРАНИЦУ С ДРУГОГО ОКНА («Поставщики объекта» → «Справочник объектов»):
-    /// представление создаётся ЗАНОВО, а ветка «Валюта» уже выбрана и список валют уже прочитан.
-    /// Тогда список ставится раньше текста, текст «Рубли» находит себя в списке и становится
-    /// ВЫБРАННЫМ элементом; уход на другую ветку опустошает список – WPF снимает выбор и стирает
-    /// текст, а по возврату поле пусто (и пустота ушла бы в параметр по потере фокуса).
-    /// </summary>
-    [Fact]
-    public void Новое_представление_с_выбранной_Валютой_и_прогулка_по_дереву()
-    {
-        var dialog = new Dialog();
-        var state = new State { CurrentSubjectId = _db.Me };
-
-        UiThread.Run(() =>
-        {
-            var vm = new ReferenceNavViewModel(_db.Repo, dialog, new Shell(),
-                "Справочник объектов", "Справочник объектов", () => null!)
-            {
-                OpensAsPage = true,
-                Currency = new SystemParametersViewModel(state, _db.Repo, dialog)
-            };
-
-            var host = new ContentControl();
-            var window = new Window { Content = host, Width = 1200, Height = 800 };
-            window.Show();
-            window.Activate();
-
-            try
-            {
-                AL.Views.ReferenceNavView Show()
-                {
-                    var view = new AL.Views.ReferenceNavView { DataContext = vm };
-                    host.Content = view;
-                    vm.Load();
-                    Pump();
-                    return view;
-                }
-
-                TreeViewItem Item(AL.Views.ReferenceNavView view, string name) => UiThread.Find<TreeViewItem>(view)
-                    .First(t => t.DataContext is ObjectHistoryNode n && n.Name == name);
-
-                void Select(AL.Views.ReferenceNavView view, string name)
-                {
-                    var item = Item(view, name);
-                    item.Focus();
-                    item.IsSelected = true;
-                    Pump();
-                }
-
-                ComboBox Box(AL.Views.ReferenceNavView view)
-                    => UiThread.Find<ComboBox>(view).First(c => c.Name == "MainCurrencyBox");
-
-                var first = Show();
-                Item(first, "Название").IsExpanded = true;
-                Pump();
-                Select(first, "Валюта");
-                Assert.Equal("Рубли", Box(first).Text);
-
-                // Ушли на другую страницу и вернулись: новое представление, ветка та же.
-                host.Content = null;
-                Pump();
-                var second = Show();
-                Assert.True(vm.ShowMainCurrencyEditor);
-                Assert.Equal("Рубли", Box(second).Text);
-
-                // Прогулка по дереву вверх и вниз – и обратно на «Валюту».
-                Box(second).Focus();
-                Pump();
-                Select(second, "Название");
-                Select(second, "Цена");
-                Select(second, "Валюта");
-
-                Assert.Equal("Рубли", Box(second).Text);
-                Assert.Equal("Рубли", vm.Currency!.MainCurrency);
-                Assert.Equal("Рубли", UserSettings.Current.MainCurrency);
-            }
-            finally
-            {
-                window.Close();
-            }
-        });
-    }
 }

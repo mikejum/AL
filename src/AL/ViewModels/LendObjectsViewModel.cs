@@ -1,8 +1,6 @@
-﻿using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
-using AL.Views;
 
 namespace AL.ViewModels;
 
@@ -60,17 +58,16 @@ public sealed class LendObjectsViewModel : ExchangeObjectsViewModel
     // ложатся сами. У ЧУЖОГО его базы нет, а без синхронизации нет и накладной — значит,
     // записать взятое можно только у себя, отсюда же.
 
-    public override string SecondActionText => "Попросить в долг";
+    public override string SecondActionText => "Взять в долг";   // прежде «Попросить в долг» (решение пользователя, 09.10.2026)
 
     public override bool ShowSecondAction => true;
 
     public override string SecondActionTooltip
-        => "Записать объект, взятый в долг у выбранного контрагента; с синхронизацией – попросить "
-           + "в долг документом (Ctrl – пустое окно)";
+        => "Записать объект, взятый в долг у выбранного контрагента (Ctrl – пустое окно)";
 
     /// <summary>
     /// Взять в долг – только у ЧУЖОГО, по тем же причинам, что и «Выбрать для получения»
-    /// (см. TransferObjectsViewModel): без синхронизации — своя запись, с ней — просьба документом.
+    /// (см. TransferObjectsViewModel): своя запись.
     /// Кнопка горит всегда (решение пользователя, 22.09.2026), не «чужой» – сообщение при нажатии.
     /// </summary>
     private bool ForeignCounterparty
@@ -83,25 +80,34 @@ public sealed class LendObjectsViewModel : ExchangeObjectsViewModel
     /// </summary>
     public override bool RunSecondSelectionAction(IReadOnlyList<DataRowView> rows, bool blank)
     {
+        if (RejectSelfCounterparty()) return false;
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента-заимодавца.");
+            ShowMissingSubject("Выберите контрагента-заимодавца.");
             return false;
         }
 
         if (!ForeignCounterparty)
         {
-            ShowOffSelection(
-                "Взять объекты в долг можно только у «чужого» контрагента. Чтобы взять в долг у "
-                + "«своего», сделайте его текущим и одолжите объекты.");
+            // Между своими одалживания нет вовсе (решение пользователя, 12.10.2026) – прежний совет «сделайте его текущим и
+            // одолжите» снят.
+            ShowOffSelection("Взять объекты в долг можно только у «чужого» контрагента или работника.");
             return false;
         }
 
-        // С синхронизацией — просьба в долг (документ), без неё — своя запись.
-        var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-            _counterpartyId, _counterpartyName, borrow: true,
-            samples: blank ? null : TransferObjectsViewModel.SamplesFrom(rows),
-            offer: Repo.SyncWithCounterparty(_counterpartyId));
+        if (!blank && RejectSampleSubjects(rows))
+        {
+            return false;
+        }
+
+        // Окна ввода по названиям строятся в области чтения – одним соединением (18.10.2026).
+        ManualExchangeViewModel manual;
+        using (Repo.ReadMemo())
+        {
+            manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                _counterpartyId, _counterpartyName, borrow: true,
+                samples: blank ? null : TransferObjectsViewModel.SamplesFrom(rows));
+        }
 
         if (_shell.ShowModal(manual) != true)
         {
@@ -117,7 +123,12 @@ public sealed class LendObjectsViewModel : ExchangeObjectsViewModel
     {
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента-заемщика.");
+            ShowMissingSubject("Выберите контрагента-заемщика.");
+            return false;
+        }
+
+        if (OwnSwapRefused())
+        {
             return false;
         }
 
@@ -133,15 +144,15 @@ public sealed class LendObjectsViewModel : ExchangeObjectsViewModel
         // проводится планово — у нас возникает отрицательный объект со сроком, а рядом, в том
         // же блоке, обязательство контрагента вернуть. Прежде здесь был отказ «выберите хотя бы
         // один объект», хотя передача и обмен пустой выбор давно допускали.
-        // ЧУЖОМУ С СИНХРОНИЗАЦИЕЙ — ПРЕДЛОЖЕНИЕМ (документ сделки, решение пользователя
-        // 07.09.2026), и выбранные объекты идут в него образцами: в учёт при предложении не
-        // пишется ничего, обязательства возникнут при исполнении.
-        var offer = !Repo.IsOwnSubject(_counterpartyId) && Repo.SyncWithCounterparty(_counterpartyId);
-        if (given.Count == 0 || offer)
+        if (given.Count == 0)
         {
-            var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-                _counterpartyId, _counterpartyName, lend: true, offer: offer,
-                samples: offer && given.Count > 0 ? TransferObjectsViewModel.SamplesFrom(rows) : null);
+            ManualExchangeViewModel manual;
+            using (Repo.ReadMemo())
+            {
+                manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                    _counterpartyId, _counterpartyName, lend: true);
+            }
+
             if (_shell.ShowModal(manual) != true)
             {
                 return false;
@@ -174,13 +185,16 @@ public sealed class LendObjectsViewModel : ExchangeObjectsViewModel
             return false;
         }
 
-        var editor = new LendOperationViewModel(
-            Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
-            _counterpartyId, _counterpartyName, given);
-
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        LendOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new LendOperationViewModel(Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
+                _counterpartyId, _counterpartyName, given);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         if (_shell.ShowModal(editor) != true)

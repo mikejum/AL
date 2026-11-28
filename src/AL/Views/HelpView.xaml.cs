@@ -47,7 +47,7 @@ public partial class HelpView : UserControl
     private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         // Сменилась глава (переход по ссылке или «Назад») — читаем с начала.
-        if (e.PropertyName == nameof(HelpViewModel.Current))
+        if (e.PropertyName is nameof(HelpViewModel.Current) or nameof(HelpSearchViewModel.SearchText))
         {
             Scroller.ScrollToTop();
         }

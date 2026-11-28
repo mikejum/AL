@@ -24,6 +24,7 @@ public partial class ActualizeDeleteView : UserControl
             {
                 vm.ViewModeChanged -= OnViewModeChanged;
                 vm.ViewModeChanged += OnViewModeChanged;
+                CatalogPropColumns.Insert(BeforeGrid, vm.CatalogPropertyColumns);   // место хранения – столбцом (21.10.2026)
             }
         };
 
@@ -68,6 +69,7 @@ public partial class ActualizeDeleteView : UserControl
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();

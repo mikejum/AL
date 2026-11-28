@@ -15,7 +15,7 @@
 
         <!-- Одна таблица «Поле | Значение» (только чтение) — для обоих ярлыков (Было/Стало). -->
         <DataTemplate x:Key="ValuesGrid">
-            <DataGrid ItemsSource="{Binding}" MaxHeight="240" IsReadOnly="True"
+            <DataGrid views:ExecutionPalette.Grid="Form" views:GridStatePersistence.Key="Исправление – подробности" ItemsSource="{Binding}" MaxHeight="240" IsReadOnly="True"
                       AutoGenerateColumns="False"
                       CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
                       HeadersVisibility="Column" GridLinesVisibility="All"
@@ -27,7 +27,7 @@
                                         Width="Auto" MinWidth="160"
                                         ElementStyle="{StaticResource FieldNameCell}" />
                     <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}"
-                                        Width="*" MinWidth="160"
+                                        Width="320" MinWidth="34"
                                         ElementStyle="{StaticResource FieldValueCell}" />
                 </DataGrid.Columns>
             </DataGrid>
@@ -66,14 +66,15 @@
         <!-- Низ: слева «Назад», справа — переход по операциям списка (◄ N/M ►), как в
              обычном окне детализации. -->
         <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnBack" />
 
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding PrevOperationCommand}"
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevOperationCommand}"
                         IsEnabled="{Binding CanGoPrev}" ToolTip="{views:Loc Детализация предыдущей операции}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M16,5 L6,12 L16,19 Z" />
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" />
                     </Canvas></Viewbox>
                 </Button>
 
@@ -82,10 +83,11 @@
                            FontSize="15" FontWeight="SemiBold"
                            Foreground="{DynamicResource App.Foreground}" />
 
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding NextOperationCommand}"
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextOperationCommand}"
                         IsEnabled="{Binding CanGoNext}" ToolTip="{views:Loc Детализация следующей операции}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" />
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" />
                     </Canvas></Viewbox>
                 </Button>
             </StackPanel>
@@ -93,19 +95,23 @@
 
         <!-- Нижняя таблица: свойства операции и фаз «Было»/«Стало» (что именно поправили).
              Только для операций исправления; ярлык синхронизирован с детализацией сверху. -->
-        <TabControl x:Name="LowerTabs" DockPanel.Dock="Bottom" MaxHeight="260" Margin="0,14,0,0"
+        <TabControl x:Name="LowerTabs" DockPanel.Dock="Bottom" Height="260" Margin="0,14,0,0"
                     Background="{DynamicResource App.Background}"
                     Visibility="{Binding HasChanges, Converter={StaticResource BoolToVis}}"
                     SelectedIndex="{Binding ActiveTabIndex, Mode=TwoWay}">
-            <TabItem Header="{views:Loc Было}">
+            <TabItem views:ExecutionPalette.Side="Before" Header="{views:Loc До исправления}">
                 <ContentPresenter Content="{Binding BeforeFields}"
                                   ContentTemplate="{StaticResource ValuesGrid}" />
             </TabItem>
-            <TabItem Header="{views:Loc Стало}">
+            <TabItem views:ExecutionPalette.Side="After" Header="{views:Loc После исправления}">
                 <ContentPresenter Content="{Binding AfterFields}"
                                   ContentTemplate="{StaticResource ValuesGrid}" />
             </TabItem>
         </TabControl>
+
+        <!-- Граница детализации и нижней таблицы тянется мышью (решение пользователя, 20.10.2026). -->
+        <views:HeightSplitter DockPanel.Dock="Bottom" Target="{Binding ElementName=LowerTabs}" MemoryKey="Детализация исправления: высота нижней таблицы"
+                              Visibility="{Binding HasChanges, Converter={StaticResource BoolToVis}}" />
 
         <!-- Детализация исправленной операции: объекты и свойства фаз (справочно, только чтение). -->
         <views:OperationBreakdownView DataContext="{Binding Breakdown}" />

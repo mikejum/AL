@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 
@@ -29,8 +26,6 @@ public sealed class ObjectCatalogFields
     private const string CatalogObjects = "Справочник объектов";
     private const string IdColumn = "ID";
     private const string NameColumn = "Название";
-    private const string CurrencyColumn = "Валюта";
-    private const string PriceColumn = AL.Data.PriceCatalog.Price;
 
     private readonly IReferenceRepository _repo;
     private readonly IDialogService _dialog;
@@ -39,10 +34,149 @@ public sealed class ObjectCatalogFields
     /// <summary>Значения столбцов справочника для выпадающих списков (см. ColumnValues).</summary>
     private Dictionary<string, IReadOnlyList<string>>? _values;
 
-    public ObjectCatalogFields(IReferenceRepository repo, IDialogService dialog)
+    /// <param name="withPlace">Строка «Место хранения» (11.10.2026): во всех окнах, порождающих объект, кроме «Изменить» –
+    /// там место меняет только «Переместить» (решение пользователя).</param>
+    public ObjectCatalogFields(IReferenceRepository repo, IDialogService dialog, bool withPlace = true)
     {
         _repo = repo;
         _dialog = dialog;
+        _withPlace = withPlace;
+    }
+
+    // ==================== МЕСТО ХРАНЕНИЯ (задание пользователя, 11.10.2026; см. AL.Data.ObjectStorage) ====================
+    //
+    // Поле самого объекта (столбец «Объектов»), а не названия: первой строкой свойств; в «Было» – место исходного (просмотр), в
+    // «Станет» – выбор из мест базы либо новое (новое место – новый ярлык «1. Объекты»); по умолчанию – открытый ярлык. Выбор
+    // откладывается по названию итогового объекта (IReferenceRepository.StagePlace) и пишется транзакцией действия.
+
+    private readonly bool _withPlace;
+    private string? _placeColumn;
+
+    /// <summary>Имя строки места (действующее имя поля); null – окно без места.</summary>
+    public string? PlaceColumn => _withPlace ? _placeColumn ??= SafeStorageColumn() : null;
+
+    private string SafeStorageColumn()
+    {
+        try { return _repo.StorageColumn; }
+        catch { return ObjectStorage.DefaultColumn; }
+    }
+
+    /// <summary>Строка – место хранения.</summary>
+    public bool IsPlaceField(string? column)
+        => column is not null && PlaceColumn is { } p && string.Equals(column, p, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Свойство названия (не ссылка и не место – они у объекта).</summary>
+    private bool IsNameProperty(string? column) => !IsLinkField(column) && !IsPlaceField(column);
+
+    /// <summary>Места для выбора: основное, затем места базы.</summary>
+    private IReadOnlyList<string> PlaceChoices()
+    {
+        try
+        {
+            return new[] { _repo.MainStorageName }.Concat(_repo.GetStoragePlaces()).ToList();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>Показ места: пусто – имя основного ярлыка.</summary>
+    private string PlaceCaption(string? place)
+    {
+        var v = ObjectStorage.Norm(place);
+        if (v.Length > 0)
+        {
+            return v;
+        }
+
+        try { return _repo.MainStorageName; }
+        catch { return ObjectStorage.DefaultMainTab; }
+    }
+
+    /// <summary>Строка места «Станет»: по умолчанию – открытый ярлык «1. Объекты».</summary>
+    private FieldEntry NewPlaceField()
+    {
+        // Поле самого объекта (IsObjectLevel): панель «Добавить» не стирает и не запирает его по названию (11.10.2026).
+        var field = new FieldEntry
+        {
+            Name = PlaceColumn!, FieldGroup = Group, Suggestions = PlaceChoices(), Value = DefaultPlace(), IsObjectLevel = true
+        };
+        _placeFields.Add(field);
+        field.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FieldEntry.Value) && !_settingDefault)
+            {
+                _touchedPlaces.Add(field);   // правка пользователя – умолчание больше не подставляется
+                _lastExplicitPlace = ObjectStorage.Norm(field.Value); // новые вкладки наследуют последнее выбранное место
+            }
+        };
+        return field;
+    }
+
+    // УМОЛЧАНИЕ МЕСТА «СТАНЕТ» (решение пользователя, 11.10.2026): исходные объекты из ОДНОГО места – это место; из разных или без
+    // исходных – открытый ярлык «1. Объекты». Исходные окно называет строками «Было» (BuildReadOnlyFields) либо UseSourcePlaces.
+    private readonly HashSet<string> _sourcePlaces = new(StringComparer.CurrentCultureIgnoreCase);
+    private readonly List<FieldEntry> _placeFields = new();
+    private readonly HashSet<FieldEntry> _touchedPlaces = new();
+    private string? _lastExplicitPlace;
+    private bool _settingDefault;
+
+    private string DefaultPlace() => PlaceCaption(_lastExplicitPlace
+        ?? (_sourcePlaces.Count == 1 ? _sourcePlaces.First() : _repo.CurrentPlace));
+
+    /// <summary>Места исходных объектов операции – для умолчания строки места «Станет».</summary>
+    public void UseSourcePlaces(IEnumerable<int> objectIds)
+    {
+        if (PlaceColumn is null)
+        {
+            return;
+        }
+
+        try
+        {
+            foreach (var p in _repo.GetObjectPlaces(objectIds.ToList()).Values)
+            {
+                NoteSourcePlace(p);
+            }
+        }
+        catch
+        {
+            // мест не прочитали – умолчание по ярлыку
+        }
+    }
+
+    private void NoteSourcePlace(string? place)
+    {
+        _sourcePlaces.Add(ObjectStorage.Norm(place));
+        var value = DefaultPlace();
+        _settingDefault = true;
+        try
+        {
+            foreach (var f in _placeFields.Where(f => !_touchedPlaces.Contains(f)))
+            {
+                f.Value = value;
+            }
+        }
+        finally
+        {
+            _settingDefault = false;
+        }
+    }
+
+    /// <summary>Отложить выбранное место итоговым объектам названия (имя основного – пусто).</summary>
+    private void StagePlace(string name, IEnumerable<FieldEntry> fields)
+    {
+        foreach (var f in fields.Where(f => f.FieldGroup == Group && IsPlaceField(f.Name)))
+        {
+            var v = ObjectStorage.Norm(f.Value);
+            if (v.Length == 0)
+            {
+                continue;   // пусто – по правилам наследования
+            }
+
+            _repo.StagePlace(name, ObjectStorage.Same(v, PlaceCaption(null)) ? string.Empty : v);
+        }
     }
 
     /// <summary>
@@ -73,12 +207,11 @@ public sealed class ObjectCatalogFields
                     continue;
                 }
 
-                // Служебные свойства объекта в операциях не показываются: «Валюта» — второй
-                // уровень (через допсправочник), «Цена» и коэффициенты перевода — поля
-                // справочника объектов, которыми операция не распоряжается (задаются и правятся
-                // только в самом справочнике).
-                if (string.Equals(col.ColumnName, CurrencyColumn, StringComparison.OrdinalIgnoreCase)
-                    || AL.Data.PriceCatalog.IsService(col.ColumnName))
+                // Служебные свойства объекта в операциях не показываются: «Валюта», «Цена» и
+                // коэффициенты перевода — поля справочника объектов, которыми операция не
+                // распоряжается (задаются и правятся только в самом справочнике; «Валюта» – его
+                // столбец с 05.10.2026).
+                if (AL.Data.PriceCatalog.IsHiddenInOperations(col.ColumnName))
                 {
                     continue;
                 }
@@ -86,7 +219,7 @@ public sealed class ObjectCatalogFields
                 // СВОЙСТВА НАЗВАНИЯ «Фт», «Сч», «Вщ» — служебная запись Системы (эталон), а не поля
                 // пользователя (решение пользователя, 11.09.2026): в окнах они показываются значками
                 // в своих столбцах, а текстом — нигде; вводить их руками нельзя.
-                if (AL.Data.ObjectTraits.IsTrait(col.ColumnName))
+                if (AL.Data.ObjectTraits.IsHiddenColumn(col.ColumnName))
                 {
                     continue;
                 }
@@ -118,6 +251,12 @@ public sealed class ObjectCatalogFields
             // не удалось прочитать схему — свойств не показываем (окно работает как раньше)
         }
 
+        // МЕСТО ХРАНЕНИЯ – первой строкой (11.10.2026).
+        if (PlaceColumn is { } placeColumn)
+        {
+            list.Insert(0, placeColumn);
+        }
+
         _columns = list;
         return list;
     }
@@ -135,7 +274,11 @@ public sealed class ObjectCatalogFields
         // У СУЩЕСТВУЮЩЕГО названия свойства запираются (см. Adjust), и форма показывает их
         // обычным текстом — список там не мешает.
         var fields = PropertyColumns()
-            .Select(c => new FieldEntry { Name = c, FieldGroup = Group, Suggestions = ColumnValues(c) })
+            .Select(c => IsPlaceField(c) ? NewPlaceField() : new FieldEntry
+            {
+                Name = c, FieldGroup = Group, Suggestions = IsLinkField(c) ? SubjectChoices() : ColumnValues(c),
+                IconKind = IsLinkField(c) ? FieldEntry.LinkChoiceKind : null   // ссылка – только выбор из списка (10.10.2026)
+            })
             .ToList();
         Adjust(name, fields, showMessage: false);
         return fields;
@@ -177,7 +320,7 @@ public sealed class ObjectCatalogFields
             return null;
         }
 
-        var cols = PropertyColumns();
+        var cols = PropertyColumns().Where(IsNameProperty).ToList();   // и место – у объекта (11.10.2026)
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (cols.Count == 0)
         {
@@ -204,6 +347,15 @@ public sealed class ObjectCatalogFields
         catch
         {
             // не прочитали — вернём пустые значения (объект всё же существует)
+        }
+
+        // У ОБЪЕКТА-СУБЪЕКТА ПОЛЬЗОВАТЕЛЬСКИХ СВОЙСТВ НЕТ – крестик (решение пользователя, 09.10.2026), как в «Свойствах объектов».
+        if (AL.Services.AbstractNames.IsSubject(normalized))
+        {
+            foreach (var c in cols)
+            {
+                result[c] = FactorRule.Cross;
+            }
         }
 
         return result;
@@ -237,8 +389,14 @@ public sealed class ObjectCatalogFields
             var edited = false;
             foreach (var f in fields)
             {
+                if (!IsNameProperty(f.Name))
+                {
+                    continue;   // ссылка и место – у объекта: от названия не зависят и не запираются (10.10, 11.10.2026)
+                }
+
                 var catalogValue = catalog.TryGetValue(f.Name, out var v) ? v : string.Empty;
-                if (!string.Equals((f.Value ?? string.Empty).Trim(), catalogValue,
+                if (catalogValue != FactorRule.Cross
+                    && !string.Equals((f.Value ?? string.Empty).Trim(), catalogValue,
                         StringComparison.OrdinalIgnoreCase))
                 {
                     edited = true;
@@ -258,9 +416,14 @@ public sealed class ObjectCatalogFields
         // окна «Изменить» — исходному объекту): оставь их, и они молча ушли бы в справочник под
         // новым названием. Очищаем только при переходе «известное → новое» (поля были заперты);
         // правка нового названия дальше (новое → новое) введённых пользователем значений не трогает.
-        var fromCatalog = fields.Any(f => f.IsReadOnly);
+        var fromCatalog = fields.Any(f => f.IsReadOnly && IsNameProperty(f.Name));
         foreach (var f in fields)
         {
+            if (!IsNameProperty(f.Name))
+            {
+                continue;
+            }
+
             if (fromCatalog)
             {
                 f.Value = string.Empty;
@@ -289,16 +452,190 @@ public sealed class ObjectCatalogFields
     /// Строки-свойства «Было» (исходные объекты) — ТОЛЬКО ПРОСМОТР, со значениями из
     /// справочника по названию объекта. Исходный объект в справочнике всегда есть.
     /// </summary>
-    public List<FieldEntry> BuildReadOnlyFields(string? name)
+    public List<FieldEntry> BuildReadOnlyFields(string? name, int? objectId = null)
     {
         var lookup = Lookup(name);
+        var links = objectId is int id ? LinksOf(id) : null;
+        string? place = null;
+        if (PlaceColumn is not null && objectId is int pid)
+        {
+            try { place = _repo.GetObjectPlaces(new[] { pid }).TryGetValue(pid, out var pl) ? pl : null; }
+            catch { place = null; }
+
+            NoteSourcePlace(place);   // исходный объект – умолчание места «Станет»
+        }
+
         return PropertyColumns().Select(c => new FieldEntry
         {
             Name = c,
             FieldGroup = Group,
-            Value = lookup is not null && lookup.TryGetValue(c, out var v) ? v : string.Empty,
+            // Ссылка – связь самого объекта (10.10.2026); прочие свойства – по названию.
+            IconKind = IsLinkField(c) ? FieldEntry.LinkChoiceKind : null,
+            Value = IsLinkField(c)
+                ? (links is not null && links.TryGetValue(c, out var s) ? SubjectName(s) : string.Empty)
+                : IsPlaceField(c) ? (objectId is null ? string.Empty : PlaceCaption(place))   // место – у объекта (11.10.2026)
+                : lookup is not null && lookup.TryGetValue(c, out var v) ? v : string.Empty,
             IsReadOnly = true
         }).ToList();
+    }
+
+    /// <summary>
+    /// Строка «Место хранения» исходного объекта – только просмотр (окна, собирающие «Было» сами, без BuildReadOnlyFields: «Разрезать/
+    /// Разделить»; 21.10.2026). null – окно без места либо место не прочиталось.
+    /// </summary>
+    public FieldEntry? SourcePlaceField(int objectId)
+    {
+        if (PlaceColumn is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            var place = _repo.GetObjectPlaces(new[] { objectId }).TryGetValue(objectId, out var p) ? p : null;
+            return new FieldEntry { Name = PlaceColumn, FieldGroup = Group, Value = PlaceCaption(place), IsReadOnly = true, IsObjectLevel = true };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ==================== Ссылки на субъектов (решения пользователя, 10.10.2026; см. AL.Data.SubjectLink) ====================
+
+    private IReadOnlySet<string>? _linkFields;
+    private IReadOnlyDictionary<int, string>? _subjects;
+
+    /// <summary>Значение поля-ссылки, показанное окном вначале (у «Изменить» – связь исходного): неизменённое не откладывается.</summary>
+    private readonly Dictionary<FieldEntry, string> _presets = new();
+
+    /// <summary>Ссылочное поле верхнего уровня: значение – субъект, у объекта (не у названия).</summary>
+    public bool IsLinkField(string? column)
+    {
+        if (column is null)
+        {
+            return false;
+        }
+
+        if (_linkFields is null)
+        {
+            try { _linkFields = _repo.GetObjectLinkFields().ToHashSet(StringComparer.OrdinalIgnoreCase); }
+            catch { _linkFields = new HashSet<string>(); }
+        }
+
+        return _linkFields.Contains(column);
+    }
+
+    private IReadOnlyDictionary<int, string> Subjects()
+    {
+        if (_subjects is null)
+        {
+            try { _subjects = _repo.GetSubjectNameMap(); }
+            catch { _subjects = new Dictionary<int, string>(); }
+        }
+
+        return _subjects;
+    }
+
+    /// <summary>Список выбора поля-ссылки: «(без связи)», затем имена всех субъектов (свои, чужие, работники) по алфавиту.</summary>
+    private IReadOnlyList<string> SubjectChoices()
+        => new[] { AL.Services.Lang.T(SubjectLink.NoLink) }.Concat(SubjectNames()).ToList();
+
+    private IEnumerable<string> SubjectNames()
+        => Subjects().Values.Where(n => n.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(n => n, StringComparer.CurrentCulture).ToList();
+
+    private string SubjectName(int id) => Subjects().TryGetValue(id, out var n) ? n : string.Empty;
+
+    private int? SubjectIdOf(string text)
+    {
+        // Субъект мог быть создан или переименован в окне выбора поверх открытой формы.
+        _subjects = null;
+        foreach (var (id, name) in Subjects())
+        {
+            if (string.Equals(name, text, StringComparison.CurrentCultureIgnoreCase))
+            {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Связи объекта: поле → субъект.</summary>
+    private IReadOnlyDictionary<string, int>? LinksOf(int objectId)
+    {
+        if (PropertyColumns().All(c => !IsLinkField(c)))
+        {
+            return null;
+        }
+
+        try
+        {
+            return _repo.GetSubjectLinks(new[] { objectId }).TryGetValue(objectId, out var map) ? map : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// «ИЗМЕНИТЬ» (решение пользователя, 10.10.2026: «можно установить связь с другим субъектом»): строка «Станет» показывает
+    /// нынешнюю связь исходного объекта. Не тронутая – не откладывается: при записи спросят о переносе, как во всяком действии;
+    /// изменённая (и стёртая) – явный выбор, без вопроса.
+    /// </summary>
+    public void PresetLinks(IEnumerable<FieldEntry> fields, int objectId)
+    {
+        var links = LinksOf(objectId);
+        foreach (var f in fields.Where(f => f.FieldGroup == Group && IsLinkField(f.Name)))
+        {
+            f.Value = links is not null && links.TryGetValue(f.Name, out var s) ? SubjectName(s) : string.Empty;
+            _presets[f] = f.Value;
+        }
+    }
+
+    /// <summary>Только поля-ссылки (у «Добавить» прочие свойства идут из таблицы справочника).</summary>
+    public List<FieldEntry> BuildLinkFields()
+        => PropertyColumns().Where(c => IsLinkField(c) || IsPlaceField(c))   // и место хранения (11.10.2026)
+            .Select(c => IsPlaceField(c) ? NewPlaceField()
+                : new FieldEntry { Name = c, FieldGroup = Group, Suggestions = SubjectChoices(), IconKind = FieldEntry.LinkChoiceKind })
+            .ToList();
+
+    /// <summary>Отложить выбор субъекта объектам записи «Добавить» (см. <see cref="StageLinks"/>).</summary>
+    public void StageRecordLinks(string name, IEnumerable<FieldEntry> fields)
+    {
+        var n = TextNorm.Normalize(name ?? string.Empty);
+        if (n.Length > 0)
+        {
+            StageLinks(n, fields);
+        }
+    }
+
+    /// <summary>
+    /// Отложить выбор субъекта итоговым объектам названия (пишется транзакцией действия). Пустое и не изменённое против показанного
+    /// вначале – не откладывается (тогда связь переносится по правилам переноса). Неизвестное имя – отказ.
+    /// </summary>
+    private void StageLinks(string name, IEnumerable<FieldEntry> fields)
+    {
+        StagePlace(name, fields);   // место хранения – тем же путём (11.10.2026)
+        foreach (var f in fields.Where(f => f.FieldGroup == Group && IsLinkField(f.Name)))
+        {
+            var text = TextNorm.Normalize(f.Value);
+            var preset = _presets.TryGetValue(f, out var p) ? TextNorm.Normalize(p) : string.Empty;
+            if (string.Equals(text, preset, StringComparison.CurrentCultureIgnoreCase))
+            {
+                continue;
+            }
+
+            int? subject = null;
+            if (text.Length > 0)
+            {
+                subject = SubjectIdOf(text) ?? throw new InvalidOperationException(SubjectLink.UnknownSubject(text));
+            }
+
+            _repo.StageObjectLink(name, f.Name, subject);
+        }
     }
 
     /// <summary>
@@ -321,6 +658,11 @@ public sealed class ObjectCatalogFields
             return null;
         }
 
+        // Выбор субъекта поля-ссылки – и у известного названия: связь принадлежит объекту (10.10.2026).
+        var fieldList = propertyFields.ToList();
+        StageLinks(normalized, fieldList);
+        propertyFields = fieldList;
+
         if (_repo.FindId(CatalogObjects, NameColumn, normalized) is not null)
         {
             // Объект уже есть — свойства из справочника, не перезаписываем. Но если завело
@@ -330,9 +672,11 @@ public sealed class ObjectCatalogFields
             return _created.Contains(normalized) ? normalized : null;
         }
 
+        // НЕ ПИШЕМ, А ОТКЛАДЫВАЕМ (решение пользователя, 08.10.2026: все записи действия – одной транзакцией): название с
+        // его свойствами заведётся первым шагом транзакции самого действия (IReferenceRepository.StageCatalogRecord), отказ
+        // операции его не оставит. Окно сбрасывает отложенное после попытки записи (DiscardStaged).
         var values = CollectValues(propertyFields);
-        values[NameColumn] = normalized;
-        _repo.InsertReturningId(CatalogObjects, values);
+        _repo.StageCatalogRecord(normalized, values);
         _created.Add(normalized);
         return normalized;
     }
@@ -353,13 +697,13 @@ public sealed class ObjectCatalogFields
         var values = new Dictionary<string, object?>();
         foreach (var f in fields)
         {
-            if (f.FieldGroup != Group)
+            if (f.FieldGroup != Group || !IsNameProperty(f.Name))
             {
-                continue;
+                continue;   // ссылка и место – не значения справочника, а объекта (StageLinks)
             }
 
             var v = TextNorm.Normalize(f.Value);
-            values[f.Name] = v.Length == 0 ? null : v;
+            values[f.Name] = v.Length == 0 || v == FactorRule.Cross ? null : v;   // крестик – значения нет
         }
 
         return values;

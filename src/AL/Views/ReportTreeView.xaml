@@ -12,12 +12,13 @@
          иерархию кнопкой-стрелкой или двойным щелчком. -->
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="2*" MinWidth="150" />
+            <!-- Ширины дерева и «Словаря» запоминаются (решение пользователя, 07.10.2026): общий ключ на все вкладки. -->
+            <ColumnDefinition x:Name="TreeCol" Width="2*" MinWidth="150" />
             <ColumnDefinition Width="6" />
-            <ColumnDefinition Width="*" MinWidth="90" />
+            <ColumnDefinition x:Name="DictionaryCol" Width="*" MinWidth="90" />
         </Grid.ColumnDefinitions>
 
-        <TreeView x:Name="Tree" Grid.Column="0" ItemsSource="{Binding Roots}"
+        <TreeView x:Name="Tree" Grid.Column="0" ItemsSource="{Binding TreeRoots}"
                   UseLayoutRounding="True"
                   ItemContainerStyle="{StaticResource HistoryTreeItem}"
                   ItemTemplate="{StaticResource NavNodeTemplate}"
@@ -30,7 +31,8 @@
                   ScrollViewer.VerticalScrollBarVisibility="Auto" />
 
         <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
-                      Background="Transparent" ShowsPreview="False" />
+                      Background="Transparent" ShowsPreview="False"
+                      DragCompleted="OnSplitterDragCompleted" />
 
         <Border Grid.Column="2" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
             <Grid>
@@ -95,6 +97,7 @@
                 <!-- Словарь поля: множественный выбор = допкритерий фильтрации на уровне иерархии
                      (записывается в «Иерархию» как «[Поле] = знач1, знач2»). -->
                 <ListBox x:Name="ValueList" Grid.Row="2" ItemsSource="{Binding NodeValues}"
+                         ItemTemplate="{StaticResource ReportDictionaryValue}"
                          SelectionMode="Extended" SelectionChanged="OnValueSelectionChanged"
                          PreviewMouseLeftButtonDown="OnDragOrigin"
                          MouseMove="OnValueMouseMove"

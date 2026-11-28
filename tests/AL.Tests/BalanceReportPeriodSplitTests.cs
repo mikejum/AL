@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -112,7 +109,7 @@ public sealed class BalanceReportPeriodSplitTests : IDisposable
                 TurnoverNet: true, ShowIncome: true, ShowExpense: true,
                 hierarchy,
                 FilterPlanned: CurrentObjectsViewModel.PlannedActual,
-                ExpandRows: true));
+                TreeAllExpanded: true));
     }
 
     private static double Number(IReadOnlyDictionary<string, string> cells, string key)
@@ -251,10 +248,11 @@ public sealed class BalanceReportPeriodSplitTests : IDisposable
 
     [Fact]
     public void Тест56_месяц_по_дням_совпадает_с_отчётами_на_конец_каждого_дня()
-    {
-        var starts = Enumerable.Range(1, 30).Select(d => new DateTime(2025, 6, d)).ToList();
-        Fill(starts, skipped: new HashSet<int> { 6, 19 }, beforePeriod: new DateTime(2025, 5, 28, 9, 0, 0));   // 7-е и 20-е пусты
+        => UiThread.Run(() =>
+        {
+            var starts = Enumerable.Range(1, 30).Select(d => new DateTime(2025, 6, d)).ToList();
+            Fill(starts, skipped: new HashSet<int> { 6, 19 }, beforePeriod: new DateTime(2025, 5, 28, 9, 0, 0));   // 7-е и 20-е пусты
 
-        Check("День", starts, new DateTime(2025, 6, 30, 23, 59, 59));
-    }
+            Check("День", starts, new DateTime(2025, 6, 30, 23, 59, 59));
+        });
 }

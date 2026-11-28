@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -34,13 +30,17 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         : base(repo, appState, dialog)
     {
         _jumpShell = shell;
+        // Картинки объектов (режим «Иконки»): смена картинки – плитка перечитывает круги. Подписка слабая.
+        _picturesListener = OnPicturesChanged;
+        AL.Services.ObjectPictures.Listen(_picturesListener);
     }
 
     public override string Title => "Текущие объекты";
 
-    /// <summary>Помощь: сам экран «Текущие объекты» → своя глава; подклассы — это первые окна
-    /// операций/отчётов (выбор объектов), у них общая глава «Окно выбора в Операциях».</summary>
-    public override string HelpTopic => GetType() == typeof(CurrentObjectsViewModel)
+    /// <summary>В общем окне объектов тема берётся у хозяина окна. Самостоятельные списки
+    /// и прежние окна выбора используют свои темы.</summary>
+    public override string HelpTopic => Host is ObjectChooserViewModel chooser ? chooser.HelpTopic
+        : GetType() == typeof(CurrentObjectsViewModel)
         ? "Текущие объекты"
         : "Окно выбора в Операциях";
 
@@ -49,6 +49,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     /// <summary>Показывать ли строку поиска (в «Детализации» — скрыта, там поиск на уровне ярлыка).</summary>
     public virtual bool ShowSearch => true;
+
+    /// <summary>
+    /// РОЛЬ ОБЪЕКТА В АКТЕ ТРУДА – true орудие, false предмет, null – не участвует (подсветка строк, как в окне «Выполнить работу»;
+    /// решение пользователя, 19.10.2026). Знает только «Детализация» операции 34 (BreakdownObjectsViewModel).
+    /// </summary>
+    public virtual bool? LaborRoleOf(int objectId) => null;
 
     /// <summary>Показывать верхнюю панель, если есть хотя бы фильтр по дате или поиск.</summary>
     public virtual bool ShowTopPanel => ShowDateFilter || ShowSearch;
@@ -69,6 +75,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     /// <summary>Пользователь вручную менял фильтр (тогда он запоминается в пределах сеанса).</summary>
     private bool _filterUserChanged;
+    private bool _automaticPlannedMoment;
 
     /// <summary>Дата фильтра.</summary>
     [ObservableProperty]
@@ -83,10 +90,18 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         OnPropertyChanged(nameof(DateFilterChanged));
         if (!_suppressReload)
         {
+            _automaticPlannedMoment = false;
             _filterUserChanged = true;
             Load();
         }
     }
+
+    /// <summary>
+    /// МОМЕНТ ПО УМОЛЧАНИЮ, ПОСТАВЛЕННЫЙ В ПОЛЕ (ошибка пользователя, 03.10.2026, тест 140): рамку сверяем с ним, а не
+    /// с умолчанием на ЭТУ минуту. У окон с умолчанием «сейчас» оно уходит вперёд, и нетронутое поле через минуту
+    /// при первой же перерисовке (возврат из второго окна) получало жёлтую рамку.
+    /// </summary>
+    private DateTime? _defaultShown;
 
     /// <summary>
     /// МОМЕНТ ОТБОРА СДВИНУТ ПРОТИВ УМОЛЧАНИЯ. По этому признаку поле берётся в жёлтую рамку —
@@ -95,13 +110,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// даты не отмечался ничем, и неполный список выглядел как полный.
     ///
     /// Умолчание у окон разное («Все объекты» берут весь диапазон), поэтому сверяемся не с
-    /// «сейчас», а с тем же DefaultFilterMoment, к которому сбрасывает и кнопка.
+    /// «сейчас», а с умолчанием, которое было поставлено в поле (оно же – после кнопки сброса).
     /// </summary>
     public bool DateFilterChanged
     {
         get
         {
-            var moment = DefaultFilterMoment;
+            var moment = _defaultShown ?? DefaultFilterMoment;
             return FilterDate?.Date != moment.Date
                    || !string.Equals((FilterTime ?? string.Empty).Trim(),
                        moment.ToString("HH:mm"), StringComparison.Ordinal);
@@ -115,17 +130,38 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     [RelayCommand]
     private void ResetDateToDefault()
     {
+        _automaticPlannedMoment = false;
         _suppressReload = true;
-        ResetDateFilter();
-        _suppressReload = false;
+        try
+        {
+            if (Host is ObjectChooserViewModel)
+            {
+                // У кнопки возврата в «Объектах» умолчание — текущий момент, в том числе для «Плановых».
+                var moment = AppClock.Now;
+                _defaultShown = moment;
+                FilterDate = moment.Date;
+                FilterTime = moment.ToString("HH:mm");
+                // Исходный список может иметь умолчание 3000: Load не должен вернуть его обратно.
+                _filterUserChanged = true;
+            }
+            else
+            {
+                ResetDateFilter();
+            }
+        }
+        finally
+        {
+            _suppressReload = false;
+        }
+        OnPropertyChanged(nameof(DateFilterChanged));
         Load();
     }
-
     partial void OnFilterTimeChanged(string value)
     {
         OnPropertyChanged(nameof(DateFilterChanged));
         if (!_suppressReload)
         {
+            _automaticPlannedMoment = false;
             _filterUserChanged = true;
             Load();
         }
@@ -154,15 +190,34 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// трогаем — его могли увести в прошлое намеренно, например чтобы добраться до
     /// выбывших плановых объектов.
     /// </summary>
-    public void RefreshAfterOperation()
+    public void RefreshAfterOperation() => RefreshAfterOperation(reload: true);
+
+    /// <summary>
+    /// Окно действия, открытое НЕ С ЭТОГО ЭКРАНА (Ctrl+Insert, Ctrl+Delete с любого места; решение пользователя, 15.10.2026): извещения и
+    /// напоминания о цене и валюте – как после всякого действия, а список не перечитывается, если он не показан (в окне выбора таблица
+    /// общая у всех действий – чужое чтение подменило бы строки показанного).
+    /// </summary>
+    public void RefreshAfterOperation(bool reload)
     {
-        if (_filterUserChanged && RememberFilter)
+        AL.Data.DbCounter.ReportWhenIdle("после действия: " + Title);
+        var wanted = reload;
+        reload &= IsShownInHost;
+
+        // ИЗВЕЩЕНИЯ «ЧУЖИМ» (решение пользователя, 12.10.2026): фактически отданное «чужому» при обмене извещениями –
+        // накладной в папку исходящих. Здесь, после всякого действия: отдают «Передать», «Обменять», «Дать в долг»,
+        // актуализация плановой передачи – одна точка вместо четырёх (см. DealFlow.SendNew).
+        AL.Services.Exchange.DealFlow.SendNew();
+
+        if (reload)
         {
-            Load();
-        }
-        else
-        {
-            ResetToNow();
+            if (_filterUserChanged && RememberFilter)
+            {
+                Load();
+            }
+            else
+            {
+                ResetToNow();
+            }
         }
 
         // Появился новый ДЕНЕЖНЫЙ объект без валюты — напомнить о ней. Здесь, а не в каждом окне
@@ -173,9 +228,65 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // (значок и отбор «денежный»/«кроме денег») считается по набору валютных названий.
         // Сам набор обновится при чтении (он привязан к поколению валют), нам остаётся
         // перестроить список — иначе на экране остался бы прежний тип.
-        if (MoneyObjectNotice.Check())
+        // ПЕРЕЧИТЫВАЕТСЯ ПОКАЗАННЫЙ СПИСОК: после действия «1. Объекты» сразу переходит на «Текущие объекты» (19.10.2026), и окно
+        // действия уже не показано – напоминания обновляют то, что на экране.
+        var shown = !wanted ? null : IsShownInHost ? this : Host?.Active as CurrentObjectsViewModel;
+        if (MoneyObjectNotice.Check() && shown is not null)
+        {
+            shown.Load();
+        }
+
+        // НОВОЕ НАЗВАНИЕ БЕЗ ЦЕНЫ при «Принудительном расчёте трудовой стоимости» – предложить цену (решение
+        // пользователя, 01.10.2026; см. NewNamePriceNotice). Записали – стоимость в списке устарела.
+        if (NewNamePriceNotice.Check() && shown is not null)
+        {
+            shown.Load();
+        }
+    }
+
+    /// <summary>Окно показано: вне окна выбора – всегда, в окне выбора – если оно и есть выбранное действие.</summary>
+    protected bool IsShownInHost => Host is null || ReferenceEquals(Host.Active, this);
+
+    /// <summary>Перечитать список, только если он показан (см. <see cref="IsShownInHost"/>).</summary>
+    protected void ReloadIfShown()
+    {
+        if (IsShownInHost)
         {
             Load();
+        }
+    }
+
+    /// <summary>
+    /// МОМЕНТ ПО УМОЛЧАНИЮ ДОГОНЯЕТ «СЕЙЧАС» ПРИ ВСЯКОМ ЧТЕНИИ СПИСКА (ошибка пользователя, 15.10.2026; тест 291; прежде – только
+    /// там, где перечитывали через ResetToNow, тест 266): окно, открытое в 17:07, после «Собрать» в 17:08 перечитывалось на 17:07 –
+    /// израсходованный сборкой объект «существовал» на тот момент и показывался выбывшим (притушенным), а повторный выбор его
+    /// отказывал. Заданный пользователем момент не трогается.
+    /// </summary>
+    private void FollowNowIfDefault()
+    {
+        if (_filterUserChanged || _probe is not null)
+        {
+            return;
+        }
+
+        var moment = DefaultFilterMoment;
+        var time = moment.ToString("HH:mm");
+        if (FilterDate?.Date == moment.Date && string.Equals(FilterTime, time, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var was = _suppressReload;
+        _suppressReload = true;
+        try
+        {
+            _defaultShown = moment;
+            FilterDate = moment.Date;
+            FilterTime = time;
+        }
+        finally
+        {
+            _suppressReload = was;
         }
     }
 
@@ -183,7 +294,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public void ResetToNow()
     {
         _suppressReload = true;
-        var moment = DefaultFilterMoment;
+        _defaultShown = DefaultFilterMoment;
+        // В «Объектах» момент, автоматически поставленный отбором «Плановый»,
+        // сохраняется при возврате на действие, пока пользователь его не менял.
+        var moment = Host is ObjectChooserViewModel
+            && FilterPlanned is (PlannedAny or PlannedObligation or PlannedNotObligation) && _automaticPlannedMoment
+            ? AppClock.FarFuture : _defaultShown.Value;
         FilterDate = moment.Date;
         FilterTime = moment.ToString("HH:mm");
         // Обязательные отборы операции всегда выставлены (свободные — не трогаем).
@@ -207,6 +323,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// выставить фильтр по умолчанию; при повторных — перечитать данные, сохранив
     /// выбранную пользователем дату-время фильтра (см. <see cref="RememberFilter"/>).
     /// </summary>
+    /// <summary>«Показать» (выборка по запросу): как при открытии окна – момент по умолчанию следует за «сейчас».</summary>
+    public override void ShowOnDemand()
+    {
+        DemandLoad();
+        Activate();
+    }
+
     public virtual void Activate()
     {
         if (FirstActivation())
@@ -214,7 +337,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             RestoreFormMode();
             ResetToNow();
         }
-        else if (_filterUserChanged && RememberFilter)
+        else if (_pendingFocusId != 0 || (_filterUserChanged && RememberFilter))
         {
             Load(); // пользователь задал свой фильтр — сохраняем его в пределах сеанса
         }
@@ -229,10 +352,8 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     // ==================== ПОСМОТРЕТЬ РЕЗЕРВ ====================
     //
-    // Резерв — это ПАРА объектов: отложенная вещь и её основание, отрицательный плановый объект
-    // (см. ObjectReserve). Кнопка ведёт от одной половины к другой. Половины живут в разных
-    // окнах, поэтому порядок поиска задан пользователем (12.09.2026, п. 15 ТЗ): сперва своё
-    // окно, затем противоположное («Текущие объекты» ↔ «Плановые объекты»), затем «Все объекты».
+    // Резерв — пара: отложенная вещь и отрицательный плановый объект. Обе половины доступны
+    // в общем окне «Объекты» при Тв=«Все» без сужающих отборов.
 
     /// <summary>Ключ второй половины резерва у выбранной строки (0 — свободна либо не выбрана).</summary>
     public int SelectedReserveKey
@@ -241,12 +362,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             : 0;
 
     /// <summary>Выбран ли зарезервированный объект: у свободного переходить некуда.</summary>
-    public bool SelectedIsReserved => ReserveEnabled && SelectedReserveKey != 0;
+    public bool SelectedIsReserved => SelectedReserveKey != 0;
 
     /// <summary>
     /// ВКЛЮЧЕНО ЛИ РЕЗЕРВИРОВАНИЕ (параметр системы, решение пользователя, 17.09.2026). Выключено —
-    /// поле «Рз» скрыто везде: ни столбца, ни строки формы, ни отбора, ни перехода к резерву, ни
-    /// вопроса о зарезервированном. Читается при каждом обращении — окна настраиваются при открытии.
+    /// новые резервы не создаются; уже записанные резервы остаются видимыми.
+    /// Читается при каждом обращении — окна настраиваются при открытии.
     /// </summary>
     public static bool ReserveEnabled => UserSettings.Current.ReserveEnabled;
 
@@ -258,9 +379,52 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// быть ещё не открыто, а его <see cref="Activate"/> перечитывает список и снимает выделение
     /// (тот же приём, что у PendingChosen). Возвращает true, если объект уже найден и выделен.
     /// </summary>
+    /// <summary>
+    /// ПОСЛЕ ДЕЙСТВИЯ – КУРСОР НА ОБЪЕКТЕ ДЕЙСТВИЯ ЛИБО ЕГО ПРЕЕМНИКЕ (решение пользователя, 21.10.2026: «если после выполнения операции
+    /// объект не удаляется, то оставлять фокус на нём»; прежде после «Выполнить работу» курсор с орудия перепрыгивал на предмет –
+    /// у орудия новая версия, прежняя строка исчезла). Показанный список – окна выбора (после действия – «Текущие объекты»).
+    /// Объект ушёл без преемника – выделение остаётся, как сложилось.
+    /// </summary>
+    public void FocusSuccessorOf(int objectId)
+    {
+        if (PrepareSuccessorFocus(objectId) is { } target)
+        {
+            target.RequestFocus(target._pendingFocusId);
+        }
+    }
+
+    /// <summary>
+    /// БЕЗ СМАРГИВАНИЯ (замечание пользователя, 21.10.2026): преемник находится ДО перечитывания списка и ставится просьбой – перечитывание
+    /// (RefreshAfterOperation) выделяет его тем же проходом (AfterLoad), и промежуточной строки на экране нет. Возвращает список, где
+    /// ждёт просьба (null – преемника нет); фокус таблице – <see cref="DeliverPendingFocus"/> после перечитывания.
+    /// </summary>
+    public CurrentObjectsViewModel? PrepareSuccessorFocus(int objectId)
+    {
+        // Окно «1. Объекты» после действия возвращается на первый пункт («Текущие объекты») – просьба ждёт там, до его перечитывания.
+        var target = (Host is ObjectChooserViewModel { Entries.Count: > 0 } chooser ? chooser.Entries[0].Target : Host?.Active)
+            as CurrentObjectsViewModel ?? this;
+        if (Repo.FindLiveSuccessor(objectId) is not int successor)
+        {
+            return null;
+        }
+
+        target._pendingFocusId = successor;
+        return target;
+    }
+
+    /// <summary>Строка просьбы уже выделена перечитыванием – таблице поставить на неё настоящий фокус.</summary>
+    public void DeliverPendingFocus()
+    {
+        if (_pendingFocusId != 0)
+        {
+            FocusRequested?.Invoke();
+        }
+    }
+
     public bool RequestFocus(int objectId)
     {
         _pendingFocusId = objectId;
+        DemandLoad();   // переход с целью – список нужен и при выборке по запросу
 
         // ПРОСЬБА ЖИВЁТ, ПОКА СТРОКА НЕ ПОКАЗАНА (замечено пользователем дважды). Окно, куда
         // мы перешли, ещё не построено; открываясь, оно перечитает список — и всякое чтение
@@ -352,12 +516,6 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         return null;
     }
 
-    /// <summary>Окно объектов ровно этого вида (наследники не годятся: их окна свои).</summary>
-    private static CurrentObjectsViewModel? PageOfKind(MainViewModel main, System.Type kind)
-        => main.Nodes.SelectMany(n => n.Children).Concat(main.Nodes)
-            .OfType<CurrentObjectsViewModel>()
-            .FirstOrDefault(p => p.GetType() == kind);
-
     /// <summary>
     /// ПЕРЕЙТИ К ВТОРОЙ ПОЛОВИНЕ РЕЗЕРВА (решение пользователя, 12.09.2026, п. 15 ТЗ): от
     /// отложенной вещи — к плановому объекту, от планового — к вещи.
@@ -371,45 +529,19 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             return;
         }
 
-        // 1) СВОЁ ОКНО: половина могла оказаться в том же списке.
-        if (RequestFocus(key))
-        {
-            return;
-        }
-
+        // Парный объект может быть плановым или выбывшим: открываем общий список без сужающих отборов.
         var main = System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel;
-        if (main is null)
+        var chooser = main?.Reports.Objects;
+        if (chooser is null)
         {
             Dialog.ShowMessage("Окно объектов не найдено.");
             return;
         }
 
-        // 2) ПРОТИВОПОЛОЖНОЕ ОКНО — только из «Текущих» и «Плановых»: у прочих окон пары нет.
-        var order = new System.Collections.Generic.List<CurrentObjectsViewModel?>();
-        if (GetType() == typeof(CurrentObjectsViewModel))
+        main!.Navigate(chooser);
+        if (chooser.Active is CurrentObjectsViewModel objects && objects.ShowAllObjects(key))
         {
-            order.Add(PageOfKind(main, typeof(FutureObjectsViewModel)));
-        }
-        else if (GetType() == typeof(FutureObjectsViewModel))
-        {
-            order.Add(PageOfKind(main, typeof(CurrentObjectsViewModel)));
-        }
-
-        // 3) «ВСЕ ОБЪЕКТЫ» — последняя остановка: там видно и выбывшее.
-        order.Add(PageOfKind(main, typeof(AllObjectsViewModel)));
-
-        foreach (var page in order)
-        {
-            if (page is null || ReferenceEquals(page, this))
-            {
-                continue;
-            }
-
-            main.Navigate(page);
-            if (page.RequestFocus(key))
-            {
-                return;
-            }
+            return;
         }
 
         // Ссылка может указывать на объект, которого больше нет (его удалили ещё до того, как
@@ -436,12 +568,38 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         public bool IsComplexNo => Kind == 1 && Value == false;
 
         public bool IsPlannedYes => Kind == 2 && Value == true;
+    }
 
-        /// <summary>Пункт отбора «Рз» (решение пользователя, 12.09.2026): зарезервирован.</summary>
-        public bool IsReserveYes => Kind == 3 && Value == true;
+    /// <summary>
+    /// Пункт отбора «Рз» (решение пользователя, 01.10.2026): код ObjectReserve.Filter… и подпись.
+    /// Признаки – для значка: пустая звёздочка, закрашенная, закрашенная с белой «О» или «Н».
+    /// </summary>
+    public sealed record ReserveChoice(int? Value, string Text)
+    {
+        public bool HasIcon => Value is not null;
 
-        /// <summary>Пункт отбора «Рз»: свободен.</summary>
-        public bool IsReserveNo => Kind == 3 && Value == false;
+        public bool IsFree => Value == AL.Data.ObjectReserve.FilterFree;
+
+        public bool IsHeld => Value is AL.Data.ObjectReserve.FilterObligation or AL.Data.ObjectReserve.FilterNonObligation
+            or AL.Data.ObjectReserve.FilterReserved;
+
+        /// <summary>Буква в звёздочке: «О» – обязательством, «Н» – необязательством, иначе пусто.</summary>
+        public string Letter => Value switch
+        {
+            AL.Data.ObjectReserve.FilterObligation => "О",
+            AL.Data.ObjectReserve.FilterNonObligation => "Н",
+            _ => string.Empty
+        };
+
+        /// <summary>Все пункты по порядку (решение пользователя: «О» и «Н» – под «Свободно»).</summary>
+        public static IReadOnlyList<ReserveChoice> All(bool withText) => new List<ReserveChoice>
+        {
+            new(null, withText ? "Все" : string.Empty),
+            new(AL.Data.ObjectReserve.FilterFree, withText ? "Свободно" : string.Empty),
+            new(AL.Data.ObjectReserve.FilterReserved, withText ? "Зарезервировано" : string.Empty),
+            new(AL.Data.ObjectReserve.FilterObligation, withText ? "Зарезервировано обязательством" : string.Empty),
+            new(AL.Data.ObjectReserve.FilterNonObligation, withText ? "Зарезервировано необязательством" : string.Empty)
+        };
     }
 
     /// <summary>Пункты отбора: пусто (не отбирать), «да», «нет».</summary>
@@ -449,7 +607,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// Пункты отбора: «Все» словом, остальные — ОДНИМ ЗНАЧКОМ. Подписи «да»/«нет» лишние:
     /// значок сам говорит, что отбирается, а название поля вынесено в пояснение слева.
     /// </summary>
-    private static IReadOnlyList<IconChoice> Choices(int kind) => new List<IconChoice>
+    public static IReadOnlyList<IconChoice> Choices(int kind) => new List<IconChoice>
     {
         // ПОРЯДОК — ОТ ПРОСТОГО К СЛОЖНОМУ (правило пользователя): элементарный → составной,
         // простой → сложный. Прежде «да» шло впереди «нет», и список читался наоборот.
@@ -466,15 +624,11 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public IReadOnlyList<IconChoice> ComplexChoices { get; } = Choices(1);
 
     /// <summary>
-    /// Пункты отбора «Рз» (решение пользователя, 12.09.2026): Все, Свободно, Зарезервировано.
+    /// Пункты отбора «Рз» (решения пользователя, 12.09.2026 и 01.10.2026): Все, Свободно, Зарезервировано
+    /// обязательством («О»), необязательством («Н»), Зарезервировано (любым основанием).
     /// Значок тот же, что в столбце, — звёздочка: пустая у свободного, закрашенная у резерва.
     /// </summary>
-    public IReadOnlyList<IconChoice> ReserveChoices { get; } = new List<IconChoice>
-    {
-        new(null, "Все", 3),
-        new(false, "Свободно", 3),
-        new(true, "Зарезервировано", 3)
-    };
+    public IReadOnlyList<ReserveChoice> ReserveChoices { get; } = ReserveChoice.All(withText: true);
 
     // ==================== Отбор «Пл»: ПЯТЬ СОСТОЯНИЙ ====================
     //
@@ -485,15 +639,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// <summary>Отбор «Пл»: только ФАКТИЧЕСКИЕ объекты (значок фактического).</summary>
     public const int PlannedActual = 0;
 
-    /// <summary>Отбор «Пл»: ВСЕ ПЛАНОВЫЕ — и обязательства, и нет (окружность с вопросом:
-    /// общий знак планирования).</summary>
+    /// <summary>Отбор «Пл»: все плановые — перечёркнутый красным значок фактического.</summary>
     public const int PlannedAny = 1;
 
     /// <summary>Отбор «Пл»: только ОБЯЗАТЕЛЬСТВА (закрашенный круг с вопросом).</summary>
     public const int PlannedObligation = 2;
 
-    /// <summary>Отбор «Пл»: НЕ ОБЯЗАТЕЛЬСТВА — фактические плюс плановые без контрагента
-    /// (перечёркнутый значок обязательства).</summary>
+    /// <summary>Отбор «Пл»: плановые без контрагента (окружность с вопросом).</summary>
     public const int PlannedNotObligation = 3;
 
     /// <summary>
@@ -511,6 +663,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     public const int PlannedNotOverdue = 5;
 
+    /// <summary>
+    /// Отбор «Пл»: ПОЛОЖИТЕЛЬНЫЕ — объекты без отрицательных величин (кружок с плюсом; решение
+    /// пользователя, 03.10.2026). Знак — по всем измерителям (Measures.NoNegativeSql).
+    /// </summary>
+    public const int PlannedPositive = 6;
+
+    /// <summary>Отбор «Пл»: ОТРИЦАТЕЛЬНЫЕ — хотя бы одна величина меньше нуля (кружок с минусом;
+    /// обязанность отдать и необязательство).</summary>
+    public const int PlannedNegative = 7;
+
     /// <summary>Пункт отбора «Пл»: пусто (не отбирать) либо один из кодов выше.</summary>
     public sealed record PlannedChoice(int? Value, string Text = "");
 
@@ -523,9 +685,11 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         new(PlannedActual, "Фактический"),
         new(PlannedAny, "Плановый"),
         new(PlannedObligation, "Обязательство"),
-        new(PlannedNotObligation, "Не обязательство"),
+        new(PlannedNotObligation, "Пл. необязательство"),
         new(PlannedOverdue, "Просроченное"),
-        new(PlannedNotOverdue, "Не просроченное")
+        new(PlannedNotOverdue, "Не просроченное"),
+        new(PlannedPositive, "Положительный"),
+        new(PlannedNegative, "Отрицательный")
     };
 
     /// <summary>
@@ -538,17 +702,83 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// <summary>Код отбора «кроме денег» (не денежный: штучный ИЛИ весовой). Отдельное
     /// значение сверх 0/1/2 — операции, которым деньги запрещены, выставляют его
     /// заблокированным критерием (перечёркнутая монета), как прочие обязательные отборы.</summary>
-    public const int ObjectTypeExceptMoney = 3;
+    public const int ObjectTypeExceptMoney = AL.Data.Measures.ExceptMoneyCode;
 
-    /// <summary>Пункты отбора по типу: пусто (не отбирать), штучный, весовой, денежный, кроме денег.</summary>
-    public IReadOnlyList<ObjectTypeChoice> ObjectTypeChoices { get; } = new List<ObjectTypeChoice>
+    /// <summary>Пункты отбора по типу: пусто (не отбирать), измерители по перечню (штучный, весовой, денежный, объёмный, протяжённый, плоский), кроме денег.</summary>
+    public IReadOnlyList<ObjectTypeChoice> ObjectTypeChoices { get; } =
+        new[] { new ObjectTypeChoice(null, "Все") }   // пусто = не отбирать
+            .Concat(AL.Data.Measures.All.Select(m => new ObjectTypeChoice(m.Code, ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, m.Format))))
+            .Append(new ObjectTypeChoice(AL.Data.Measures.AbstractCode, ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, AL.Data.ObjectTraits.AbstractFormat)))   // абстрактный (04.10.2026)
+            .Append(new ObjectTypeChoice(AL.Data.Measures.SubjectCode, ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, AL.Data.ObjectTraits.SubjectFormat)))   // субъектный (05.10.2026)
+            .Concat(ExceptChoices())
+            .ToList();
+
+    /// <summary>
+    /// Пункты «Кроме …» (сочетания из правил действий, 09.10.2026 – чтобы навязанный отбор показался своим значком) – В ПОРЯДКЕ
+    /// ПОЛЬЗОВАТЕЛЯ (11.10.2026): по одному формату, затем пары с субъектным, пара абстрактный–денежный, все три.
+    /// </summary>
+    public static IEnumerable<ObjectTypeChoice> ExceptChoices() => new[]
     {
-        new(null, "Все"),                          // пусто = не отбирать
-        new(0, "Штучный"),
-        new(1, "Весовой"),
-        new(2, "Денежный"),
-        new(ObjectTypeExceptMoney, "Кроме денежных")
+        new ObjectTypeChoice(ObjectTypeExceptMoney, "Кроме денежных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptAbstractCode, "Кроме абстрактных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptSubjectCode, "Кроме субъектных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptSubjectMoneyCode, "Кроме субъектных и денежных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptSubjectAbstractCode, "Кроме субъектных и абстрактных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptAbstractMoneyCode, "Кроме абстрактных и денежных"),
+        new ObjectTypeChoice(AL.Data.Measures.ExceptSubjectAbstractMoneyCode, "Кроме денежных, абстрактных и субъектных"),
     };
+
+    public const int PresenceAll = 0;
+    public const int PresenceCurrent = 1;
+    public const int PresenceDeparted = 2;
+
+    public bool ShowsPresenceFilter => Host is ObjectChooserViewModel || GetType() == typeof(CurrentObjectsViewModel);
+    public sealed record PresenceChoice(int Value, string Text);
+    public IReadOnlyList<PresenceChoice> PresenceChoices { get; } = new[]
+    {
+        new PresenceChoice(PresenceAll, "Все"),
+        new PresenceChoice(PresenceCurrent, "Текущие"),
+        new PresenceChoice(PresenceDeparted, "Выбывшие"),
+    };
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PresenceFilterChanged))]
+    [NotifyPropertyChangedFor(nameof(DepartureColumnShown))]
+    [NotifyPropertyChangedFor(nameof(ShowsOperatorFilter))]
+    private int _filterPresence = PresenceCurrent;
+
+    public bool PresenceFilterChanged => FilterPresence != PresenceCurrent;
+
+    partial void OnFilterPresenceChanged(int value)
+    {
+        if (_suppressReload) return;
+        _automaticPlannedMoment = false;
+        _suppressReload = true;
+        try
+        {
+            if (value is PresenceAll or PresenceDeparted)
+            {
+                _defaultShown ??= AppClock.Now;
+                FilterDate = AppClock.FarFuture.Date;
+                FilterTime = "00:00";
+                _filterUserChanged = true;
+            }
+            else if (value == PresenceCurrent)
+            {
+                var moment = AppClock.Now;
+                _defaultShown = moment;
+                FilterDate = moment.Date;
+                FilterTime = moment.ToString("HH:mm");
+                _filterUserChanged = true;
+            }
+        }
+        finally { _suppressReload = false; }
+        OnPropertyChanged(nameof(DateFilterChanged));
+        Load();
+    }
+
+    [RelayCommand]
+    private void ResetPresenceToDefault() => FilterPresence = PresenceCurrent;
 
     // ==================== Отбор по значкам ====================
     //
@@ -565,9 +795,9 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     [ObservableProperty]
     private int? _filterPlanned;
 
-    /// <summary>Отбор «Рз»: null — все, false — свободные, true — зарезервированные.</summary>
+    /// <summary>Отбор «Рз»: код ObjectReserve.Filter… (null – все; «О»/«Н» – с 01.10.2026).</summary>
     [ObservableProperty]
-    private bool? _filterReserve;
+    private int? _filterReserve;
 
     partial void OnFilterCompositeChanged(bool? value)
     {
@@ -585,7 +815,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         }
     }
 
-    partial void OnFilterReserveChanged(bool? value)
+    partial void OnFilterReserveChanged(int? value)
     {
         if (!_suppressReload)
         {
@@ -595,12 +825,36 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     partial void OnFilterPlannedChanged(int? value)
     {
-        if (!_suppressReload)
+        if (_suppressReload)
         {
-            Load();
+            return;
         }
-    }
 
+        // Только пользовательский выбор: навязанные отборы и сбросы устанавливаются под SuppressReload.
+        _automaticPlannedMoment = value is PlannedAny or PlannedObligation or PlannedNotObligation;
+        if (value is null or PlannedActual or PlannedAny or PlannedObligation or PlannedNotObligation)
+        {
+            var now = AppClock.Now;
+            var moment = _automaticPlannedMoment ? AppClock.FarFuture : now;
+            _suppressReload = true;
+            try
+            {
+                _defaultShown = now;
+                FilterDate = moment.Date;
+                FilterTime = moment.ToString("HH:mm");
+                // Не даём Load вернуть дату к умолчанию исходного списка («Плановые»/«Все объекты»).
+                _filterUserChanged = true;
+            }
+            finally
+            {
+                _suppressReload = false;
+            }
+            OnPropertyChanged(nameof(DateFilterChanged));
+        }
+        // Остальные значения сохраняют ранее выбранный момент и при следующем чтении списка.
+        _filterUserChanged = true;
+        Load();
+    }
     /// <summary>
     /// ⚠️ В «ТЕКУЩИХ ОБЪЕКТАХ» ОТБОР СВОБОДЕН (решение пользователя). Отдельного окна
     /// «Объекты в ожидании» больше нет: зарезервированная вещь никуда не делась — она стои́т на
@@ -673,12 +927,15 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     }
 
     /// <summary>SQL-условие отбора по количеству (пусто — не отбирать).</summary>
-    protected virtual string QuantityFilterWhere() => FilterQuantity switch
+    protected virtual string QuantityFilterWhere() => (_probe is null ? FilterQuantity : LockedQuantity) switch
     {
         // «≤ 1»: количество ≤ 1 или не задано (0 приравнивается к 1). Так «Разрезать»/«Расплавить»
         // принимают и весовые/денежные объекты (у них количество 0), и штучные в количестве 1.
         // «< 0»: ТОЛЬКО ОТРИЦАТЕЛЬНОЕ — пустое количество (NULL) сюда не идёт: «не задано» и
         // «меньше нуля» — разные вещи.
+        // «К» – ТОЛЬКО КОЛИЧЕСТВО (решение пользователя, 03.10.2026): у весовых, денежных, объёмных, протяжённых и
+        // плоских его нет – для отбора это 0. Недопустимый объект (например, отрицательный нештучный) отлавливается
+        // при переходе в следующее окно (RejectNegativeSelection, знак – по всем измерителям), а не отбором.
         "<0" => " AND o.[Количество] < 0",
         // «≥ 0»: не отрицательное. Пустое количество — тоже «не отрицательное»: так в списке
         // остаются весовые и денежные объекты (у них количество 0 или пусто).
@@ -694,13 +951,131 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         _ => string.Empty
     };
 
-    /// <summary>SQL-условие «строка — денежный объект» (номинал > 0, без количества и массы).</summary>
-    // НОМИНАЛ СВЕРЯЕМ С НУЛЁМ НА НЕРАВЕНСТВО: у обязательства (планового выбытия) он
-    // отрицательный, а объект от этого денежным быть не перестаёт. С «> 0» отбор SQL
-    // и проверки в коде (IsMoneyRow, IsMoneyInfo) расходились на отрицательных деньгах.
-    protected const string MoneyRowSql =
-        "(o.[Сумма] <> 0 AND (o.[Количество] IS NULL OR o.[Количество] = 0) " +
-        "AND (o.[Масса] IS NULL OR o.[Масса] = 0))";
+    // ==================== Отбор по статье ====================
+    //
+    // ОТБОР «Ст» (решения пользователя, 16.10.2026) – поле «Статья» объекта (ObjectArticle), после «К», значками. Условие запроса
+    // (прежде статья вычислялась после чтения – отбор был долгим). Операции его не навязывают; проба правого меню его не учитывает.
+
+    /// <summary>Пункт отбора «Ст»: код статьи (пусто – все) и подпись.</summary>
+    public sealed record ArticleChoice(int? Value, string Text);
+
+    /// <summary>Пункты отбора: «Все», далее статьи в порядке показа и «Все предметы» (ObjectArticle.FilterOrder).</summary>
+    public IReadOnlyList<ArticleChoice> ArticleChoices { get; } =
+        new[] { new ArticleChoice(null, "Все") }
+            .Concat(AL.Data.ObjectArticle.FilterOrder.Select(c => new ArticleChoice(c, AL.Data.ObjectArticle.WordOf(c)))).ToList();
+
+    [ObservableProperty]
+    private int? _filterArticle;
+
+    partial void OnFilterArticleChanged(int? value)
+    {
+        if (!_suppressReload)
+        {
+            Load();
+        }
+    }
+
+    /// <summary>
+    /// «Ст» ПО УМОЛЧАНИЮ ДЕЙСТВИЯ (решение пользователя, 16.10.2026): ставится при каждом выборе действия в «1. Объекты» («Сбросить все фильтры» –
+    /// «Все»), но не запирается – пользователь меняет его свободно. null – «Все». «Выполнить работу» – «Орудия труда», «Потребить» –
+    /// «Предметы труда».
+    /// </summary>
+    protected virtual int? DefaultArticle => null;
+
+    /// <summary>Поставить «Ст» по умолчанию действия (без перечитывания – его делает открытие окна).</summary>
+    public void ApplyDefaultArticle()
+    {
+        var was = _suppressReload;
+        _suppressReload = true;
+        try
+        {
+            FilterArticle = DefaultArticle;
+        }
+        finally
+        {
+            _suppressReload = was;
+        }
+    }
+
+    /// <summary>Отбор «Ст» всегда свободен (операции его не навязывают).</summary>
+    public bool ArticleFilterEnabled => true;
+
+    public string ArticleFilterTip => Tip(true, "статья баланса", "Все");
+
+    /// <summary>SQL-условие отбора «Ст» (пусто – не отбирать; проба правого меню его не учитывает).</summary>
+    protected string ArticleFilterWhere()
+        => _probe is null && FilterArticle is int code ? " AND " + AL.Data.ObjectArticle.WhereSql(code) : string.Empty;
+
+    // ==================== Отбор «Оператор» (регистрация, решения пользователя, 24.10.2026) ====================
+    //
+    // Только в «Все объекты» (ShowsOperatorFilter), справа от даты в верхней строке: объекты, записанные выбранным оператором.
+
+    /// <summary>Пункт отбора «Оператор», означающий «все» – пустой, как в прочих отборах (решение пользователя, 24.10.2026).</summary>
+    public const string AllOperators = "";
+
+    /// <summary>Отбор по оператору доступен при Тв=«Все».</summary>
+    public bool ShowsOperatorFilter => FilterPresence == PresenceAll;
+
+    /// <summary>Пункты отбора: пустой (все) и зарегистрированные логины (перечитываются при каждом построении списка).</summary>
+    [ObservableProperty]
+    private IReadOnlyList<string> _operatorChoices = new[] { AllOperators };
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OperatorFilterChanged))]
+    private string _filterOperator = AllOperators;
+
+    partial void OnFilterOperatorChanged(string value)
+    {
+        // Смена списка пунктов на миг снимает выбор (null) – это не выбор пользователя.
+        if (value is null)
+        {
+            var was = _suppressReload;
+            _suppressReload = true;
+            FilterOperator = AllOperators;
+            _suppressReload = was;
+            return;
+        }
+
+        if (!_suppressReload)
+        {
+            Load();
+        }
+    }
+
+    /// <summary>Отбор задан (жёлтая рамка, как у прочих отборов).</summary>
+    public bool OperatorFilterChanged => !string.Equals(FilterOperator, AllOperators, StringComparison.Ordinal);
+
+    /// <summary>SQL-условие отбора «Оператор» (проба правого меню его не учитывает).</summary>
+    private string OperatorFilterWhere(List<object?> args)
+    {
+        if (!ShowsOperatorFilter || _probe is not null)
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var operators = Repo.GetOperators();
+            var logins = operators.Select(o => o.Login).ToList();
+            var choices = new[] { AllOperators }.Concat(logins).ToList();
+            if (!choices.SequenceEqual(OperatorChoices))
+            {
+                OperatorChoices = choices;
+            }
+
+            if (operators.FirstOrDefault(o => string.Equals(o.Login, FilterOperator, StringComparison.CurrentCultureIgnoreCase)) is { } op)
+            {
+                args.Add(op.Id);
+                return $" AND o.[{AL.Data.Operators.Column}] = ?";
+            }
+        }
+        catch (Exception ex)
+        {
+            AL.Services.DebugLog.Write($"отбор «Оператор»: {ex.Message}");
+        }
+
+        return string.Empty;
+    }
 
     // ==================== Обязательные (заблокированные) отборы операции ====================
     //
@@ -727,16 +1102,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public int? LockedPlannedKind => LockedPlanned;
 
     /// <summary>
-    /// ПОДХОДИТ ЛИ ОБЪЕКТ ПОД ОТБОР «Пл». Одно правило на все места: SQL-отбор, проверку строки
-    /// и проверку перетаскиваемого узла — чтобы список, бросок и запись не расходились.
+    /// Подходит ли объект под отбор «Пл». Ограничение операции, в отличие от пользовательского
+    /// фильтра плановых необязательств, допускает также фактические объекты.
     /// </summary>
-    public static bool PlannedChoiceAccepts(int? choice, bool planned, bool obligation) => choice switch
+    public static bool PlannedChoiceAccepts(int? choice, bool planned, bool obligation, bool operationRestriction = false) => choice switch
     {
         null => true,
         PlannedActual => !planned,
         PlannedAny => planned,
         PlannedObligation => planned && obligation,
-        PlannedNotObligation => !planned || !obligation,
+        PlannedNotObligation => operationRestriction ? !planned || !obligation : planned && !obligation,
         // «Просроченное»/«Не просроченное» операции не навязывают: это отбор ПОЛЬЗОВАТЕЛЯ, а
         // просрочка здесь неизвестна (срока в этих данных нет). Для навязанных отборов правило
         // и не спрашивают — см. LockedPlanned.
@@ -764,7 +1139,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// Обязательный отбор «Рз» (null — свободный). Резерв ничего не запрещает (решение
     /// пользователя): операции его не навязывают, но правило общее с прочими отборами.
     /// </summary>
-    protected virtual bool? LockedReserve => null;
+    protected virtual int? LockedReserve => null;
 
     /// <summary>
     /// Обязательный отбор по типу объекта (null — свободный). По умолчанию выводится из
@@ -773,7 +1148,14 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// невидимого условия SQL. Так запрет денег единообразен с остальными обязательными
     /// отборами (составной/сложный/плановый/количество) на панели.
     /// </summary>
-    protected virtual int? LockedObjectType => AllowsMoney ? null : ObjectTypeExceptMoney;
+    protected virtual int? LockedObjectType => IsPlainList
+        ? (AllowsMoney ? null : ObjectTypeExceptMoney)
+        // ОКНО ДЕЙСТВИЯ (решение пользователя, 09.10.2026): чего действие не принимает – денег, абстрактных, субъектных (людей), –
+        // того в его списке и нет; прежде «Я сам» стоял в списке «Взять в долг» и брался образцом.
+        : AL.Data.Measures.ExceptCode(!AllowsMoney, !AllowsAbstract, !AllowsSubjective);
+
+    /// <summary>Общий список объектов без ограничений конкретного действия.</summary>
+    private bool IsPlainList => GetType() == typeof(CurrentObjectsViewModel);
 
     /// <summary>
     /// Допускает ли операция ДЕНЕЖНЫЕ объекты (правила г/д). По умолчанию да. Операции,
@@ -784,17 +1166,52 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     protected virtual bool AllowsMoney => true;
 
-    /// <summary>Фильтр «Составной» доступен пользователю (не навязан операцией).</summary>
-    public bool CompositeFilterEnabled => LockedComposite is null;
+    protected override bool DeferHiddenFormFields => true;
 
-    public bool ComplexFilterEnabled => LockedComplex is null;
+    // В «Объектах» фильтры действий свободны; ограничения операции остаются в проверках выбранных объектов.
+    private bool HasFreeObjectFilters => Host is ObjectChooserViewModel host
+        && (!IsPlainList || host.ObjectMenu is { Chosen.Kind: not ObjectMenuKind.List });
+
+    internal void RefreshObjectFilterAvailability(bool releaseForcedFilters = false)
+    {
+        var before = (FilterComposite, FilterComplex, FilterPlanned, FilterReserve, FilterQuantity, FilterObjectType);
+        var was = _suppressReload;
+        _suppressReload = true;
+        if (releaseForcedFilters && HasFreeObjectFilters)
+        {
+            // При выходе из отчёта снимаем его навязанные значения, сохраняя пользовательские отборы.
+            if (LockedComposite is not null && FilterComposite == LockedComposite) FilterComposite = null;
+            if (LockedComplex is not null && FilterComplex == LockedComplex) FilterComplex = null;
+            if (LockedPlanned is not null && FilterPlanned == LockedPlanned) FilterPlanned = null;
+            if (LockedReserve is not null && FilterReserve == LockedReserve) FilterReserve = null;
+            if (LockedQuantity is not null && FilterQuantity == LockedQuantity) FilterQuantity = null;
+            if (LockedObjectType is not null && FilterObjectType == LockedObjectType) FilterObjectType = null;
+        }
+        ApplyLockedFilters();
+        _suppressReload = was;
+        foreach (var property in new[]
+                 {
+                     nameof(CompositeFilterEnabled), nameof(ComplexFilterEnabled), nameof(ReserveFilterEnabled),
+                     nameof(PlannedFilterEnabled), nameof(QuantityFilterEnabled), nameof(ObjectTypeFilterEnabled),
+                     nameof(CompositeFilterTip), nameof(ComplexFilterTip), nameof(ReserveFilterTip), nameof(PlannedFilterTip),
+                     nameof(ObjectTypeFilterTip), nameof(QuantityFilterTip),
+                 })
+        {
+            OnPropertyChanged(property);
+        }
+        var after = (FilterComposite, FilterComplex, FilterPlanned, FilterReserve, FilterQuantity, FilterObjectType);
+        if (!was && before != after) Load();
+    }
+    public bool CompositeFilterEnabled => HasFreeObjectFilters || LockedComposite is null;
+
+    public bool ComplexFilterEnabled => HasFreeObjectFilters || LockedComplex is null;
 
     /// <summary>Фильтр «Рз» доступен пользователю (не навязан операцией).</summary>
-    public bool ReserveFilterEnabled => LockedReserve is null;
+    public bool ReserveFilterEnabled => HasFreeObjectFilters || LockedReserve is null;
 
-    public bool PlannedFilterEnabled => LockedPlanned is null;
+    public bool PlannedFilterEnabled => HasFreeObjectFilters || LockedPlanned is null;
 
-    public bool QuantityFilterEnabled => LockedQuantity is null;
+    public bool QuantityFilterEnabled => HasFreeObjectFilters || LockedQuantity is null;
 
     // ==================== Подсказки отборов ====================
     //
@@ -825,20 +1242,20 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             ChoiceText(ComplexChoices, LockedComplex));
 
     public string ReserveFilterTip
-        => Tip(ReserveFilterEnabled, "свободные, зарезервированные",
-            ChoiceText(ReserveChoices, LockedReserve));
+        => Tip(ReserveFilterEnabled, "свободные, зарезервированные обязательством, необязательством, любым основанием",
+            ReserveChoices.FirstOrDefault(c => c.Value == LockedReserve)?.Text ?? "Все");
 
     public string PlannedFilterTip
         => Tip(PlannedFilterEnabled,
-            "фактические, плановые, обязательства, не обязательства, просроченные, не просроченные",
+            "фактические, плановые",
             PlannedChoices.FirstOrDefault(c => c.Value == LockedPlanned)?.Text ?? "Все");
 
     public string ObjectTypeFilterTip
-        => Tip(ObjectTypeFilterEnabled, "штучный, весовой, денежный, кроме денежных",
+        => Tip(ObjectTypeFilterEnabled, AL.Data.ObjectTraits.FormatWordsList,
             ObjectTypeChoices.FirstOrDefault(c => c.Value == LockedObjectType)?.Text ?? "Все");
 
     public string QuantityFilterTip
-        => Tip(QuantityFilterEnabled, "количество: < 0, ≥ 0, > 0, = 1, 0…1, ≤ 1, > 1",
+        => Tip(QuantityFilterEnabled, "количество",
             LockedQuantity switch
             {
                 "<0" => "количество < 0",
@@ -852,11 +1269,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             });
 
     /// <summary>Фильтр по типу объекта доступен пользователю (не навязан операцией).</summary>
-    public bool ObjectTypeFilterEnabled => LockedObjectType is null;
+    public bool ObjectTypeFilterEnabled => HasFreeObjectFilters || LockedObjectType is null;
 
     /// <summary>Выставить обязательные (заблокированные) отборы, не трогая свободные.</summary>
     private void ApplyLockedFilters()
     {
+        if (HasFreeObjectFilters) return;
+
         if (LockedComposite is { } lc)
         {
             FilterComposite = lc;
@@ -896,25 +1315,57 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     protected override void ClearFilters()
     {
         _suppressReload = true;
-        // Свободные отборы сбрасываем, обязательные (навязанные операцией) — оставляем на
-        // их значении: Locked* даёт null для свободных (обнулит) и заданное для обязательных.
-        FilterComposite = LockedComposite;
-        FilterComplex = LockedComplex;
-        FilterPlanned = LockedPlanned;
-        FilterReserve = LockedReserve;
-        FilterQuantity = LockedQuantity;
-        FilterObjectType = LockedObjectType;
-        ResetDateFilter();
-        _filterUserChanged = false;
-        _suppressReload = false;
+        try { ResetObjectFilters(); }
+        finally { _suppressReload = false; }
         Load();
     }
 
-    /// <summary>Сбросить дату-время фильтра к умолчанию. Обычные окна — «сейчас»; «Все объекты»
-    /// переопределяют на полный диапазон 0001–3000 (иначе после сброса остались бы лишь текущие).</summary>
+    /// <summary>Общий список с Тв=«Все»; при переходе выделить указанный объект, включая плановый и выбывший.</summary>
+    public bool ShowAllObjects(int? objectId = null)
+    {
+        if (FirstActivation()) RestoreFormMode();
+        _suppressReload = true;
+        try
+        {
+            ResetObjectFilters();
+            SearchText = string.Empty;
+            FilterPresence = PresenceAll;
+            FilterDate = AppClock.FarFuture.Date;
+            FilterTime = "00:00";
+            _filterUserChanged = true;
+        }
+        finally { _suppressReload = false; }
+        OnPropertyChanged(nameof(DateFilterChanged));
+        if (objectId is int id) return RequestFocus(id);
+        Load();
+        return true;
+    }
+
+    private void ResetObjectFilters()
+    {
+        _automaticPlannedMoment = false;
+        Host?.ClearSubject();
+        // Свободные отборы сбрасываем, обязательные (навязанные операцией) — оставляем на
+        // их значении: Locked* даёт null для свободных (обнулит) и заданное для обязательных.
+        FilterComposite = HasFreeObjectFilters ? null : LockedComposite;
+        FilterComplex = HasFreeObjectFilters ? null : LockedComplex;
+        FilterPlanned = HasFreeObjectFilters ? null : LockedPlanned;
+        FilterReserve = HasFreeObjectFilters ? null : LockedReserve;
+        FilterQuantity = HasFreeObjectFilters ? null : LockedQuantity;
+        FilterPresence = PresenceCurrent;
+        FilterArticle = null;   // сброс – «Все», и у действий с умолчанием (решение пользователя, 16.10.2026)
+        FilterOperator = AllOperators;   // «Все объекты» (24.10.2026)
+        FilterSubjectLink = null;
+        FilterObjectType = HasFreeObjectFilters ? null : LockedObjectType;
+        ResetDateFilter();
+        _filterUserChanged = false;
+    }
+
+    /// <summary>Сбросить дату-время фильтра к умолчанию окна.</summary>
     protected virtual void ResetDateFilter()
     {
         var moment = DefaultFilterMoment;
+        _defaultShown = moment;
         FilterDate = moment.Date;
         FilterTime = moment.ToString("HH:mm");
     }
@@ -926,12 +1377,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
         // СОСТАВНОСТЬ И ВЕЩЕСТВЕННОСТЬ — ПО ЭТАЛОНУ названия (снятие чтений из «Объектов»,
         // 11.09.2026): so — «Справочник объектов», он соединён во всех запросах списков.
-        if (FilterComposite is { } composite)
+        if ((_probe is null ? FilterComposite : LockedComposite) is { } composite)
         {
             parts.Add(AL.Data.ObjectTraits.CompositeWhere("so", composite));
         }
 
-        if (FilterComplex is { } complex)
+        if ((_probe is null ? FilterComplex : LockedComplex) is { } complex)
         {
             parts.Add(AL.Data.ObjectTraits.ComplexWhere("so", complex));
         }
@@ -939,12 +1390,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // РЕЗЕРВ (решение пользователя, 12.09.2026): ключ второй половины в поле
         // «Зарезервировано»; пусто или 0 — свободен (см. ObjectReserve).
         // Резервирование выключено — отбор не применяется, даже если остался выбранным.
-        if (ReserveEnabled && AL.Data.ObjectReserve.Where(FilterReserve, "o") is { } reserveWhere)
+        if (ReserveEnabled && AL.Data.ObjectReserve.Where(_probe is null ? FilterReserve : LockedReserve, "o") is { } reserveWhere)
         {
             parts.Add(reserveWhere);
         }
 
-        if (FilterPlanned is { } planned)
+        if ((_probe is null ? FilterPlanned : LockedPlanned) is { } planned)
         {
             // ОБЯЗАТЕЛЬСТВО = плановый объект С КОНТРАГЕНТОМ. Пустой контрагент в базе бывает
             // и как NULL, и как 0 (старые записи), поэтому проверяем оба вида.
@@ -957,12 +1408,17 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                 PlannedActual => notFuture,
                 PlannedAny => isFuture,
                 PlannedObligation => $"({isFuture} AND {hasContra})",
-                PlannedNotObligation => $"({notFuture} OR {noContra})",
+                PlannedNotObligation => _probe is not null || (!HasFreeObjectFilters && LockedPlanned == PlannedNotObligation)
+                    ? $"({notFuture} OR {noContra})" // Ограничение операции допускает также фактические объекты.
+                    : $"({isFuture} AND {noContra})",
                 // ПРОСРОЧЕННЫЕ отбираются НЕ ЗАПРОСОМ (решение пользователя, 16.09.2026):
                 // просрочка считается от текущего момента, и считает её общий расчёт значка
                 // «Пл» (AddFutureStatus). Здесь лишь сужаем выборку до плановых, а сам отбор
                 // делает ApplyOverdueFilter — так список и значок не разойдутся.
                 PlannedOverdue => isFuture,
+                // ЗНАК (решение пользователя, 03.10.2026): по всем измерителям.
+                PlannedPositive => AL.Data.Measures.NoNegativeSql("o"),
+                PlannedNegative => AL.Data.Measures.AnyNegativeSql("o"),
                 _ => "True",
             });
         }
@@ -976,31 +1432,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // отрицательным числом («Сахар, масса −50»), и отбор по «больше нуля» такие строки
         // терял: значок весов на экране стои́т, а отбор «весовой» их не показывает — зато
         // показывает отбор «штучный» (там их подбирал catch-all «все поля пусты»).
-        if (FilterObjectType is { } objType)
+        if ((_probe is null ? FilterObjectType : LockedObjectType) is { } objType)
         {
-            const string qNon = "(o.[Количество] IS NULL OR o.[Количество] = 0)";
-            const string mNon = "(o.[Масса] IS NULL OR o.[Масса] = 0)";
-            const string sNon = "(o.[Сумма] IS NULL OR o.[Сумма] = 0)";
-            parts.Add(objType switch
-            {
-                // штучный: количество ≠ 0 ЛИБО все числовые поля пусты (тип по умолчанию —
-                // тот же catch-all, что рисует значок; таких объектов вводить нельзя, но
-                // условие держит фильтр согласованным со значком на любых данных).
-                0 => $"((o.[Количество] IS NOT NULL AND o.[Количество] <> 0) OR ({qNon} AND {mNon} AND {sNon}))",
-                // весовой: без количества, масса ≠ 0 (номинал не важен — масса выше по приоритету).
-                1 => $"({qNon} AND o.[Масса] IS NOT NULL AND o.[Масса] <> 0)",
-                // денежный: без количества и массы, номинал ≠ 0.
-                2 => $"({qNon} AND {mNon} AND o.[Сумма] IS NOT NULL AND o.[Сумма] <> 0)",
-                // кроме денег (ObjectTypeExceptMoney): любой НЕ денежный. Ровно то условие,
-                // что прежде накладывалось невидимо для операций с AllowsMoney=false.
-                // КРОМЕ ДЕНЕГ. Пишем условие «сумма пуста ИЛИ равна нулю» ЯВНО, а не отрицанием:
-                // в Access сравнение с пустым полем даёт не «ложь», а «неизвестно», и отрицание
-                // такого условия строку не возвращает — объекты, у которых номинал не заполнен
-                // вовсе (а это все неденежные), выпадали из списка целиком.
-                _ => "((o.[Сумма] IS NULL OR o.[Сумма] = 0) "
-                     + "OR (o.[Количество] IS NOT NULL AND o.[Количество] <> 0) "
-                     + "OR (o.[Масса] IS NOT NULL AND o.[Масса] <> 0))"
-            });
+            // Измеритель — по коду (штучный: количество ≠ 0 ЛИБО все числовые поля пусты — тот же
+            // catch-all, что рисует значок; весовой: без количества, масса ≠ 0; и т. д. по перечню).
+            // Кроме денег (ObjectTypeExceptMoney): любой НЕ денежный — ровно то условие, что прежде
+            // накладывалось невидимо для операций с AllowsMoney=false (см. Measures.NotMoneyWhereSql).
+            // АБСТРАКТНЫЙ (код 6, решение пользователя, 04.10.2026) – по эталону названия; штучный – без него.
+            parts.Add(AL.Data.Measures.TypeFilterSql("o", objType) is { Length: > 0 } typeSql
+                ? typeSql
+                : AL.Data.Measures.NotMoneyWhereSql("o"));
         }
 
         // Запрет денег операциям с AllowsMoney=false теперь выражен ВИДИМЫМ заблокированным
@@ -1017,6 +1458,14 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     private DateTime FilterMoment()
     {
+        // Проба «виден ли объект» – на момент ПО УМОЛЧАНИЮ окна (не на текущем отборе, см. AcceptsRow и тест 74).
+        if (_probe is not null)
+        {
+            // С точностью до минуты, как поле отбора: дату с долями секунды Access в параметре не принимает («несоответствие типов»).
+            var d = DefaultFilterMoment;
+            return new DateTime(d.Year, d.Month, d.Day, d.Hour, d.Minute, 0);
+        }
+
         var date = (FilterDate ?? AppClock.Now).Date;
         return date + (ParseClockTime(FilterTime) ?? AppClock.Now.TimeOfDay);
     }
@@ -1028,11 +1477,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     protected virtual object? SubjectFilterId() => CurrentSubjectId();
 
     /// <summary>
-    /// КОНТРАГЕНТ ОКАЗАЛСЯ САМИМ ТЕКУЩИМ СУБЪЕКТОМ. Такое случается не при выборе (там текущий
-    /// субъект из списка исключён), а позже: контрагента, подставленного по памяти сеанса,
-    /// человек затем делает текущим субъектом. Окна передачи, обмена и одалживания спрашивают
-    /// об этом и забывают подстановку — иначе операция шла бы «сам с собой» и обрывалась
-    /// проверкой лишь при записи.
+    /// Выбранный субъект совпадает с текущим: разрешено потребление, остальные сделки запрещены.
     /// </summary>
     protected bool CounterpartyIsSelf(int counterpartyId)
         => counterpartyId != 0 && counterpartyId == (CurrentSubjectId() ?? 0);
@@ -1051,14 +1496,6 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         var found = Repo.FindId(CatalogSubjects, "Имя", AppState.CurrentSubjectName);
         return found is null or DBNull ? null : Convert.ToInt32(found);
     }
-
-    /// <summary>
-    /// Растягивать первый текстовый столбец на всю свободную ширину. На основных
-    /// экранах так удобнее, но в узких (детализация внутри окна) растянутый столбец
-    /// съедает место у остальных и прокрутка не появляется — там столбцы идут
-    /// по содержимому.
-    /// </summary>
-    public virtual bool StretchTextColumn => true;
 
     /// <summary>Показывать над таблицей строку «Контрагент:» (только в «Обменять»).</summary>
     public virtual bool ShowCounterpartyBar => false;
@@ -1085,8 +1522,18 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     public virtual bool ShowEmbeddedHeader => false;
 
+    /// <summary>
+    /// ДОПОЛНИТЕЛЬНАЯ ПАНЕЛЬ ПОД ЗАГОЛОВКОМ (решение пользователя, 01.10.2026): окно операции может
+    /// показать над списком свою модель – её вид задан шаблоном (напр. PeriodPicker – поле «Период»).
+    /// null – панели нет.
+    /// </summary>
+    public virtual object? TopExtra => null;
+
     /// <summary>Показывать кнопку «Назад» (выход из встроенного экрана).</summary>
     public virtual bool ShowBackButton => false;
+
+    /// <summary>Значки навигации и рисунков отдельной строкой над кнопками.</summary>
+    public virtual bool IconsAboveButtons => false;
 
     /// <summary>
     /// Выбор ровно одного объекта двойным щелчком или Enter, без нижней таблицы выбора
@@ -1102,6 +1549,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public bool ShowMergeButton => IsMergeable || PickSingle;
 
     /// <summary>
+    /// Одиночный выбор допускает и пустой выбор строки (<see cref="PickCurrent"/> зовёт действие без объекта) –
+    /// когда выбрано что-то иное, например изготовитель в «Выполненной работе» (решение пользователя, 03.10.2026).
+    /// </summary>
+    protected virtual bool PicksWithoutRow => false;
+
+    /// <summary>
     /// Выполнить действие над строкой под курсором (режим <see cref="PickSingle"/>).
     /// Возвращает true, если действие выполнено.
     /// </summary>
@@ -1113,6 +1566,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         }
 
         var row = SelectedRow;
+        if (row is null && PicksWithoutRow)
+        {
+            // Выбор без объекта осмыслен («Выполненная работа» – выбран один изготовитель).
+            return RunSelectionAction(System.Array.Empty<DataRowView>());
+        }
+
         if (row is null)
         {
             Dialog.ShowMessage("Выберите объект.");
@@ -1128,12 +1587,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // сообщений под часами не будет). См. тот же приём в CurrentObjectsView.OnMerge.
         UiBusy.UntilRendered();
 
-        if (!ConfirmReservedSelection(new[] { row }))
-        {
-            return false;
-        }
-
-        if (!RunSelectionAction(new[] { row }))
+        if (!RunSelectionActionAsked(new[] { row }))
         {
             return false;
         }
@@ -1210,8 +1664,10 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     }
 
     /// <summary>Дополнительные столбцы объекта в SELECT (после «Дата создания»). «Все объекты»
-    /// добавляют «Дата выбытия» (столбец «Выбыл»).</summary>
-    protected virtual string ExtraObjectColumns() => string.Empty;
+    /// добавляют «Дата выбытия» (столбец «Выбыл»). В ОКНЕ ВЫБОРА – У ВСЕХ ПУНКТОВ (решение пользователя, 09.10.2026): набор
+    /// столбцов один, и переход «Все объекты» ↔ прочие не перестраивает таблицу; виден он только у «Все объекты»
+    /// (DepartureColumnShown), у прочих пуст – выбывших они не показывают.</summary>
+    protected virtual string ExtraObjectColumns() => IsHosted || FilterPresence != PresenceCurrent ? ", o.[Дата выбытия]" : string.Empty;
 
     /// <summary>
     /// ДОБАВОЧНОЕ УСЛОВИЕ ОТБОРА окна (с ведущим « AND », псевдоним таблицы объектов — «o»).
@@ -1258,6 +1714,30 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     public virtual bool ShowDocumentButton => true;
 
+    /// <summary>Есть ли извещение у операции, создавшей выбранный объект.</summary>
+    public bool SelectedHasNotice
+    {
+        get
+        {
+            if (SelectedRow is not { } row || !row.Row.Table.Columns.Contains("ID")
+                || row["ID"] is null or DBNull)
+            {
+                return false;
+            }
+
+            try
+            {
+                var operation = Repo.FindCreatingOperationOf(Convert.ToInt32(row["ID"]));
+                var block = operation is { } op ? Repo.BlockOfOperation(op) : null;
+                return block is > 0 && Repo.FindDealByBlock(block.Value) is not null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>
     /// К ОПЕРАЦИИ, КОТОРОЙ СОЗДАН ВЫДЕЛЕННЫЙ ОБЪЕКТ (решение пользователя, 22.09.2026): страница
     /// «Операции», строка операции-создателя выделена синим. Путь тот же, что у перетаскивания
@@ -1292,9 +1772,9 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                 source.IsSelected = true;
             };
 
+        if (!operations.LocateByObject(objectId)) return;
         main.Navigate(operations);
         operations.IsSelected = true;
-        operations.LocateByObject(objectId);
     }
 
     /// <summary>
@@ -1325,12 +1805,25 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     protected bool ShowWorkTime => AppState.ShowWorkTime;
 
+
     /// <summary>
     /// Условие существования объекта в WHERE (с ведущим « AND »), плюс параметры в <paramref name="args"/>.
     /// По умолчанию: на момент (или «в наличии» без даты). «Все объекты» переопределяют на ДИАПАЗОН.
     /// </summary>
     protected virtual string ExistenceWhere(List<object?> args)
     {
+        if (ShowsPresenceFilter && _probe is null)
+        {
+            var moment = EndOfMinute(FilterMoment());
+            args.Add(moment);
+            var where = " AND o.[Дата создания] <= ?";
+            if (FilterPresence == PresenceAll) return where;
+            args.Add(moment);
+            return where + (FilterPresence == PresenceDeparted
+                ? " AND o.[Дата выбытия] IS NOT NULL AND o.[Дата выбытия] <= ?"
+                : " AND (o.[Дата выбытия] IS NULL OR o.[Дата выбытия] > ?)");
+        }
+
         if (FilterByDate)
         {
             // ГРАНИЦА — ПО КОНЕЦ УКАЗАННОЙ МИНУТЫ (замечено пользователем): отбор задаёт время с
@@ -1344,6 +1837,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             // всё решается одним условием по одной таблице: ни разбора истории, ни
             // списка `IN (...)`, которые прежде заметно замедляли открытие окон.
             args.Add(moment);
+
             args.Add(moment);
             return " AND o.[Дата создания] <= ? " +
                    "AND (o.[Дата выбытия] IS NULL OR o.[Дата выбытия] > ?)";
@@ -1354,6 +1848,8 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     protected override DataTable? BuildData()
     {
+        FollowNowIfDefault();
+
         // НАБОР ВАЛЮТ ПЕРЕЧИТЫВАЕМ НА КАЖДОЕ ПОСТРОЕНИЕ. Прежде он снимался заново только тогда,
         // когда валюту записали через напоминание «Денежный объект», а её можно задать и прямо в
         // допсправочнике «Валюта» — тогда экран до конца сеанса показывал объекту прежний тип
@@ -1379,9 +1875,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
         var catalogCols = Repo.GetColumnNames(CatalogObjects)
             .Where(c => !string.Equals(c, "ID", StringComparison.OrdinalIgnoreCase)
-                        && !AL.Data.PriceCatalog.IsService(c)
+                        && !AL.Data.PriceCatalog.IsHiddenInOperations(c)
                         && !hiddenCols.Contains(c))
             .ToList();
+
+        // ССЫЛКИ НА СУБЪЕКТОВ ВЕРХНЕГО УРОВНЯ (решение пользователя, 10.10.2026): столбец справочника пуст – связь у объекта; имя
+        // субъекта дописывается после чтения (AddSubjectLinkColumns).
+        var allLinkCols = Repo.GetObjectLinkFields();
+        RefreshSubjectLinkFilter();
+        var linkCols = allLinkCols.Where(c => !hiddenCols.Contains(c)).ToList();
+        catalogCols = catalogCols.Where(c => !linkCols.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
 
         var selectCols = string.Join(", ", catalogCols.Select(c => $"so.[{c}]"));
 
@@ -1394,7 +1897,26 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // поэтому отдельного невидимого условия больше нет — всё идёт через IconFilter/количество.
         where += IconFilter();
         where += QuantityFilterWhere();
+        where += ArticleFilterWhere();
+        where += OperatorFilterWhere(args);   // «Оператор» – только «Все объекты» (24.10.2026)
         where += ExtraWhere();
+
+        // МЕСТО ХРАНЕНИЯ (задание пользователя, 11.10.2026): в «1. Объекты» – только объекты открытого ярлыка. Проба «виден ли
+        // объект в окне» (правое меню) место не сверяет: действие примет объект и с другого ярлыка.
+        if (PlaceHost is { } placeHost && _probe is null)
+        {
+            HookPlaceHost(placeHost);
+            placeHost.UpdatePlaceTabs(Repo.MainStorageName, Repo.GetStoragePlaces());
+            Repo.StageDefaultPlace(placeHost.SelectedPlace);
+            where += $" AND {AL.Data.ObjectStorage.ValueSql("o", Repo.StorageColumn)} = ?";
+            args.Add(placeHost.SelectedPlace);
+        }
+
+        // Проба «виден ли объект в окне» (ShowsObjects) – только эти объекты.
+        if (_probe is { Count: > 0 } probeIds)
+        {
+            where += $" AND o.[ID] IN ({string.Join(",", probeIds)})";
+        }
 
         // «Контрагент» (имя субъекта) — крайним справа, только где включено (Плановые объекты,
         // Актуализировать). LEFT JOIN: у большинства объектов поле пустое. Псевдоним столбца —
@@ -1402,13 +1924,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // РАБОЧЕЕ ВРЕМЯ («Рв») — только когда показ включён в «Параметрах системы». Не
         // прячем готовый столбец, а вовсе его не запрашиваем: труд считают не в каждом
         // хозяйстве, и незачем тянуть из базы то, чего никто не увидит.
-        var workTimeCol = ShowWorkTime ? $", o.[{WorkTimeRule.Column}]" : string.Empty;
+        var workTimeCol = ShowWorkTime ? ", " + Labor.ColumnsSql("o") : string.Empty;   // Труд, Пв, Ов (14.10.2026)
 
         // ⚠️ ОТДЕЛЬНОГО СТОЛБЦА СРОКА НЕТ И НЕ НУЖНО (проверено пользователем): у планового
         // объекта «Дата создания» И ЕСТЬ срок, и показывает его «Поступил». Заведённое было
         // «Пл. выбытие» повторяло тот же столбец слово в слово.
-        var counterpartyCol = ShowCounterparty ? ", cp.[Имя] AS [Контрагент]" : string.Empty;
-        var counterpartyJoin = ShowCounterparty
+        // В ОКНЕ ВЫБОРА ДЕЙСТВИЯ «Контрагент» есть у всех действий (у ненужных – скрыт, см. CounterpartyColumnShown): набор
+        // столбцов один, и смена действия не перестраивает таблицу (решение пользователя, 07.10.2026).
+        var withCounterparty = ShowCounterparty || IsHosted;
+        var counterpartyCol = withCounterparty ? ", cp.[Имя] AS [Контрагент]" : string.Empty;
+        var counterpartyJoin = withCounterparty
             ? $" LEFT JOIN [{CatalogSubjects}] AS cp ON o.[Контрагент] = cp.[ID]"
             : string.Empty;
 
@@ -1426,19 +1951,65 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             // зарезервированного основания на «Добавить».
             $"o.[{AL.Data.ObjectReserve.Column}] AS [{AL.Data.ObjectReserve.RowKeyColumn}], " +
             $"o.[Дата создания]{ExtraObjectColumns()}, {selectCols}, " +
-            $"o.[Количество], o.[Масса], o.[Сумма]{workTimeCol}, o.[Контрагент] AS [{CounterpartyIdColumn}]{counterpartyCol} " +
+            $"{AL.Data.Measures.ColumnsSql("o")}{workTimeCol}, o.[Контрагент] AS [{CounterpartyIdColumn}]{counterpartyCol} " +
             $"FROM ([{TblObjects}] AS o INNER JOIN [{CatalogObjects}] AS so ON o.[Объект] = so.[ID]){counterpartyJoin} " +
             $"WHERE {where} " +
             // Новые записи сверху: единый порядок для всех таблиц приложения.
             $"ORDER BY o.[ID] DESC";
 
-        var dt = Repo.Query(sql, args.ToArray());
-        AddFutureStatus(dt);
-        ApplyOverdueFilter(dt);
-        AddReserveStatus(dt);
-        AddObjectTypeStatus(dt, CurrencyObjectNames);
-        ApplyCurrencyTypeFilter(dt);
-        return dt;
+        // Замер по шагам (09.10.2026, NavTiming): на 50 000 объектов чтение и обработка списка – 3,5 с.
+        DataTable dt;
+        using (AL.Services.NavTiming.Scope("  запрос списка"))
+        {
+            dt = Repo.Query(sql, args.ToArray());
+        }
+
+        // ДОПИСЫВАНИЕ СЛУЖЕБНЫХ ПОЛЕЙ – В РЕЖИМЕ ЗАГРУЗКИ ТАБЛИЦЫ (замер, 09.10.2026): без него каждая запись поля в каждой
+        // строке сопровождается событиями и проверками, на 50 000 строк – доли секунды на каждый столбец.
+        dt.BeginLoadData();
+        try
+        {
+            using (AL.Services.NavTiming.Scope("  статусы и отборы"))
+            {
+                using (AL.Services.NavTiming.Scope("    плановые")) { AddFutureStatus(dt); }
+                using (AL.Services.NavTiming.Scope("    просроченные")) { ApplyOverdueFilter(dt); }
+                using (AL.Services.NavTiming.Scope("    резерв")) { AddReserveStatus(dt); }
+                using (AL.Services.NavTiming.Scope("    формат")) { AddObjectTypeStatus(dt, CurrencyObjectNames); }
+                using (AL.Services.NavTiming.Scope("    валюта")) { ApplyCurrencyTypeFilter(dt); }
+            }
+
+            // О, Д, П без величин в списке при снятом показе – не выводятся (см. MeasureDisplay).
+            if (_probe is not null)
+            {
+                return dt;   // проба: нужны только строки, показа нет
+            }
+
+            AddSubjectLinkColumns(dt, linkCols, catalogCols);
+
+            // У объекта-субъекта пользовательских свойств нет – крестик (решение пользователя, 09.10.2026).
+            MarkSubjectProperties(dt, catalogCols);
+
+            using (AL.Services.NavTiming.Scope("  скрытые столбцы")) { AL.Services.MeasureDisplay.MarkHiddenColumns(dt); }
+            AL.Data.ServiceColumn.Mark(dt, AL.Data.WorkTimeRule.Column);   // Труд – расчётный, в таблицах объектов не выводится (16.10.2026)
+            // «ЧИСЛО + ЕД.» – ВО ВСЕХ СПИСКАХ ОБЪЕКТОВ (решение пользователя, 05.10.2026; галочка одна – в «Текущих объектах»,
+            // см. NumberUnitPreview).
+            using (AL.Services.NavTiming.Scope("  число и единица")) { PrepareNumberUnits(dt); }
+
+            return dt;
+        }
+        finally
+        {
+            dt.EndLoadData();
+        }
+    }
+
+    /// <summary>Столбцы «Число» и «Ед.» – при галочке «Число + Ед.» (общая для всех списков объектов).</summary>
+    protected void PrepareNumberUnits(DataTable? dt)
+    {
+        if (dt is not null && NumberUnitPreview.Enabled)
+        {
+            NumberUnitPreview.Prepare(dt, Repo, CatalogObjects);
+        }
     }
 
     /// <summary>
@@ -1491,22 +2062,29 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         ServiceColumn.Mark(dt, "ПлановыйСтатус");
 
         var now = AppClock.Now;
-        var hasDate = dt.Columns.Contains("Дата создания");
+        // Столбцы – объектами, а не по имени на каждой строке (замер на 50 000, 09.10.2026). Обязательство – то же правило,
+        // что IsObligationRow: плановый с контрагентом.
+        var planned = dt.Columns["Плановый"]!;
+        var statusCol = dt.Columns["ПлановыйСтатус"]!;
+        var date = dt.Columns["Дата создания"];
+        var counterparty = dt.Columns[CounterpartyIdColumn];
         foreach (DataRow r in dt.Rows)
         {
-            var isFuture = r["Плановый"] is bool b && b;
+            var isFuture = r[planned] is bool b && b;
             var status = 0;
             if (isFuture)
             {
-                var overdue = hasDate && r["Дата создания"] is DateTime d && d < now;
+                var overdue = date is not null && r[date] is DateTime d && d < now;
+                var obligation = counterparty is not null && r[counterparty] is not (null or DBNull)
+                    && Convert.ToInt32(r[counterparty]) != 0;
                 // Обязательство — 1/2, не обязательство — 3/4. Просроченность внутри пары
                 // одна и та же: срок прошёл, а объект не актуализирован.
-                status = IsObligationRow(r)
+                status = obligation
                     ? (overdue ? 2 : 1)
                     : (overdue ? 4 : 3);
             }
 
-            r["ПлановыйСтатус"] = status;
+            r[statusCol] = status;
         }
     }
 
@@ -1525,12 +2103,8 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
         ServiceColumn.Mark(dt, AL.Data.ObjectReserve.RowKeyColumn);
 
-        // Резервирование выключено — столбца «Резерв» нет: ни «Рз» в таблице, ни строки в форме
-        // (ключ остаётся служебным и невидимым).
-        if (!ReserveEnabled)
-        {
-            return;
-        }
+        // Параметр запрещает создание новых резервов, но не скрывает уже записанные:
+        // этот столбец нужен значкам таблицы, формы и иконок при любом значении параметра.
 
         if (!dt.Columns.Contains("Резерв"))
         {
@@ -1568,10 +2142,6 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             dt.Columns.Add("ТипОбъекта", typeof(int));
         }
 
-        var hasQty = dt.Columns.Contains("Количество");
-        var hasMass = dt.Columns.Contains("Масса");
-        var hasSum = dt.Columns.Contains("Сумма");
-
         // Объекты из допсправочника «Валюта» — принудительно денежные (независимо от чисел).
         var hasName = dt.Columns.Contains("Название");
         // СРАВНЕНИЕ — ПО НОРМАЛИЗОВАННОМУ ИМЕНИ, тем же правилом, что и в окнах операций
@@ -1584,28 +2154,50 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                 StringComparer.CurrentCultureIgnoreCase)
             : null;
 
+        // Столбцы – объектами, а не по имени на каждой строке (замер на 50 000, 09.10.2026); измерители – в порядке перечня,
+        // как у Amounts.FirstNonZero.
+        var measureColumns = AL.Data.Measures.All
+            .Select(m => (Measure: m, Column: dt.Columns[m.Column]))
+            .Where(x => x.Column is not null)
+            .ToList();
+        var typeColumn = dt.Columns["ТипОбъекта"]!;
+        var nameColumn = hasName ? dt.Columns["Название"] : null;
         foreach (DataRow r in dt.Rows)
         {
-            var qty = hasQty && r["Количество"] is not (null or DBNull) ? Convert.ToInt32(r["Количество"]) : 0;
-            var mass = hasMass && r["Масса"] is not (null or DBNull) ? Convert.ToDouble(r["Масса"]) : 0d;
-            var sum = hasSum && r["Сумма"] is not (null or DBNull) ? Convert.ToDecimal(r["Сумма"]) : 0m;
-
             // Тип определяется НЕНУЛЕВЫМ полем (а не «> 0»): у планового удаления величина
-            // отрицательная, но тип объекта тот же (штучный/весовой/денежный).
-            var type = qty != 0 ? 0 : mass != 0d ? 1 : sum != 0m ? 2 : 0;
+            // отрицательная, но тип объекта тот же (штучный/весовой/денежный). Первый ненулевой
+            // показатель в порядке перечня измерителей; пусто — штучный.
+            var type = AL.Data.Measures.Qty.Code;
+            foreach (var (measure, column) in measureColumns)
+            {
+                var v = r[column!];
+                if (v is not DBNull && Convert.ToDecimal(v) != 0m)
+                {
+                    type = measure.Code;
+                    break;
+                }
+            }
+
+            var name = nameColumn is null || r[nameColumn] is null or DBNull ? null : r[nameColumn].ToString();
 
             // «Валюта» перекрывает числовое правило: такой объект всегда денежный.
             if (currency is not null && hasName)
             {
-                var nm = AL.Data.TextNorm.Normalize(
-                    r["Название"] is null or DBNull ? string.Empty : r["Название"].ToString());
+                var nm = AL.Data.TextNorm.Normalize(name ?? string.Empty);
                 if (nm.Length > 0 && currency.Contains(nm))
                 {
                     type = 2;
                 }
             }
 
-            r["ТипОбъекта"] = type;
+            // АБСТРАКТНЫЙ (решение пользователя, 04.10.2026): величина в количестве, отличает его эталон названия.
+            // СУБЪЕКТНЫЙ (05.10.2026) – тем же порядком (код 7).
+            if (hasName)
+            {
+                type = AL.Services.AbstractNames.TypeCode(type, name);
+            }
+
+            r[typeColumn] = type;
         }
 
         // «Тип» — ПЕРВЫМ столбцом (по требованию): ставим ординал 0, тогда автогенерация
@@ -1615,6 +2207,95 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // Сам столбец служебный: в таблице по нему рисуется значок, а числом (1, 2) он не
         // показывается нигде — ни в форме, ни в выгруженном файле.
         ServiceColumn.Mark(dt, "ТипОбъекта");
+    }
+
+    /// <summary>
+    /// ПОЛЬЗОВАТЕЛЬСКИЕ СВОЙСТВА ОБЪЕКТА-СУБЪЕКТА – КРЕСТИКИ (решение пользователя, 09.10.2026): у людей свойств объекта нет,
+    /// и пустая ячейка читалась бы как «не задано»; крестик – как невозможные значения в отчётах. Формат – «ТипОбъекта»
+    /// (см. AddObjectTypeStatus), столбцы – текстовые столбцы справочника объектов, кроме служебных.
+    /// </summary>
+    /// <summary>
+    /// СТОЛБЦЫ ССЫЛОК НА СУБЪЕКТОВ (решение пользователя, 10.10.2026: «при добавлении в корень фигурирует в действиях и
+    /// появляется в Таблицах»): у каждого объекта – имя связанного субъекта (таблица «Связи с субъектами»). Столбцы встают за
+    /// прочими свойствами справочника.
+    /// </summary>
+    protected void AddSubjectLinkColumns(DataTable? dt, IReadOnlyList<string> linkColumns, IReadOnlyList<string> catalogColumns)
+    {
+        if (dt is null || !dt.Columns.Contains("ID"))
+        {
+            return;
+        }
+
+        var ordinal = catalogColumns.Where(dt.Columns.Contains).Select(c => dt.Columns[c]!.Ordinal).DefaultIfEmpty(-1).Max() + 1;
+        if (ordinal <= 0)
+        {
+            ordinal = dt.Columns.Count;
+        }
+
+        var ids = dt.Rows.Cast<DataRow>().Where(r => r["ID"] is not (null or DBNull)).Select(r => Convert.ToInt32(r["ID"])).ToList();
+        IReadOnlyDictionary<int, IReadOnlyDictionary<string, int>> links;
+        IReadOnlyDictionary<int, string> names;
+        try
+        {
+            links = Repo.GetSubjectLinks(ids);
+            names = links.Count > 0 ? Repo.GetSubjectNameMap() : new Dictionary<int, string>();
+        }
+        catch
+        {
+            links = new Dictionary<int, IReadOnlyDictionary<string, int>>();
+            names = new Dictionary<int, string>();
+        }
+
+        AddSubjectLinkStatus(dt, links);
+
+        foreach (var name in linkColumns)
+        {
+            if (dt.Columns.Contains(name))
+            {
+                continue;
+            }
+
+            var col = dt.Columns.Add(name, typeof(string));
+            col.SetOrdinal(Math.Min(ordinal++, dt.Columns.Count - 1));
+            foreach (DataRow r in dt.Rows)
+            {
+                if (r["ID"] is not (null or DBNull) && links.TryGetValue(Convert.ToInt32(r["ID"]), out var map)
+                    && map.TryGetValue(name, out var subject) && names.TryGetValue(subject, out var subjectName))
+                {
+                    r[col] = subjectName;
+                }
+            }
+        }
+    }
+
+    protected static void MarkSubjectProperties(DataTable? dt, IEnumerable<string> catalogColumns)
+    {
+        if (dt is null || !dt.Columns.Contains("ТипОбъекта"))
+        {
+            return;
+        }
+
+        var columns = catalogColumns
+            .Where(c => ObjectsRefViewModel.IsUserPropertyColumn(c) && dt.Columns.Contains(c)
+                        && dt.Columns[c]!.DataType == typeof(string) && !dt.Columns[c]!.ReadOnly)
+            .Select(c => dt.Columns[c]!)
+            .ToList();
+        if (columns.Count == 0)
+        {
+            return;
+        }
+
+        var type = dt.Columns["ТипОбъекта"]!;
+        foreach (DataRow r in dt.Rows)
+        {
+            if (r[type] is int code && code == AL.Data.Measures.SubjectCode)
+            {
+                foreach (var c in columns)
+                {
+                    r[c] = FactorRule.Cross;
+                }
+            }
+        }
     }
 
     /// <summary>Названия объектов, помеченных допсправочником «Валюта» (любой валютой). Кэш на
@@ -1662,13 +2343,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     protected void ApplyOverdueFilter(DataTable? dt)
     {
-        if (dt is null || FilterPlanned is not (PlannedOverdue or PlannedNotOverdue)
+        if (dt is null || (_probe is null ? FilterPlanned : LockedPlanned) is not (PlannedOverdue or PlannedNotOverdue)
             || !dt.Columns.Contains("ПлановыйСтатус"))
         {
             return;
         }
 
-        var wantOverdue = FilterPlanned == PlannedOverdue;
+        var wantOverdue = (_probe is null ? FilterPlanned : LockedPlanned) == PlannedOverdue;
         var remove = new List<DataRow>();
         foreach (DataRow r in dt.Rows)
         {
@@ -1688,7 +2369,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     protected void ApplyCurrencyTypeFilter(DataTable? dt)
     {
-        if (dt is null || FilterObjectType is not { } t || CurrencyObjectNames.Count == 0
+        if (dt is null || (_probe is null ? FilterObjectType : LockedObjectType) is not { } t || CurrencyObjectNames.Count == 0
             || !dt.Columns.Contains("ТипОбъекта"))
         {
             return;
@@ -1698,7 +2379,9 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         foreach (DataRow r in dt.Rows)
         {
             var ot = r["ТипОбъекта"] is int i ? i : 0;
-            var ok = t == ObjectTypeExceptMoney ? ot != 2 : ot == t;
+            var ok = AL.Data.Measures.Excludes(t) is { } ex
+                ? !(ex.Money && ot == 2) && !(ex.Subject && ot == AL.Data.Measures.SubjectCode) && !(ex.Abstract && ot == AL.Data.Measures.AbstractCode)
+                : ot == t;
             if (!ok)
             {
                 remove.Add(r);
@@ -1716,7 +2399,9 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// для него значок (см. MapFormField). Прочие служебные столбцы остаются скрытыми.
     /// </summary>
     protected override bool ShowsServiceInForm(DataColumn col)
-        => string.Equals(col.ColumnName, "ТипОбъекта", StringComparison.Ordinal);
+        => string.Equals(col.ColumnName, "ТипОбъекта", StringComparison.Ordinal)
+           // «Число» и «Ед.» (новый интерфейс величин, 05.10.2026) – и в форме.
+           || col.ColumnName is NumberUnitPreview.NumberColumn or NumberUnitPreview.UnitColumn;
 
     /// <summary>
     /// Режим «Форма»: названия столбцов (не из базы) и значки — «Фт», «Сч», «Вщ», «Пл», «Рз»
@@ -1725,9 +2410,59 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// ИМЯ СТОЛБЦА БАЗЫ В ФОРМУ НЕ ПОПАДАЕТ: форма зовёт поле так же, как таблица, — «Поступил»,
     /// «Выбыл», «Номинал». Иначе одно и то же поле звалось бы в двух режимах по-разному.
     /// </summary>
+    /// <summary>Поле «Число» строящейся формы – его пересчитывает выбор в «Ед.».</summary>
+    private FieldEntry? _formNumber;
+
     protected override FieldEntry? MapFormField(DataColumn col, DataRow dr)
     {
         var v = dr[col.ColumnName];
+
+        // НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (решение пользователя, 05.10.2026): в форме, как в таблице, – «Число» и «Ед.» (в единице,
+        // выбранной в строке), поля измерителей не показываются.
+        if (NumberUnitPreview.IsPrepared(dr.Table))
+        {
+            if (AL.Data.Measures.ByColumn(col.ColumnName) is not null)
+            {
+                return null;
+            }
+
+            static string NumberText(object? n) => n is decimal d && d != 0m
+                ? d.ToString("#,##0.####", System.Globalization.CultureInfo.CurrentCulture)
+                : string.Empty;
+
+            if (col.ColumnName == NumberUnitPreview.NumberColumn)
+            {
+                _formNumber = new FieldEntry { Name = "Число", Value = NumberText(v), IsReadOnly = true };
+                return _formNumber;
+            }
+
+            if (col.ColumnName == NumberUnitPreview.UnitColumn)
+            {
+                // «Ед.» – СПИСОК, КАК В ТАБЛИЦЕ (решение пользователя, 05.10.2026): выбор пересчитывает «Число» и ту же
+                // строку таблицы (единица для просмотра, база не меняется).
+                var number = _formNumber;
+                var unit = new FieldEntry { Name = "Ед.", Value = v as string ?? string.Empty, IconKind = "UnitView", IsReadOnly = true };
+                if (dr[NumberUnitPreview.ChoicesColumn] is NumberUnitPreview.UnitChoices choices && choices.CanChoose)
+                {
+                    unit.ViewItems = choices.Items;
+                    unit.ViewChosen = label =>
+                    {
+                        NumberUnitPreview.Select(dr, label);
+                        unit.Value = label;
+                        if (number is not null)
+                        {
+                            number.Value = NumberText(dr[NumberUnitPreview.NumberColumn]);
+                        }
+                    };
+                }
+                else
+                {
+                    unit.IconKind = null; // выбирать не из чего – просто текст
+                }
+
+                return unit;
+            }
+        }
         return col.ColumnName switch
         {
             // В таблице столбец называется «Поступил» — в форме должно быть так же.
@@ -1819,9 +2554,23 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     protected bool EnsureSamePlannedKind(IReadOnlyList<DataRowView>? rows)
     {
+        if (MixesPlannedKinds(rows))
+        {
+            Dialog.ShowMessage(
+                "В одной операции нельзя объединять плановые (уже созданные) и фактические "
+                    + "объекты.");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>В выборе есть и плановые, и фактические объекты (кнопка и правое меню – <see cref="AcceptsRowSet"/>).</summary>
+    private static bool MixesPlannedKinds(IReadOnlyList<DataRowView>? rows)
+    {
         if (rows is null || rows.Count < 2)
         {
-            return true;
+            return false;
         }
 
         var planned = 0;
@@ -1848,15 +2597,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             }
         }
 
-        if (planned > 0 && actual > 0)
-        {
-            Dialog.ShowMessage(
-                "В одной операции нельзя объединять плановые (уже созданные) и фактические "
-                    + "объекты.");
-            return false;
-        }
-
-        return true;
+        return planned > 0 && actual > 0;
     }
 
     /// <summary>
@@ -1888,7 +2629,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось считать информацию об объектах.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось считать информацию об объектах. {ex.Message}");
             return null;
         }
 
@@ -1930,13 +2671,13 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                             // отрицательные разрешены, отбор не сужаем: иначе «Удалить» вместо
                             // недоизъятого −плана подставило бы остаток +плана КОНТРАГЕНТА.
                             && (AllowsNegativeObjects
-                                || ((o.Quantity ?? 0) >= 0 && (o.Mass ?? 0d) >= 0d && (o.Sum ?? 0m) >= 0m)))
+                                || !o.Amounts.AnyNegative)) // знак – по всем измерителям (этап 6, 02.10.2026)
                         .Select(o => o.Id)
                         .ToList();
             }
             catch (Exception ex)
             {
-                Dialog.ShowError($"Не удалось определить, что осталось от выбранного объекта.\n{ex.Message}");
+                Dialog.ShowError($"Не удалось определить, что осталось от выбранного объекта. {ex.Message}");
                 return null;
             }
 
@@ -2004,29 +2745,24 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     }
 
     /// <summary>
-    /// ПРЕДУПРЕЖДЕНИЕ О ЗАРЕЗЕРВИРОВАННОМ ОБЪЕКТЕ (решение пользователя, 12.09.2026, п. 13 ТЗ).
-    ///
-    /// Резерв не запрещает НИЧЕГО — он лишь говорит, что у вещи есть плановый двойник (а у
-    /// планового объекта — отложенная под него вещь). Поэтому не отказ, а вопрос: «Да» — работаем
-    /// дальше, «Нет» — операция не начинается. Спрашиваем ОДИН раз на весь выбор и ДО второго
-    /// окна: там выбор уже сделан.
-    ///
-    /// Признак берём из базы, а не из строки: строку сюда приносит и перетаскивание из
-    /// СПРАВОЧНИКА, где столбцов объекта нет вовсе.
-    ///
-    /// «Актуализировать» не спрашивает (см. SkipReserveWarning): исполнение плана — это то, ради
-    /// чего резерв и заводился. Не спрашивают и СМОТРОВЫЕ окна: там операции нет вовсе.
+    /// ВЫПОЛНИТЬ ДЕЙСТВИЕ, ВОПРОС О РЕЗЕРВЕ – ПОСЛЕ ПРОВЕРОК (решение пользователя, 20.10.2026): вопрос откладывается до первого окна
+    /// операции (<see cref="AL.Services.OperationGate"/>) – проверки первого окна и Load второго к тому времени пройдены; отказ
+    /// сообщением – вопроса нет. «Нет» – окно не показывается.
     /// </summary>
-    public bool ConfirmReservedSelection(
-        System.Collections.Generic.IReadOnlyList<System.Data.DataRowView> rows)
+    public bool RunSelectionActionAsked(System.Collections.Generic.IReadOnlyList<System.Data.DataRowView> rows)
     {
-        if (!ReserveEnabled || SkipReserveWarning || rows is null || rows.Count == 0)
+        // Ключи – сразу: к вопросу строки общей таблицы окна выбора могли смениться.
+        var ids = IdsOf(rows);
+        using (AL.Services.OperationGate.Arm(() => ConfirmReservedCore(ids)))
         {
-            return true;
+            return RunSelectionAction(rows);
         }
+    }
 
+    private static System.Collections.Generic.List<int> IdsOf(System.Collections.Generic.IReadOnlyList<System.Data.DataRowView>? rows)
+    {
         var ids = new System.Collections.Generic.List<int>();
-        foreach (var r in rows)
+        foreach (var r in rows ?? System.Array.Empty<System.Data.DataRowView>())
         {
             if (r.Row.Table.Columns.Contains("ID") && r["ID"] is not (null or DBNull))
             {
@@ -2034,15 +2770,22 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             }
         }
 
-        if (ids.Count == 0)
+        return ids;
+    }
+
+    private bool ConfirmReservedCore(System.Collections.Generic.IReadOnlyList<int> ids)
+    {
+        if (SkipReserveWarning || ids.Count == 0)
         {
             return true;
         }
 
         bool anyReserved;
+        IReadOnlyList<MergeObjectInfo> infos;
         try
         {
-            anyReserved = Repo.GetObjectsInfo(ids).Any(i => i.Reserved);
+            infos = Repo.GetObjectsInfo(ids);
+            anyReserved = infos.Any(i => i.Reserved);
         }
         catch
         {
@@ -2059,21 +2802,42 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // поставленные вызывающим, на время вопроса снимаем (тот же приём, что в MoneyObjectNotice).
         using (UiBusy.Suspend())
         {
-            return Dialog.Confirm(
-                "Вы выбрали зарезервированный объект. Операция с ним может привести к отмене "
-                    + "резервирования. Продолжить?");
+            return Dialog.Confirm(ReserveWarningText(Repo, infos));
         }
+    }
+
+    /// <summary>
+    /// ТЕКСТ ПРЕДУПРЕЖДЕНИЯ О РЕЗЕРВЕ (решение пользователя, 01.10.2026): вещь под НЕОБЯЗАТЕЛЬСТВОМ при
+    /// утере резерва теряет и его – необязательство удаляется; о том и предупреждаем. Иначе – прежний текст.
+    /// </summary>
+    public static string ReserveWarningText(IReferenceRepository repo, IEnumerable<MergeObjectInfo> infos)
+    {
+        static bool Negative(MergeObjectInfo i) => i.Amounts.AnyNegative; // по всем измерителям (этап 6, 02.10.2026)
+
+        var nonObligation = false;
+        try
+        {
+            var keys = infos.Where(i => i.Reserved && !(i.Planned && Negative(i))).Select(i => i.ReserveKey).ToList();
+            nonObligation = keys.Count > 0
+                && repo.GetObjectsInfo(keys).Any(g => g.Planned && g.CounterpartyId == 0 && Negative(g));
+        }
+        catch
+        {
+            // не прочиталось – прежний текст
+        }
+
+        return nonObligation
+            ? "Вы выбрали объект, зарезервированный необязательством. Операция с ним может привести к отмене "
+                + "резервирования и удалению необязательства. Продолжить?"
+            : "Вы выбрали зарезервированный объект. Операция с ним может привести к отмене "
+                + "резервирования. Продолжить?";
     }
 
     /// <summary>
     /// Не спрашивать про резерв. «Актуализировать» ставит true: она исполняет тот самый план,
     /// ради которого вещь и отложена (п. 15 ТЗ).
-    ///
-    /// СМОТРОВЫЕ ОКНА НЕ СПРАШИВАЮТ (решение пользователя, 12.09.2026): «Вещественный состав»,
-    /// «Составные части», «История объекта», «Поставщики объекта» только ПОКАЗЫВАЮТ объект —
-    /// никакой операции, а значит и отмены резерва, за ними не следует.
     /// </summary>
-    protected virtual bool SkipReserveWarning => OpensObjectViewer;
+    protected virtual bool SkipReserveWarning => false;
 
     /// <summary>
     /// Оставить из списка только объекты указанного субъекта.
@@ -2102,7 +2866,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось прочитать владельцев объектов.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось прочитать владельцев объектов. {ex.Message}");
             return null;
         }
 
@@ -2134,6 +2898,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public virtual bool SupportsManualEntry => false;
 
     /// <summary>
+    /// Надпись «Ctrl+» слева от кнопки действия – кнопку можно нажать с Ctrl (решение пользователя, 03.10.2026:
+    /// «Добавить» и «Удалить»).
+    /// </summary>
+    public virtual bool ShowsCtrlHint => false;
+
+    /// <summary>
     /// РУЧНОЙ ВВОД ПО Ctrl+КНОПКА. Обычно это то же, что кнопка при пустом выборе; экран, у
     /// которого пустой выбор ведёт ещё через промежуточное окно («Обменять» со своим
     /// контрагентом — через выбор его объектов), по Ctrl открывает окно ввода сразу.
@@ -2157,7 +2927,9 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// поэтому у них выделение одиночное: множественное только путало (выделить можно
     /// несколько, а операция берёт один).
     /// </summary>
-    public virtual bool MultiSelect => !PickSingle;
+    /// <summary>Множественное выделение – и у действий одного объекта, если окно – в окне выбора (решение пользователя, 09.10.2026):
+    /// выделение не меняется со сменой действия, а кнопка притухает, если выделено больше, чем действие берёт.</summary>
+    public virtual bool MultiSelect => !PickSingle || IsHosted;
 
     /// <summary>Надпись кнопки действия («Соединить» либо «Сплавить»).</summary>
     public virtual string MergeActionText => "Выбрать";
@@ -2208,40 +2980,10 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// <summary>
     /// Принимает ли экран объекты, брошенные на его пункт меню.
     ///
-    /// НЕ принимают «Текущие объекты» и «Плановые объекты»: это просто списки, они с
-    /// выбором ничего не делают, и бросать в них объекты незачем. Отличаем по типу —
-    /// таких классов ровно два, а все прочие экраны наследуются от этого и что-то с
-    /// выбором делают.
+    /// Общий список не выполняет действий с переносимыми объектами; производные окна операций выполняют.
     /// </summary>
     public virtual bool AcceptsDrop
-        => GetType() != typeof(CurrentObjectsViewModel)
-           && GetType() != typeof(FutureObjectsViewModel)
-           // «Все объекты» — такой же простой список (только ещё и с выбывшими). Бросок на
-           // него подсвечивался «плюсиком», а заканчивался отказом «объект не подходит».
-           && GetType() != typeof(AllObjectsViewModel);
-
-    /// <summary>
-    /// Годится ли объект для этого экрана. Нужно быстрым переходам: записи тащат на
-    /// пункт меню из чужого списка, и до открытия операции надо понять, примет ли она
-    /// такой объект (элементарный объект нельзя разобрать, фактический —
-    /// актуализировать).
-    ///
-    /// ДОЛЖНО СОГЛАСОВЫВАТЬСЯ с обязательными отборами операции (Locked* / отбор на
-    /// панели): там тот же критерий, только на языке запроса. Правя одно, править и другое.
-    /// </summary>
-    /// <summary>
-    /// Годится ли этот экран как приёмник перетаскивания. По умолчанию НЕТ: «Текущие
-    /// объекты» и «Плановые объекты» — простые списки, бросать в них объект бессмысленно,
-    /// и подсвечивать их не надо. Экраны, которые что-то делают с выбором, отвечают «да».
-    /// </summary>
-    public virtual bool AcceptsDroppedObjects => false;
-
-    /// <summary>
-    /// Экран — СМОТРОВОЙ отчёт по ОДНОМУ объекту (История, Составные части, Вещественный
-    /// состав): при перетаскивании открывается прямо по объекту, в т. ч. ВЫБЫВШЕМУ. Такому
-    /// экрану не нужен объект в собственном списке «в наличии» — иначе выбывший не открыть.
-    /// </summary>
-    public virtual bool OpensObjectViewer => false;
+        => GetType() != typeof(CurrentObjectsViewModel);
 
     public virtual bool Accepts(bool composite, bool complex, bool planned) => true;
 
@@ -2262,7 +3004,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     /// <summary>Строка — отрицательный (плановое выбытие) объект: любое число &lt; 0.</summary>
     private static bool IsRowNegative(DataRowView row)
-        => Num(row, "Количество") < 0 || Num(row, "Масса") < 0 || Num(row, "Сумма") < 0;
+        => AL.Data.Measures.All.Any(m => Num(row, m.Column) < 0);
 
     /// <summary>
     /// Отклонить выбор, если среди строк есть отрицательный (плановое выбытие) объект, а экран
@@ -2271,9 +3013,16 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     public bool RejectNegativeSelection(IReadOnlyList<DataRowView> rows)
     {
-        if (AllowsNegativeObjects || rows is null)
+        if (rows is null)
         {
             return false;
+        }
+
+        // Окна, принимающие отрицательные («Удалить», «Изменить», «Актуализировать»), абстрактный формат
+        // всё равно сверяют (ошибка пользователя, 07.10.2026: прежде выходили отсюда раньше этой сверки).
+        if (AllowsNegativeObjects)
+        {
+            return RejectAbstractSelection(rows);
         }
 
         foreach (var row in rows)
@@ -2281,18 +3030,221 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             if (IsRowNegative(row))
             {
                 Dialog.ShowMessage(
-                    "Операция с ним невозможна: для отрицательного планового объекта "
+                    "Операция невозможна: для отрицательного планового объекта "
                         + "доступны «Удалить», «Изменить» и «Актуализировать».");
                 return true;
             }
         }
 
+        return RejectAbstractSelection(rows);
+    }
+
+    // ==================== Абстрактный формат (решение пользователя, 04.10.2026) ====================
+
+    /// <summary>
+    /// Принимает ли действие абстрактный объект: «Собрать», «Разрезать», «Разобрать», «Расплавить/Смешать»,
+    /// «Разложить» – нет (переопределяют).
+    /// </summary>
+    protected virtual bool AllowsAbstract => true;
+
+    /// <summary>
+    /// Может ли абстрактный стоять в выборе рядом с другими объектами: действия с Рв
+    /// («Отработать самому», «Выплатить зарплату», «Начислить амортизацию») – да, прочие – только с одноимёнными.
+    /// </summary>
+    protected virtual bool AbstractMixes => false;
+
+    /// <summary>
+    /// Принимает ли действие субъектный объект (люди, 05.10.2026): «Собрать», «Разобрать», «Изменить» и действия с
+    /// Рв (предметом труда) переопределяют.
+    /// </summary>
+    protected virtual bool AllowsSubjective => false;
+
+    /// <summary>
+    /// ГОДЯТСЯ ЛИ СТРОКИ КНОПКЕ ОКНА ВЫБОРА (решение пользователя, 09.10.2026): кнопка притушена (в закрытом виде), если
+    /// действие их не примет, – тем же правилом, что правое меню (<see cref="AcceptsRow"/>); у второй кнопки («Получить»,
+    /// «Взять в долг») строки – образцы: не годится только человек. НИЧЕГО НЕ ВЫДЕЛЕНО – КНОПКА ПРИТУШЕНА
+    /// (решение пользователя, 10.10.2026), кроме действий с ручным вводом («Добавить» – пустая вкладка, сделки – по названиям,
+    /// «Удалить» – по названию): им объект не обязателен.
+    /// </summary>
+    public bool AcceptsButtonRows(IReadOnlyList<DataRowView> rows, bool second)
+        => rows.Count == 0
+            ? SupportsManualEntry
+            : second
+                ? !rows.Any(IsRowSubject)
+                // Действие одного объекта при нескольких выделенных – тоже притушено (решение пользователя, 09.10.2026).
+                : (ChosenLimit <= 0 || rows.Count <= ChosenLimit) && rows.All(AcceptsRow) && AcceptsRowSet(rows);
+
+    /// <summary>
+    /// ПРАВИЛА ВЫБОРА ЦЕЛИКОМ (решение пользователя, 11.10.2026): кнопка окна выбора и правое меню отслеживают и то, что
+    /// проверяется по набору строк, а не по строке: план с фактом в одной операции (<see cref="SamePlannedKindOnly"/>)
+    /// и отрицательный объект не в одиночку (<see cref="SingleNegativeOnly"/>). Сообщения окна при нажатии – прежние.
+    /// </summary>
+    public bool AcceptsRowSet(IReadOnlyList<DataRowView> rows)
+        => !(SamePlannedKindOnly && MixesPlannedKinds(rows))
+           && !(SingleNegativeOnly && rows.Count > 1 && rows.Any(IsRowNegative));
+
+    /// <summary>Действие не смешивает плановые и фактические объекты (окна, зовущие <see cref="EnsureSamePlannedKind"/>).</summary>
+    protected virtual bool SamePlannedKindOnly => false;
+
+    /// <summary>Отрицательный объект действие принимает только в одиночку («Изменить»).</summary>
+    protected virtual bool SingleNegativeOnly => false;
+
+    /// <summary>
+    /// ОБРАЗЦЫ ВТОРОЙ КНОПКИ (ошибка пользователя, 09.10.2026: «Я сам» брался образцом «Взять в долг»): человека получить или взять
+    /// в долг нельзя – сообщение и true.
+    /// </summary>
+    public bool RejectSampleSubjects(IReadOnlyList<DataRowView> rows)
+    {
+        if (rows.FirstOrDefault(IsRowSubject) is not { } row)
+        {
+            return false;
+        }
+
+        var who = row.Row.Table.Columns.Contains("Название") ? row["Название"]?.ToString()?.Trim() : null;
+        Dialog.ShowMessage(Lang.F("Объект «{0}» не может участвовать в этом действии. "
+            + "Если хотите добавить объект, нажмите Ctrl-Ins.", who));
+        return true;
+    }
+
+    /// <summary>Строка – субъектный объект: значок «Фт» либо эталон названия.</summary>
+    protected static bool IsRowSubject(DataRowView row)
+        => row.Row.Table.Columns.Contains("ТипОбъекта") && row["ТипОбъекта"] is int t
+            ? t == AL.Data.Measures.SubjectCode
+            : row.Row.Table.Columns.Contains("Название")
+              && AL.Services.AbstractNames.IsSubject(row["Название"] is null or DBNull ? null : row["Название"].ToString());
+
+    /// <summary>Строка – штучный объект (значок «Фт»; «Соединить» новой кнопки предлагает по нему «Собрать», 27.10.2026).</summary>
+    public static bool IsRowPiece(DataRowView row)
+        => row.Row.Table.Columns.Contains("ТипОбъекта") && row["ТипОбъекта"] is int t && t == AL.Data.Measures.Qty.Code;
+
+    /// <summary>Строка – абстрактный объект: значок «Фт» либо эталон названия.</summary>
+    internal static bool IsRowAbstract(DataRowView row)
+        => row.Row.Table.Columns.Contains("ТипОбъекта") && row["ТипОбъекта"] is int t
+            ? t == AL.Data.Measures.AbstractCode
+            : row.Row.Table.Columns.Contains("Название")
+              && AL.Services.AbstractNames.Contains(row["Название"] is null or DBNull ? null : row["Название"].ToString());
+
+    /// <summary>Отказ по абстрактному формату (сообщение и true) – до второго окна; база проверит то же.</summary>
+    private bool RejectAbstractSelection(IReadOnlyList<DataRowView> rows)
+    {
+        var subjectRow = rows.FirstOrDefault(IsRowSubject);
+        if (subjectRow is not null && !AllowsSubjective)
+        {
+            var who = subjectRow.Row.Table.Columns.Contains("Название") ? subjectRow["Название"]?.ToString()?.Trim() : null;
+            Dialog.ShowMessage(Lang.F(SubjectSide.ObjectActionRefusal, who));
+            return true;
+        }
+
+        var abstractRow = rows.FirstOrDefault(IsRowAbstract);
+        if (abstractRow is null)
+        {
+            return false;
+        }
+
+        var name = abstractRow.Row.Table.Columns.Contains("Название") ? abstractRow["Название"]?.ToString()?.Trim() : null;
+        if (!AllowsAbstract)
+        {
+            Dialog.ShowMessage($"Абстрактный объект «{name}» в действии «{OperationName}» не участвует.");
+            return true;
+        }
+
+        if (!AbstractMixes && rows.Count > 1 && abstractRow.Row.Table.Columns.Contains("Название")
+            && rows.Select(r => AL.Data.TextNorm.Normalize(r["Название"]?.ToString() ?? string.Empty))
+                   .Distinct(StringComparer.CurrentCultureIgnoreCase).Count() > 1)
+        {
+            Dialog.ShowMessage($"Абстрактный объект «{name}» участвует в операции только с одноимёнными объектами.");
+            return true;
+        }
+
         return false;
+    }
+
+    /// <summary>
+    /// СТРОКИ ОБЪЕКТОВ ПО НАВЯЗАННЫМ ОТБОРАМ ОКНА (та же проба, что <see cref="ShowsObjects"/>): правое меню открывает второе окно
+    /// действия прямо по ним, без перехода и перестройки списка (решение пользователя, 21.10.2026; см. CurrentObjectsView.RunFromMenu).
+    /// </summary>
+    public System.Data.DataTable? ProbeTable(IReadOnlyCollection<int> ids)
+    {
+        _probe = ids.ToList();
+        try
+        {
+            return BuildData();
+        }
+        finally
+        {
+            _probe = null;
+        }
+    }
+
+    /// <summary>Следующее заполнение нижней таблицы (бросок, правое меню) действие не запускает: прямой путь меню уже не удался.</summary>
+    public bool NoAutoRunOnce { get; set; }
+
+    /// <summary>То же по строке списка — признаки берутся из её столбцов.</summary>
+    /// <summary>
+    /// Принимает ли окно объект с таким названием по формату: субъектный – при <see cref="AllowsSubjective"/>,
+    /// абстрактный – при <see cref="AllowsAbstract"/> (перетаскивание и правое меню; 05.10.2026).
+    /// </summary>
+    public bool AcceptsObjectName(string? name)
+        => (AllowsSubjective || !AL.Services.AbstractNames.IsSubject(name))
+           && (AllowsAbstract || !AL.Services.AbstractNames.Contains(name));
+
+    /// <summary>Проба «виден ли объект в окне» идёт (ShowsObjects): список строится по этим ключам с навязанными отборами.</summary>
+    private IReadOnlyList<int>? _probe;
+
+    /// <summary>Последняя проба: перетаскивание спрашивает на каждом движении мыши – база не дёргается.</summary>
+    private (string Key, DateTime At, bool Result)? _probeCache;
+
+    /// <summary>
+    /// ВИДНЫ ЛИ ОБЪЕКТЫ В ЭТОМ ОКНЕ (решение пользователя, 08.10.2026): правое меню объектов и перетаскивание предлагают действие,
+    /// только если объект проходит фильтрацию его окна. Список строится тем же запросом, что и окно (BuildData), но по
+    /// НАВЯЗАННЫМ окном отборам (Locked*: «Сч», «Вщ», «Пл», «Рз», «Фт», «К») и на момент ПО УМОЛЧАНИЮ – не на текущих отборах
+    /// пользователя (иначе набор пунктов зависел бы от хождения по меню, тест 74). Смотровые окна принимают и выбывшие.
+    /// Прежде меню сверяло признаки строки по памяти (AcceptsRow) и знало не все отборы – пункт был, а окно объект отвергало.
+    /// </summary>
+    public bool ShowsObjects(IReadOnlyCollection<int> ids)
+    {
+        if (ids.Count == 0)
+        {
+            return true;
+        }
+
+        var key = string.Join(",", ids.OrderBy(i => i));
+        if (_probeCache is { } c && c.Key == key && (DateTime.UtcNow - c.At).TotalSeconds < 3)
+        {
+            return c.Result;
+        }
+
+        bool result;
+        try
+        {
+            _probe = ids.ToList();
+            var dt = BuildData();
+            result = dt is not null && dt.Rows.Count == ids.Distinct().Count();
+        }
+        catch (Exception ex)
+        {
+            // ПЕРЕСТРАХОВКА: база не ответила – пункт не прячем, окно само проверит при переходе.
+            AL.Services.DebugLog.Write($"проба видимости объектов в «{Title}» не удалась: {ex.Message}");
+            result = true;
+        }
+        finally
+        {
+            _probe = null;
+        }
+
+        _probeCache = (key, DateTime.UtcNow, result);
+        return result;
     }
 
     /// <summary>То же по строке списка — признаки берутся из её столбцов.</summary>
     public bool AcceptsRow(DataRowView row)
     {
+        // ФОРМАТ (05.10.2026): субъектный («Я сам» и прочие люди) и абстрактный – только туда, куда вступают.
+        if ((!AllowsSubjective && IsRowSubject(row)) || (!AllowsAbstract && IsRowAbstract(row)))
+        {
+            return false;
+        }
+
         // Отрицательный (плановое выбытие) объект: обычные операции с ним невозможны — только
         // «Удалить»/«Изменить»/«Актуализировать» (они разрешают). Курсор покажет запрет ещё до броска.
         if (!AllowsNegativeObjects && IsRowNegative(row))
@@ -2322,7 +3274,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         // В списке неподходящий объект и не показан, а вот перетаскиванию отбор был не виден:
         // пункт зеленел, а после броска приходило «объект не подходит для этой операции».
         if (LockedPlanned is { } lp
-            && !PlannedChoiceAccepts(lp, Flag(row, "Плановый"), IsObligationRow(row.Row)))
+            && !PlannedChoiceAccepts(lp, Flag(row, "Плановый"), IsObligationRow(row.Row), operationRestriction: true))
         {
             return false;
         }
@@ -2374,8 +3326,14 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     }
 
     /// <summary>Денежный ли объект строки: номинал (столбец БД «Сумма») > 0 и нет количества/массы.</summary>
+    /// <summary>Строка – денежный объект («Удалить» новой кнопки: работнику деньги – «Выплатить зарплату», 27.10.2026).</summary>
+    public static bool IsRowMoney(DataRowView row) => IsMoneyRow(row);
+
+    internal static bool IsRowPlanned(DataRowView row) => Flag(row, "Плановый");
+
     private static bool IsMoneyRow(DataRowView row)
-        => Num(row, "Сумма") != 0 && Num(row, "Количество") == 0 && Num(row, "Масса") == 0;
+        => Num(row, AL.Data.Measures.Sum.Column) != 0
+           && AL.Data.Measures.All.Where(m => !m.IsMoney).All(m => Num(row, m.Column) == 0);
 
     /// <summary>Числовое значение столбца строки (нет столбца/пусто — 0).</summary>
     private static double Num(DataRowView row, string column)
@@ -2433,7 +3391,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                     return $"Объект «{info.Name}» уже выбыл – операция с ним невозможна.";
                 }
 
-                if (!AllowsNegativeObjects && (info.Quantity < 0 || info.Mass < 0 || info.Sum < 0))
+                if (!AllowsNegativeObjects && info.Amounts.AnyNegative) // по всем измерителям (этап 6, 02.10.2026)
                 {
                     return $"Объект «{info.Name}» – плановое выбытие (отрицательный плановый объект). " +
                            "Эта операция с ним невозможна: доступны «Удалить», «Изменить» и «Актуализировать».";
@@ -2456,7 +3414,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
                 }
 
                 if (LockedPlanned is { } lockedPl
-                    && !PlannedChoiceAccepts(lockedPl, info.Planned, info.Obligation))
+                    && !PlannedChoiceAccepts(lockedPl, info.Planned, info.Obligation, operationRestriction: true))
                 {
                     return lockedPl == PlannedActual
                         ? $"Объект «{info.Name}» – плановый, а эта операция берёт только фактические."
@@ -2500,82 +3458,20 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     public bool RequestChosen(IReadOnlyList<int> ids)
     {
         PendingChosen = ids;
+        DemandLoad();   // брошенные объекты ищутся в списке – он нужен и при выборке по запросу
+
+        // ОТБОР «Ст» СНИМАЕТСЯ (ошибка пользователя, 18.10.2026, тест 365): переход ставит действию «Ст» по умолчанию («Потребить» –
+        // «Предметы труда»), а правое меню его не учитывает – объект другой статьи в список окна не попадал, и приходило «Объект не
+        // подходит для этой операции или уже выбыл.». Отбор не запирается: присланный объект важнее умолчания. Список перечитывается.
+        if (FilterArticle is not null)
+        {
+            FilterArticle = null;
+        }
 
         // Экран уже есть — исполнит сразу; иначе заберёт при открытии.
         ChosenRequested?.Invoke(ids);
         return true;
     }
-
-    /// <summary>
-    /// ОТКРЫТЬ СМОТРОВОЙ ОТЧЁТ ПРЯМО ПО НОМЕРУ ОБЪЕКТА — для переноса С ДЕРЕВА ИЛИ ИЗ СЕТИ
-    /// (решение пользователя, 10.09.2026): там строки списка нет, есть только объект.
-    ///
-    /// ЗАЧЕМ МИМО ТАБЛИЦЫ ВЫБОРА. Таблица выбора смотрового окна показывает НАЛИЧИЕ, и
-    /// ВЫБЫВШИЙ объект в ней не находится — бросок отвергался словами «объект уже выбыл». Но
-    /// вещественность, вложенность, история и поставщики у выбывшего объекта определяются так
-    /// же, как у текущего: прошлое никуда не делось. Строку списка подделываем той же парой
-    /// значений, что читает <see cref="RunSelectionAction"/>, — номером и названием.
-    /// </summary>
-    public bool RunSelectionActionById(int objectId)
-    {
-        if (objectId <= 0)
-        {
-            return false;
-        }
-
-        var name = string.Empty;
-        try
-        {
-            name = Repo.GetObjectsInfo(new[] { objectId }).FirstOrDefault()?.Name ?? string.Empty;
-        }
-        catch
-        {
-            // Имя — только для заголовка окна: не прочиталось, значит окно назовётся номером.
-        }
-
-        var table = new DataTable("Объекты");
-        table.Columns.Add("ID", typeof(int));
-        table.Columns.Add("Название", typeof(string));
-        table.Rows.Add(objectId, name);
-        return RunSelectionAction(new[] { table.DefaultView[0] });
-    }
-
-    /// <summary>
-    /// РАЗРЕШИТЬ ОБРАЗЕЦ СПРАВОЧНИКА В ОБЪЕКТ: текущий объект субъекта по этому названию, а
-    /// если такого нет — последний ВЫБЫВШИЙ. Возвращает 0, когда объекта нет вовсе, и −1,
-    /// когда искать не у кого: текущий субъект не выбран.
-    ///
-    /// ДВА РАЗНЫХ «НЕТ» РАЗЛИЧАЮТСЯ НАРОЧНО: зовущий говорит человеку «Выберите субъекта» или
-    /// «объектов по такому образцу нет» — это разные причины и разные действия. Общее «объект
-    /// не подходит» на смотровом окне («История», «Составные части», «Вещественный состав»)
-    /// было бы вдобавок неправдой: они не операции, и «подходить» им нечему.
-    ///
-    /// Нужен смотровым окнам, которые открываются прямо по перетащенному объекту: им довольно
-    /// знать его номер, собственный список им не нужен.
-    /// </summary>
-    public int ResolveObjectByCatalog(int catalogRef)
-    {
-        var subj = CurrentSubjectId() ?? 0;
-        if (subj == 0)
-        {
-            return -1;
-        }
-
-        return Repo.FindCurrentObjectByCatalog(subj, catalogRef, AllowsNegativeObjects)
-               ?? (OpensObjectViewer
-                   ? Repo.FindDepartedObjectByCatalog(subj, catalogRef, AllowsNegativeObjects) ?? 0
-                   : 0);
-    }
-
-    /// <summary>
-    /// Сказать, почему по образцу справочника объект не нашёлся: <paramref name="resolved"/> —
-    /// то, что вернул <see cref="ResolveObjectByCatalog"/> (−1 — субъект не выбран, 0 — объектов
-    /// по образцу нет). Слова те же, что и на общем пути через таблицу выбора.
-    /// </summary>
-    public void ShowCatalogResolveFailure(int resolved)
-        => Dialog.ShowMessage(resolved < 0
-            ? "Выберите субъекта."
-            : "Объектов по указанному образцу из справочника нет ни среди текущих, ни среди выбывших.");
 
     /// <summary>
     /// Объекты перетащены ИЗ СПРАВОЧНИКА («Добавить» или экран «Объекты»): пришли ссылки
@@ -2601,15 +3497,6 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
             // подставленный, он лишь довёл бы пользователя до отказа в самом конце.
             var found = Repo.FindCurrentObjectByCatalog(subj, cref, AllowsNegativeObjects);
 
-            // ТЕКУЩЕГО НЕТ — ИЩЕМ СРЕДИ ВЫБЫВШИХ, но только там, где выбывший вообще годится
-            // (смотровые окна: «История объекта»). Операциям выбывший объект ни к чему — с ним
-            // ничего не сделать, — а истории он нужен наравне с текущим: она для того и есть,
-            // чтобы посмотреть, что с объектом сталось (замечено пользователем).
-            if (found is null && OpensObjectViewer)
-            {
-                found = Repo.FindDepartedObjectByCatalog(subj, cref, AllowsNegativeObjects);
-            }
-
             if (found is int oid && !objectIds.Contains(oid))
             {
                 objectIds.Add(oid);
@@ -2618,9 +3505,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
         if (objectIds.Count == 0)
         {
-            Dialog.ShowMessage(OpensObjectViewer
-                ? "Объектов по указанному образцу из справочника нет ни среди текущих, ни среди выбывших."
-                : "Среди текущих объектов нет ни одного по указанному образцу из справочника.");
+            Dialog.ShowMessage("Среди текущих объектов нет ни одного по указанному образцу из справочника.");
             return false;
         }
 
@@ -2645,6 +3530,12 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     /// </summary>
     public virtual bool AutoRunAfterChosen => true;
 
+    /// <summary>
+    /// Действие не запущено правым меню, потому что субъект не выбран, – мигнуть полем «Субъект:» (решение пользователя, 22.10.2026:
+    /// «Потребить»). У прочих – нет.
+    /// </summary>
+    public virtual bool FlashesMissingSubject => false;
+
     /// <summary>Максимум объектов в таблице выбора (0 — без ограничения). Для «Разрезать» — 1.</summary>
     public virtual int MaxChosen => 0;
 
@@ -2664,6 +3555,21 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
     {
         OffSelectionMessage = true;
         Dialog.ShowMessage(message);
+    }
+
+    /// <summary>Отказ «не выбран субъект» показан: после сообщения окно мигает полем «Субъект:» (сбрасывается вместе с <see cref="OffSelectionMessage"/>).</summary>
+    public bool SubjectMissingMessage { get; set; }
+
+    /// <summary>
+    /// Ошибка субъекта: сначала мигает само поле, повторная попытка показывает сообщение
+    /// и после его закрытия вновь подсвечивает поле (22.11.2026).
+    /// </summary>
+    protected void ShowMissingSubject(string message)
+    {
+        SubjectMissingMessage = true;
+        OffSelectionMessage = true;
+        if (Host is { } host) host.ReportSubjectError(Dialog, message);
+        else Dialog.ShowMessage(message);
     }
 
     /// <summary>
@@ -2730,7 +3636,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось актуализировать объект.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось актуализировать объект. {ex.Message}");
         }
     }
 }

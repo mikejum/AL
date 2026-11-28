@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <!-- ТОТ ЖЕ ЦЕЛЕВОЙ НАБОР, ЧТО У ПРОГРАММЫ: тесты ссылаются на AL.exe как на библиотеку,
@@ -23,6 +23,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AL\AL.csproj" />
+    <ProjectReference Include="..\AL.StartupProbe\AL.StartupProbe.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>
@@ -37,6 +38,19 @@
       <Link>base.test.accdb</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
+    <None Include="..\..\docs\Help.docx" Link="Help.test.docx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <Target Name="CopyStartupProbe" AfterTargets="Build">
+    <MSBuild Projects="..\AL.StartupProbe\AL.StartupProbe.csproj" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="StartupProbeTarget" />
+    </MSBuild>
+    <PropertyGroup>
+      <StartupProbeDirectory>@(StartupProbeTarget->'%(RootDir)%(Directory)')</StartupProbeDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <StartupProbeFiles Include="$(StartupProbeDirectory)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(StartupProbeFiles)" DestinationFiles="@(StartupProbeFiles->'$(OutDir)StartupProbe\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -59,6 +57,9 @@ public sealed class HelpHomeSelectionTests : IDisposable
         Assert.Same(main.HelpHome, main.SelectedContent);
         Assert.True(main.HelpHome.IsSelected);
         Assert.False(AnySelected(main.Nodes));
+        var about = new HelpLanding(main.HelpHome.HelpTopic);
+        Assert.Equal(Lang.T("Оглавление"), about.LinksHeading);
+        Assert.Equal(HelpCatalog.Articles, about.Links.Select(link => link.Target));
 
         // Переход по меню (как щелчок по пункту): «AL» гаснет, пункт выделен.
         var reports = main.Nodes[1];

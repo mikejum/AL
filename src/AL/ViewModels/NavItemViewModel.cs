@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace AL.ViewModels;
@@ -26,6 +25,28 @@ public abstract partial class NavItemViewModel : ObservableObject
     /// свой текст, не затрагивая заголовок окна, ключи настроек и прочие места с <see cref="Title"/>.
     /// </summary>
     public virtual string MenuTitle => MenuTitleOverride ?? Title;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MenuToolTip))]
+    private string? _menuShortcut;
+
+    public string? MenuToolTip
+    {
+        get
+        {
+            var reason = IsDimmed && !string.IsNullOrWhiteSpace(DimmedTip)
+                ? AL.Services.Lang.T(DimmedTip) : null;
+            return string.IsNullOrEmpty(MenuShortcut) ? reason
+                : string.IsNullOrEmpty(reason) ? MenuShortcut : MenuShortcut + "\n" + reason;
+        }
+    }
+
+    /// <summary>Подпись пункта в правом меню строк объектов (по умолчанию – как в левом меню).</summary>
+    /// <remarks>
+    /// В окне выбора – С НОМЕРОМ ИЗ ЕГО СПИСКА (09.10.2026: с объединением «Действий» и «Отчётов» номера сдвинулись, а подписи окон
+    /// несут прежний номер в тексте – «7. Изменить (Пл.+)»): номер – первого пункта окна, текст – прежний без номера.
+    /// </remarks>
+    public virtual string DropMenuTitle => Host?.NumberedTitle(this, MenuTitle) ?? MenuTitle;
 
     /// <summary>Заголовок в правой панели (по умолчанию совпадает с названием пункта).</summary>
     public virtual string HeaderText => Title;
@@ -62,6 +83,7 @@ public abstract partial class NavItemViewModel : ObservableObject
         OnPropertyChanged(nameof(MenuTitle));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(HeaderText));
+        OnPropertyChanged(nameof(MenuToolTip));
     }
 
     /// <summary>Пункт выбран.</summary>
@@ -78,9 +100,74 @@ public abstract partial class NavItemViewModel : ObservableObject
     /// «Актуализировать» и «Плановые объекты» – с первым плановым. Ставит MainViewModel.RefreshAvailability.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MenuToolTip))]
     private bool _isDimmed;
 
     /// <summary>Подсказка притушенного пункта: когда он станет доступен.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MenuToolTip))]
     private string? _dimmedTip;
+
+    /// <summary>
+    /// ОКНО ВЫБОРА, В КОТОРОМ ЖИВЁТ ЭТО ПЕРВОЕ ОКНО ДЕЙСТВИЯ («2. Выбрать объект», «3. Выбрать операцию»;
+    /// решение пользователя, 07.10.2026). Пункта меню у такого окна нет: в меню подсвечивается окно выбора.
+    /// </summary>
+    public ActionHostViewModel? Host { get; internal set; }
+
+    /// <summary>
+    /// ПУНКТ МЕНЮ, ПОД КОТОРЫМ ЖИВЁТ ЭТО ОКНО (решение пользователя, 12.10.2026): своего пункта у окна нет, в меню
+    /// подсвечивается этот. Так настройка «Остатков и оборотов» – второе окно пункта, первое – «Отчёты пользователя».
+    /// </summary>
+    public NavItemViewModel? MenuOwner { get; set; }
+
+    /// <summary>
+    /// Ключ памяти вида (ширины столбцов, таблица/форма/иконки). У окон одного окна выбора – общий (решение
+    /// пользователя, 07.10.2026); у прочих – <see cref="Title"/>, как прежде.
+    /// </summary>
+    public string SettingsKey => Host?.Title ?? Title;
+
+    /// <summary>
+    /// ОКНО ЗАПОМИНАЕТСЯ (решение пользователя, 08.10.2026, этап 1): правая панель строит его разметку один раз и при
+    /// уходе не уничтожает, а снимает с экрана (см. Views/PageCache). Окна выбора «Действий» и «Отчётов» и «Умолчания».
+    /// </summary>
+    public bool KeepsView { get; set; }
+
+    /// <summary>
+    /// В шапке окна – флажок «по запросу» и «Показать» (решение пользователя, 09.10.2026; см. ReportViewModelBase.LoadOnDemandMode):
+    /// списки объектов и операций окон выбора «Действий» и «Отчётов».
+    /// </summary>
+    public bool SupportsOnDemand { get; set; }
+
+    /// <summary>Разметка запомненного окна уже построена (ставит PageCache; для замера перехода – NavTiming).</summary>
+    public bool ViewBuilt { get; internal set; }
+
+    /// <summary>
+    /// ПОДГОТОВИТЬ ДАННЫЕ ПЕРЕД ПОСТРОЕНИЕМ ОКНА ЗАРАНЕЕ (PageCache.Prebuild, 09.10.2026): окно, чьи строки дорого строить, а данные
+    /// дёшево читать, наполняется здесь – и таблица строит строки в простое после запуска, а не при первом заходе. По умолчанию –
+    /// ничего (списки читаются при показе). Окно не на экране: сообщений не показывать.
+    /// </summary>
+    public virtual void PrepareForPrebuild()
+    {
+    }
+
+    /// <summary>
+    /// ОКНО ОСТАЁТСЯ НА ЭКРАНЕ (PageCache, 09.10.2026): при уходе прячется, а не снимается – возврат без повторного подключения и
+    /// раскладки. Loaded/Unloaded при уходе и возврате у него не приходят: признак – окнам, которым они не нужны («Умолчания»).
+    /// </summary>
+    public bool StaysAttached { get; set; }
+
+    /// <summary>
+    /// ОСТАЮЩЕЕСЯ ОКНО СТАВИТСЯ НА ЭКРАН (СПРЯТАННЫМ) УЖЕ ПРИ ЗАПУСКЕ (PageCache.Prebuild, 09.10.2026) – тогда и первый заход без
+    /// подключения. Только окнам, чьё появление (Loaded) ничего не читает: окна выбора по Loaded читают список – им нет.
+    /// </summary>
+    public bool PrebuildAttached { get; set; }
+
+    /// <summary>Скрытый пункт выделенным не бывает: выделение – у его окна выбора (см. MainViewModel.Navigate).</summary>
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (value && (Host is not null || MenuOwner is not null))
+        {
+            IsSelected = false;
+        }
+    }
 }

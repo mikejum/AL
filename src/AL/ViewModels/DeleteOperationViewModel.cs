@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,14 +17,18 @@ namespace AL.ViewModels;
 /// Окно-оверлей пересоздаётся при показе сообщения, поэтому правившуюся ячейку запоминаем
 /// (PendingFocusRow/PendingFocusField), а курсор восстанавливаем в OnDeleteLoaded.
 /// </summary>
-public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTimeAware
+public partial class DeleteOperationViewModel : ObservableObject, IWorkTimeAware, IGiveWindow
 {
+    private readonly OperationInputFeedback _signFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
     public const string FComment = "Комментарий";
 
     private readonly IReferenceRepository _repo;
+    private readonly IAppState _appState;
+    private FieldEntry? _recipient;
+    private string RecipientName => ObjectCounterpartyField.ReadName(_recipient?.Value ?? string.Empty);
 
     /// <summary>
     /// НАЗВАНИЯ ИЗ ДОПСПРАВОЧНИКА ВАЛЮТ — один запрос на окно. Название, заведённое там,
@@ -59,6 +60,9 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
 
     /// <summary>Свойства названия из справочника — общий помощник окон операций.</summary>
     private readonly ObjectCatalogFields _catalog;
+
+    /// <summary>Столбцы свойств объекта (место хранения – первым) для таблицы «Было» (21.10.2026; прежде – только в форме).</summary>
+    public IReadOnlyList<string> CatalogPropertyColumns => _catalog.PropertyColumns();
     private readonly IShellHost _shell;
     private readonly IReadOnlyList<int> _sourceIds;
 
@@ -78,13 +82,14 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         IShellHost shell, IReadOnlyList<int> sourceIds)
     {
         _repo = repo;
+        _appState = appState;
         _dialog = dialog;
         _shell = shell;
         _sourceIds = sourceIds;
         _catalog = new ObjectCatalogFields(repo, dialog);
 
         // РЕЖИМ — ПОСЛЕДНИЙ, С КОТОРОГО ВЫШЛИ (тест пользователя № 33, 15.09.2026).
-        _beforeIsFormMode = AL.Services.UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
+        _beforeIsFormMode = sourceIds.Count == 1 || AL.Services.UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
     }
 
     private const string ViewModeKey = "op:delete:before";
@@ -98,31 +103,108 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     public IShellHost Shell => _shell;
 
     /// <summary>
-    /// ЗАГОЛОВОК ПО ЧИСЛУ ОБЪЕКТОВ И ПО СМЫСЛУ ЗАПИСИ (тест пользователя № 35, 15.09.2026): будущий
-    /// момент над фактом не удаляет, а создаёт отрицательный плановый объект — так окно и называется
-    /// (с именем действия впереди – решение пользователя, 18.09.2026).
+    /// Заголовок по числу объектов и выбранному действию. Плановая дата не меняет подпись.
     /// </summary>
-    public string HeaderText => "2. " + (BeforeRows.Count == 1
-        ? (_plannedDelete ? "Удалить: Создать отрицательный плановый объект" : "Удалить объект из базы")
-        : (_plannedDelete ? "Удалить: Создать отрицательные плановые объекты" : "Удалить объекты из базы"));
+    public virtual string HeaderText => RecipientName.Length > 0
+        ? Lang.T(_recipientSwitch.Chosen switch
+        {
+            GiveKind.Consume => "2. Потребить",
+            GiveKind.Exchange => "2. Передать (в рамках обмена)",
+            _ => "2. Передать"
+        }) : "2. Удалить объекты";
 
-    /// <summary>Текст кнопки записи: «Удалить», а при плановом удалении — «Создать».</summary>
-    public string OkText => _plannedDelete ? "Создать" : "Удалить";
+    /// <summary>Название действия на кнопке не зависит от даты.</summary>
+    public virtual string OkText => RecipientName.Length > 0 ? "Передать" : "Удалить";
+
+    /// <summary>
+    /// «ВЫПЛАТИТЬ ЗАРПЛАТУ» / «ПОТРЕБИТЬ» В «УДАЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): кнопка-список; выбор операции другого окна (передача, обмен,
+    /// долг) закрывает это окно и открывает то.
+    /// </summary>
+    private GiveSwitch _recipientSwitch = new(GiveKind.Transfer, new[] { GiveKind.Transfer, GiveKind.Exchange });
+
+    private void RefreshRecipientChoices()
+    {
+        var found = _repo.FindId("Справочник субъектов", "Имя", RecipientName);
+        var group = found is null or DBNull ? SubjectSide.OtherTab : _repo.GetSubjectGroup(Convert.ToInt32(found));
+        var choices = group == SubjectSide.OwnTab
+            ? new[] { GiveKind.Transfer, GiveKind.Consume }
+            : group == SubjectSide.WorkerTab
+                ? new[] { GiveKind.Transfer, GiveKind.Exchange, GiveKind.Consume }
+                : new[] { GiveKind.Transfer, GiveKind.Exchange };
+        var chosen = RecipientName.Length > 0 && choices.Contains(_recipientSwitch.Chosen)
+            ? _recipientSwitch.Chosen : GiveKind.Transfer;
+        _recipientSwitch = new GiveSwitch(chosen, choices);
+        OnPropertyChanged(nameof(GiveSwitch));
+    }
+    private GiveSwitch? _giveSwitch;
+    public GiveSwitch? GiveSwitch
+    {
+        get => _giveSwitch ?? (RecipientName.Length > 0 ? _recipientSwitch : null);
+        set
+        {
+            if (!SetProperty(ref _giveSwitch, value)) return;
+            OnPropertyChanged(nameof(HasGiveSwitch));
+            OnPropertyChanged(nameof(ShownOkText));
+        }
+    }
+
+    /// <summary>Стрелка кнопки-списка «Удалить» видна.</summary>
+    public bool HasGiveSwitch => GiveSwitch is not null;
+
+    /// <summary>Надпись кнопки: при переключателе – название операции.</summary>
+    public string ShownHeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : HeaderText;
+
+    public string ShownOkText => CorrectionOperationId.HasValue ? "Исправить" : GiveSwitch?.ButtonText ?? OkText;
+
+    public void ChooseGive(GiveKind kind)
+    {
+        if (_giveSwitch is null && HasGiveSwitch)
+        {
+            // В окне без исходного субъекта все действия выполняются над тем же черновиком.
+            if (_recipientSwitch.Choices.Contains(kind)) _recipientSwitch.Chosen = kind;
+            NotifyTitle();
+            return;
+        }
+        if (GiveSwitch?.Choose(kind) == true)
+        {
+            _shell.CloseModal(false);
+        }
+        OnPropertyChanged(nameof(ShownOkText));
+    }
 
     /// <summary>Будущий момент над фактом: запись создаст отрицательные плановые объекты.</summary>
     private bool _plannedDelete;
 
+    /// <summary>Будущий момент над фактом – запись создаст отрицательные плановые объекты (наследникам, «Потребить»).</summary>
+    protected bool PlannedMoment => _plannedDelete;
+
+    /// <summary>«Сохранить как шаблон» – только текущим моментом: будущим «Удалить» шаблона нет (решение пользователя, 23.10.2026).</summary>
+    public bool SavesTemplate => !_plannedDelete && !CorrectionOperationId.HasValue;
+
     private void NotifyTitle()
     {
         OnPropertyChanged(nameof(HeaderText));
+        OnPropertyChanged(nameof(ShownHeaderText));
         OnPropertyChanged(nameof(OkText));
+        OnPropertyChanged(nameof(ShownOkText));
+        OnPropertyChanged(nameof(SavesTemplate));
+        OnPropertyChanged(nameof(HasGiveSwitch));
     }
+
+    /// <summary>«Работа выполнена» – на удаляемые фактические объекты (решение пользователя, 18.10.2026).</summary>
+    public LabourField Labour { get; } = new();
+
+    /// <summary>Строка «Работа выполнена» к месту: текущим моментом и над фактическими объектами.</summary>
+    private bool LabourApplies => !_sourcePlanned;
 
     /// <summary>Нижняя таблица «Поле/Значение»: свойства расходной фазы и операции.</summary>
     public List<FieldEntry> Fields { get; } = new();
 
     /// <summary>Верхняя таблица: выбранные объекты и берущиеся от них части.</summary>
     public ObservableCollection<MergePartRowViewModel> BeforeRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures).</summary>
+    public ShownMeasures Shown { get; } = new();
 
     /// <inheritdoc />
     public void RefreshWorkTime()
@@ -132,6 +214,8 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         {
             row.ShowWorkRow(show);
         }
+
+        Labour.SetVisible(show && LabourApplies);
     }
 
 
@@ -189,6 +273,12 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     [RelayCommand(CanExecute = nameof(CanGoForwardBefore))] private void LastBefore() => MoveBefore(BeforeRows.Count - 1);
 
 
+    internal void RefreshRestoredRows()
+    {
+        MoveBefore(_beforeIndex);
+        NotifyTitle();
+    }
+
     /// <summary>
     /// Выбросить текущий объект из операции — корзина в панели навигации, та же, что в
     /// «Добавить» и «Изменить» (решение пользователя). На ПОСЛЕДНЕМ объекте притухает:
@@ -226,7 +316,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         OnPropertyChanged(nameof(CanDropBefore));
     }
 
-    public bool Load()
+    public virtual bool Load()
     {
         IReadOnlyList<MergeObjectInfo> infos;
         try
@@ -240,7 +330,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Ошибка при считывании информации.\n{ex.Message}");
+            _dialog.ShowError($"Ошибка при считывании информации. {ex.Message}");
             return false;
         }
 
@@ -251,7 +341,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         }
 
         // Общее правило: с уже выбывшими объектами операции запрещены.
-        if (infos.Any(o => !o.Available))
+        if (CorrectionOperationId is null && infos.Any(o => !o.Available))
         {
             _dialog.ShowMessage("Один из объектов выбыл: операция с ним невозможна.");
             return false;
@@ -277,7 +367,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         Fields.Add(regField);
         var opField = new FieldEntry
         {
-            Name = FOpTime, IsDate = true,
+            Name = FOpTime, IsDate = true, AllowsFutureMoment = () => AllowsFutureMoment,
             // УДАЛЕНИЕ ПЛАНА — ИСКЛЮЧЕНИЕ ИЗ ОБЩЕГО ПРАВИЛА (по решению пользователя). Прочие
             // операции над плановым объектом происходят не раньше его срока (до срока объекта
             // нет даже в планах), а отказ от плана — действие СЕГОДНЯШНЕЕ: планировали, потом
@@ -296,33 +386,55 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
             }
         };
         Fields.Add(opField);
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(14, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(DefaultsKey, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
-            Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(14, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
+            Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(DefaultsKey, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
         }
 
         // Свойства расходной фазы.
         foreach (var pf in _repo.GetPhaseFields(isExpense: true))
         {
-            Fields.Add(new FieldEntry { Name = AL.Data.PhaseFieldRule.Named(pf.Name, true), Value = OperationDefaults.For(14, pf.Name), SourceFieldId = pf.Id, FieldGroup = "phaseExpense", Suggestions = _repo.GetFieldSuggestions(pf.Name, true) });
+            Fields.Add(new FieldEntry { Name = AL.Data.PhaseFieldRule.Named(pf.Name, true), Value = OperationDefaults.For(DefaultsKey, pf.Name), SourceFieldId = pf.Id, FieldGroup = "phaseExpense", Suggestions = _repo.GetFieldSuggestions(pf.Name, true) });
         }
 
+        if (GetType() == typeof(DeleteOperationViewModel) && !CorrectionOperationId.HasValue && !_sourcePlanned)
+        {
+            _recipient = new FieldEntry { Name = "Получатель", FieldGroup = "phaseExpense", IsCounterpartyChoice = true,
+                Suggestions = ObjectCounterpartyField.Suggestions(_repo) };
+            _recipient.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(FieldEntry.Value)) return;
+                RefreshRecipientChoices();
+                UpdatePlannedSign();
+            };
+            Fields.Add(_recipient);
+        }
+
+        // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на удаляемый (потребляемый)
+        // фактический объект, затем он выбывает. Будущим моментом и у плановых строки нет – работа вписывается при актуализации.
+        Labour.AddTo(Fields, DefaultsKey);
+
         // Верхняя таблица: по строке на каждый выбранный объект.
+        Shown.Update(infos.Select(i => i.Amounts));   // О, Д, П – по правилу показа (MeasureDisplay)
         BeforeRows.Clear();
         foreach (var info in infos)
         {
             MergePartRowViewModel row = null!;
             row = new MergePartRowViewModel(
-                info.Id, info.Name, info.Quantity, info.Mass, info.Sum, null,
+                info.Id, info.Name, info.Amounts, null,
                 (field, revert, message) => ShowRowInvalid(row, field, revert, message),
                 // Рабочее время исходного объекта — для столбца «Рв» (только просмотр).
                 // ТОЛЬКО ПРИ ВКЛЮЧЁННОМ ПОКАЗЕ: null — строки «Рв» в форме не будет вовсе.
                 // Столбец таблицы прячется настройкой сам, а строка формы — нет, и при
                 // выключенном показе в форме стояла бы пустая строка (та же ошибка, что была
                 // с «Контрагентом»).
-                workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+                workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime,
+                currencyNames: CurrencyNames, withPlanned: true);
             row.SetFlags(info.Composite, info.Complex);
+            row.CounterpartyField.Value = info.CounterpartyId == 0 ? string.Empty
+                : _repo.GetSubjectById(info.CounterpartyId)?.Name ?? string.Empty;
+            row.SourceLabor = info.Labor;   // Пв и Ов вместо Труда (16.10.2026)
             row.ForbidCutIfComposite();   // составной при изъятии части не режется
             // «Пл» — разряд объекта: тот же расчёт, что во всех списках (у планового объекта
             // «Дата создания» — это СРОК, и прошедший срок означает просрочку).
@@ -343,7 +455,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
             // пользователем): объект показывался числами и значками, а чем он отличается от
             // тёзки с другим сортом — не сказано. Удаление свойств не меняет, потому и
             // read-only: они принадлежат названию, а не объекту.
-            row.SetCatalogProps(_catalog.BuildReadOnlyFields(info.Name));
+            row.SetCatalogProps(_catalog.BuildReadOnlyFields(info.Name, info.Id));
 
             // Название правится только в плановом выбытии (см. SetSignedDisplay): список — из
             // справочника, как в ручном вводе. Правка названия снимает обещанную звёздочку «Рз»:
@@ -357,7 +469,8 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
                 }
             };
 
-            BeforeRows.Add(row);
+            BeforeRows.Add(Shown.Attach(row));
+            row.ValidNumber = _signFeedback.Reset;
         }
 
         UpdatePlannedSign();
@@ -382,17 +495,21 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         // так и делает: toPlannedWorld только при фактическом источнике). А момент операции над
         // плановым объектом всегда позже регистрации (его срок в будущем), и без этой оговорки
         // строки показывались бы минусом на ровном месте.
-        var planned = !_sourcePlanned
+        var planned = AllowsPlannedMoment && !_sourcePlanned
                       && TryParseDate(reg, out var r) && TryParseDate(op, out var o) && o > r;
 
         _plannedDelete = planned;
         NotifyTitle();
+        Labour.SetVisible(AL.Services.UserSettings.Current.ShowWorkTime && LabourApplies);
 
         foreach (var row in BeforeRows)
         {
+            // Получатель будущей передачи не меняет контрагента исходного объекта («Было»).
             // Уже отрицательные (плановые) объекты и так показаны минусом — их не трогаем.
             if (!IsNegativeRow(row))
             {
+                if (row.ShowNegativeSign != planned)
+                    foreach (var measure in Measures.All) _signFeedback.Reset(row.FieldOf(measure));
                 row.SetSignedDisplay(planned);
             }
         }
@@ -416,8 +533,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     }
 
     /// <summary>Строка — отрицательный плановый объект (плановое выбытие): удаляется целиком.</summary>
-    private static bool IsNegativeRow(MergePartRowViewModel row)
-        => (row.OrigQty ?? 0) < 0 || (row.OrigMass ?? 0d) < 0d || (row.OrigSum ?? 0m) < 0m;
+    private static bool IsNegativeRow(MergePartRowViewModel row) => row.Orig.AnyNegative;
 
     // ==================== ОШИБКА → КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ ====================
     //
@@ -428,7 +544,7 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     // пересоздание окна при показе сообщения и своё дело делает.
 
     /// <summary>Показать сообщение и попросить курсор в неладное поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     private FieldEntry? Field(string name)
@@ -441,19 +557,20 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     /// </summary>
     private static FieldEntry? NumberField(MergePartRowViewModel row, string? message = null)
     {
-        if (message is not null)
+        // Поля — по перечню измерителей (этап 3, 27.09.2026): и К, М, Н, и О, Д, П.
+        if (message is not null
+            && Measures.All.FirstOrDefault(m => message.Contains($"«{m.Field}»", StringComparison.Ordinal)) is { } named)
         {
-            if (message.Contains("«Количество»", StringComparison.Ordinal)) return row.QtyField;
-            if (message.Contains("«Масса»", StringComparison.Ordinal)) return row.MassField;
-            if (message.Contains("«Номинал»", StringComparison.Ordinal)) return row.SumField;
+            return row.FieldOf(named);
         }
 
-        return new[] { row.QtyField, row.MassField, row.SumField }.FirstOrDefault(f => !f.IsReadOnly);
+        return Measures.All.Select(row.FieldOf).FirstOrDefault(f => !f.IsReadOnly);
     }
 
     /// <summary>Проверить все значения верхней таблицы (для «ОК»).</summary>
     public bool ValidateBeforeInputs()
     {
+        if (!_signFeedback.CanCommit(_dialog)) return false;
         foreach (var row in BeforeRows)
         {
             // Проверка строки знает свой режим: часть объекта (≤ целого), отмена планового
@@ -485,12 +602,12 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
                 try { measure = _repo.GetObjectTypeByName(newName, null); }
                 catch { measure = null; }
 
-                if (measure is int m && m != row.ObjectType)
+                if (measure is int m && m != row.ObjectMeasure.Code)
                 {
                     MoveBefore(BeforeRows.IndexOf(row));
                     return Fail(
                         $"Объект «{newName}» учитывается по полю «{MeasureLabel(m)}», а не "
-                            + $"«{MeasureLabel(row.ObjectType)}»: впишите другое название.",
+                            + $"«{MeasureLabel(row.ObjectMeasure.Code)}»: впишите другое название.",
                         row.NameField);
                 }
             }
@@ -499,12 +616,8 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
         return true;
     }
 
-    private static string MeasureLabel(int measure) => measure switch
-    {
-        0 => "Количество",
-        1 => "Масса",
-        _ => "Номинал"
-    };
+    /// <summary>Имя поля измерителя по коду (по перечню — и у новых измерителей).</summary>
+    private static string MeasureLabel(int measure) => Measures.ByCode(measure).Field;
 
     private bool _hasInvalidBefore;
 
@@ -512,38 +625,30 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
     public bool HasInvalidBefore => _hasInvalidBefore;
 
     /// <summary>
-    /// Неверный ввод в верхней таблице (при любом способе — Enter, клик по «ОК»). Откат и
-    /// сообщение откладываются на очередь диспетчера (чтобы не менять источник во время
+    /// Неверный ввод в верхней таблице (при любом способе — Enter, клик по «ОК»). Указание
+    /// на ошибку откладывается на очередь диспетчера (чтобы не менять источник во время
     /// фиксации правки ячейки). Правившаяся ячейка запоминается: окно пересоздаётся при
     /// показе сообщения, и новое представление вернёт по ней курсор (см. OnDeleteLoaded).
     /// </summary>
     private void ShowRowInvalid(MergePartRowViewModel row, FieldEntry field, Action revert, string message)
     {
-        if (_hasInvalidBefore)
-        {
-            return;
-        }
-
+        if (_hasInvalidBefore) return;
         _hasInvalidBefore = true;
+        _signFeedback.Begin(field, message);
         PendingFocusRow = row;
         PendingFocusField = field;
-
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
         {
-            try
-            {
-                revert();
-                _dialog.ShowMessage(message);
-            }
-            finally
-            {
-                _hasInvalidBefore = false;
-            }
+            try { _signFeedback.Show(_dialog, field, message); }
+            finally { _hasInvalidBefore = false; }
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     public bool TryCommit()
     {
+        if (!_signFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, Fields, BeforeRows.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем (см. InvalidMarks).
         InvalidMarks.Clear(Fields);
         InvalidMarks.ClearRows(BeforeRows);
@@ -564,9 +669,26 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
             return Fail("Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", Field(FOpTime));
         }
 
+        if (!OperationTimeRule.ValidateRegistration(_repo, _sourceIds, regDate, _dialog, Field(FRegTime))) return false;
+
         if (regDate > now)
         {
             return Fail("Момент регистрации не может быть позже текущего момента.", Field(FRegTime));
+        }
+
+        if (!OperationTimeRule.ValidatePlannedDeletion(_repo, _sourceIds, opTime, _dialog, Field(FOpTime))) return false;
+
+        // Удаление плана — отказ от него, а не актуализация или перенос срока.
+        if (_sourcePlanned && opTime > regDate && RecipientName.Length == 0
+            && GetType() == typeof(DeleteOperationViewModel))
+        {
+            return Fail(ObjectPlanned.FutureDeletionRefusal, Field(FOpTime));
+        }
+
+        // БЕЗ БУДУЩЕГО МОМЕНТА («Потребить», решение пользователя, 05.10.2026): плановой ветви нет.
+        if (!AllowsFutureMoment && opTime > regDate)
+        {
+            return Fail(FutureMomentRefusal, Field(FOpTime));
         }
 
         // Общее правило: операция с объектом всегда позже его поступления. ПЛАНОВЫЙ ИСТОЧНИК —
@@ -598,6 +720,13 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
             return false;
         }
 
+        // ВЛОЖЕННЫЙ ТРУД (строка «Работа выполнена») – до записи: ошибка в числе останавливает операцию.
+        var addedWork = 0d;
+        if (LabourApplies && !Labour.TryRead(out addedWork, out var workError))
+        {
+            return Fail(workError ?? "Ошибочное значение трудового времени.", Labour.Field);
+        }
+
         // Что удаляется от каждого объекта (целиком или часть). Отрицательные плановые
         // объекты (плановое выбытие) идут ОТДЕЛЬНЫМ путём — отмена плана (CancelNegativePlan),
         // а не обычное удаление: у них своя механика (расход «сейчас» + остаток минусом).
@@ -624,18 +753,17 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
             {
                 MoveBefore(BeforeRows.IndexOf(row));
                 return Fail(
-                    $"Укажите, какую часть объекта «{row.Name}» удалить (хотя бы один "
+                    $"Укажите, какую часть объекта «{row.Name}» {PartVerb} (хотя бы один "
                         + $"показатель должен быть больше нуля).",
                     NumberField(row));
             }
 
-            // Целиком → «взятую часть» НЕ передаём (null): репозиторий возьмёт полную величину.
+            // Целиком → «взятую часть» НЕ передаём (пусто): репозиторий возьмёт полную величину.
             // Важно для планового удаления, показанного минусом (значение поля отрицательно, но
             // объект удаляется целиком) — иначе плановому миру ушёл бы нуль/минус. У планового
             // выбытия величина может превышать наличие, а название — быть другим (NewName).
-            parts.Add(row.IsWhole
-                ? new MergePartInput(row.ObjectId, true, null, null, null, row.NewName)
-                : new MergePartInput(row.ObjectId, false, row.TakenQty, row.TakenMass, row.TakenSum, row.NewName));
+            // Взятое — по всем измерителям (этап 3, 27.09.2026).
+            parts.Add(PartOf(row));
         }
 
         if (parts.Count < 1 && cancels.Count < 1)
@@ -646,28 +774,148 @@ public sealed partial class DeleteOperationViewModel : ObservableObject, IWorkTi
 
         try
         {
+            if (_recipient is not null && RecipientName.Length > 0 && _recipientSwitch.Chosen == GiveKind.Exchange)
+            {
+                var subjectId = _appState.CurrentSubjectId
+                    ?? Convert.ToInt32(_repo.FindId("Справочник субъектов", "Имя", _appState.CurrentSubjectName));
+                var found = _repo.FindId("Справочник субъектов", "Имя", RecipientName);
+                if (found is null or DBNull || Convert.ToInt32(found) == subjectId)
+                    return Fail("Выберите получателя, отличного от текущего субъекта.", _recipient);
+                var side = new ExchangeSideInput(regDate, opTime, comment, expensePhaseValues,
+                    Array.Empty<PhaseValueData>(), operationValues);
+                return ExecutionExchange.Receive(_repo, _appState, _dialog, _shell, Convert.ToInt32(found), RecipientName,
+                    receive =>
+                    {
+                        _repo.StageReceivedWork(subjectId, receive.CollectedWork, receive.Labour.ToolId);
+                        _repo.ExchangeWithoutSync(subjectId, Convert.ToInt32(found), parts, side,
+                            receive.CollectedItems!, receive.CollectedSide!, UserSettings.Current.MainCurrency,
+                            givenWork: addedWork, receivedFromCounterpartyId: receive.CollectedCounterpartyId);
+                    });
+            }
+            if (!Labour.ToolChanged && CorrectionOperationId is int original && (_originalPlanCancellation is decimal previous
+                ? cancels.Count == 1 && cancels[0].Magnitude == previous
+                : IsTextOnly(opTime, addedWork, parts)))
+            {
+                if (_correctionOperations.Length > 1 && CorrectionInitiator is int initiator)
+                {
+                    var corrections = _correctionOperations.Select(id => LatestOperationEdit.ReadText(_repo, id,
+                        comment, Fields, group => group switch
+                        {
+                            "operation" => operationValues,
+                            "phaseExpense" => expensePhaseValues,
+                            _ => Array.Empty<PhaseValueData>()
+                        })).ToArray();
+                    _repo.CorrectOperations(corrections, initiator);
+                    return true;
+                }
+
+                var source = _repo.GetOperationCorrection(original);
+                var editableFields = Fields.Where(f => f.FieldGroup == "phaseExpense" && f.SourceFieldId.HasValue)
+                    .Select(f => f.SourceFieldId!.Value).ToHashSet();
+                var phases = source.Phases.Where(p => p.IsExpense != _plannedDepartureCorrection)
+                    .Select(p => new PhaseCorrection(p.PhaseId, expensePhaseValues
+                        .Concat(p.Values.Where(v => !editableFields.Contains(v.Key))
+                            .Select(v => new PhaseValueData(v.Key, v.Value))).ToList())).ToList();
+                _repo.CorrectOperation(original, comment, operationValues, phases, null,
+                    Array.Empty<PhaseValueData>(), initiatorSubjectId: CorrectionInitiator);
+                return true;
+            }
+
             // Отмена плановых выбытий (каждое — своя операция «Удалить»: расход
             // минус-объекта «сейчас», при частичной отмене — остаток снова минусом).
             foreach (var c in cancels)
             {
                 _repo.CancelNegativePlan(c.ObjectId, c.Magnitude,
-                    comment.Length == 0 ? null : comment, expensePhaseValues, operationValues);
+                    comment.Length == 0 ? null : comment, expensePhaseValues, operationValues,
+                    CorrectionOperationId, CorrectionInitiator);
             }
 
             if (parts.Count > 0)
             {
-                _repo.DeleteObjectParts(parts, regDate, opTime,
-                    comment.Length == 0 ? null : comment, expensePhaseValues, operationValues);
+                Write(parts, regDate, opTime, comment.Length == 0 ? null : comment, expensePhaseValues, operationValues, addedWork);
             }
 
             return true;
         }
+        catch (InvalidOperationException ex) when (ex.Message is "Нельзя потребить больше, чем имеется."
+            or "Нельзя удалить больше, чем имеется.")
+        {
+            var row = BeforeRows.FirstOrDefault(r => !r.IsWhole) ?? BeforeRows.FirstOrDefault();
+            return Fail(ex.Message, row is null ? null : NumberField(row));
+        }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось удалить объекты.\n{ex.Message}");
+            _dialog.ShowError($"{WriteErrorText} {ex.Message}");
             return false;
         }
     }
+
+    // ==================== Наследник «Потребить» (решение пользователя, 05.10.2026) ====================
+    //
+    // Второе окно «17. Потребить» – это окно «Удалить» без будущего момента (ConsumeOperationViewModel): та же
+    // таблица «Было» с изъятием части, те же свойства операции и расходной фазы, другая запись.
+
+    /// <summary>Тема Помощи значка «?» окна.</summary>
+    public virtual string HelpTopic => "Удалить";
+
+    /// <summary>Ключ умолчаний операции (OperationDefaults).</summary>
+    protected virtual int DefaultsKey => 14;
+
+    /// <summary>Будущий момент операции допустим (плановое выбытие). У «Потребить» – нет.</summary>
+    protected virtual bool AllowsPlannedMoment => true;
+
+    /// <summary>
+    /// Будущий момент операции допустим (без режима «Создать отрицательный плановый объект» – его даёт <see cref="AllowsPlannedMoment"/>).
+    /// У «Выплатить зарплату» – да: плановая выплата (решение пользователя, 26.10.2026).
+    /// </summary>
+    protected virtual bool AllowsFutureMoment => AllowsPlannedMoment;
+
+    /// <summary>Сообщение, когда будущий момент недопустим.</summary>
+    protected virtual string FutureMomentRefusal => "Момент операции не может быть позже момента регистрации.";
+
+    /// <summary>Глагол в сообщении о части объекта («какую часть объекта … удалить»).</summary>
+    protected virtual string PartVerb => "удалить";
+
+    /// <summary>Текст ошибки записи.</summary>
+    protected virtual string WriteErrorText => "Не удалось удалить объекты.";
+
+    /// <summary>Запись выбранного (целые объекты и части).</summary>
+    protected virtual void Write(IReadOnlyList<MergePartInput> parts, DateTime regDate, DateTime opTime, string? comment,
+        IReadOnlyList<PhaseValueData> expensePhaseValues, IReadOnlyList<PhaseValueData> operationValues, double addedWork)
+    {
+        if (RecipientName.Length == 0)
+        {
+            _repo.DeleteObjectParts(parts, regDate, opTime, comment, expensePhaseValues, operationValues, addedWork,
+                CorrectionOperationId, CorrectionInitiator);
+            return;
+        }
+        var subjectId = _appState.CurrentSubjectId
+            ?? Convert.ToInt32(_repo.FindId("Справочник субъектов", "Имя", _appState.CurrentSubjectName));
+        var found = _repo.FindId("Справочник субъектов", "Имя", RecipientName);
+        if (found is null or DBNull)
+            throw new InvalidOperationException("Выберите получателя.");
+        var recipientId = Convert.ToInt32(found);
+        if (_recipientSwitch.Chosen == GiveKind.Consume)
+        {
+            if (_repo.GetSubjectGroup(recipientId) == SubjectSide.OtherTab)
+                throw new InvalidOperationException(ConsumeObjectsViewModel.OwnOrWorkerOnly);
+            _repo.ConsumeObjects(recipientId, parts, regDate, opTime, comment, expensePhaseValues, operationValues, addedWork);
+            return;
+        }
+        if (recipientId == subjectId)
+            throw new InvalidOperationException("Выберите получателя, отличного от текущего субъекта.");
+        var side = new ExchangeSideInput(regDate, opTime, comment, expensePhaseValues,
+            Array.Empty<PhaseValueData>(), operationValues);
+        if (opTime > regDate)
+            _repo.ExchangePlanned(subjectId, recipientId, parts, Array.Empty<MergePartInput>(), side, side,
+                11, UserSettings.Current.MainCurrency, addedWork);
+        else
+            _repo.ExchangeObjects(subjectId, recipientId, parts, Array.Empty<MergePartInput>(), side, side,
+                11, UserSettings.Current.MainCurrency, addedWork);
+    }
+
+    private static MergePartInput PartOf(MergePartRowViewModel row)
+        => MergePartInput.Of(row.ObjectId, row.IsWhole, row.IsWhole ? Amounts.Empty : row.Taken, row.NewName);
 
     private static bool TryParseDate(string? s, out DateTime value)
     {

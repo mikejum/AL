@@ -1,4 +1,3 @@
-using System;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -6,28 +5,30 @@ using AL.Services;
 namespace AL.ViewModels;
 
 /// <summary>
-/// ВЕТВЬ «СВОИ» СПРАВОЧНИКА СУБЪЕКТОВ — таблица «Имя» + «Свои», только для просмотра.
+/// ВЕТВЬ ГРУППЫ СПРАВОЧНИКА СУБЪЕКТОВ — «Свои», «Чужие» или «Работники»: имена субъектов этой
+/// группы, только для просмотра (решение пользователя, 30.09.2026; прежде ветвь была одна,
+/// «Свои», и показывала всех субъектов с галочкой у своих).
 ///
-/// Открывается переходом по ветви «Свои», что висит под «Именем» в дереве структуры, — так же,
-/// как «Валюта» висит под «Названием» в справочнике объектов. Показывает ВСЕХ субъектов подряд,
-/// своих и чужих, а галочка стои́т у своих.
+/// Открывается переходом по ветви под «Именем» в дереве структуры — так же, как «Валюта» висит
+/// под «Названием» в справочнике объектов.
 ///
 /// ⚠️ ПРАВИТЬ ЗДЕСЬ НЕЛЬЗЯ НИЧЕГО (решение пользователя). Субъектов заводят в корневой таблице
-/// справочника, и там же ярлык («Свои»/«Чужие») решает, в какую половину запись попадёт: поля
-/// «Свой» в форме нет и не будет — переноса между половинами не существует (см. SubjectSide),
-/// а значит, и правки признака. Окно это — взгляд на справочник, а не второй способ его вести.
+/// справочника, и там же ярлык решает, в какую группу запись попадёт: окно это — взгляд на справочник, а не второй способ его вести.
 /// </summary>
 public sealed class SubjectSideViewModel : ReferenceTableViewModel
 {
-    private SubjectSideViewModel(IReferenceRepository repository, IDialogService dialog, IShellHost shell)
-        : base(SubjectSide.OwnTitle, SubjectSide.ViewOptions, repository, dialog, shell)
+    private readonly int _group;
+
+    private SubjectSideViewModel(IReferenceRepository repository, IDialogService dialog, IShellHost shell, int group)
+        : base(SubjectSide.TitleOf(group), SubjectSide.ViewOptions, repository, dialog, shell)
     {
+        _group = SubjectSide.Clamp(group);
     }
 
     /// <summary>Окно ветви поверх дерева. <paramref name="level"/> — номер в стопке окон.</summary>
     public static SubjectSideViewModel Create(IReferenceRepository repository,
-        IDialogService dialog, IShellHost shell, int level)
-        => new(repository, dialog, shell)
+        IDialogService dialog, IShellHost shell, int level, int group)
+        => new(repository, dialog, shell, group)
         {
             ShowBackButton = true,
             WindowLevel = level,
@@ -42,29 +43,24 @@ public sealed class SubjectSideViewModel : ReferenceTableViewModel
     /// <summary>Ни одно поле не правится — ни в таблице, ни в форме.</summary>
     protected override bool IsColumnReadOnly(string column, bool inserting) => true;
 
+    /// <summary>Только субъекты своей группы.</summary>
+    protected override string SideFilter
+        => View?.Table is { } data && data.Columns.Contains(SubjectSide.Column)
+            ? SubjectSide.Where(_group)
+            : string.Empty;
+
     /// <summary>
-    /// ПОКАЗЫВАЕМ ДВА СТОЛБЦА — «Имя» и «Свои», — и ничего больше. Пользователь мог завести
-    /// субъектам свои поля (телефон, адрес); здесь они не к месту: ветвь про одно — свой или
-    /// чужой, — а вся запись целиком видна в корневой таблице.
+    /// ПОКАЗЫВАЕМ «ИМЯ» и ничего больше. Пользователь мог завести
+    /// субъектам свои поля (телефон, адрес); здесь они не к месту: ветвь про одно — кто в
+    /// группе, — а вся запись целиком видна в корневой таблице.
     /// </summary>
     public override bool IsHiddenColumn(string? name)
         => base.IsHiddenColumn(name)
-           || !(string.Equals(name, Table.UniqueColumn, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(name, SubjectSide.ViewColumn, StringComparison.OrdinalIgnoreCase));
+           || !string.Equals(name, Table.UniqueColumn, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// «Свой» → «Свои»: заголовок столбца читается как название ветви (решение пользователя).
-    /// Переименование ЗДЕСЬ, в прочитанной таблице, а не в базе: имя столбца базы менять нельзя —
-    /// его знает вся программа, — а переписывать заголовок в разметке негде: столбцы строятся
-    /// сами, по прочитанным данным.
-    /// </summary>
     protected override void OnDataLoaded(DataTable data)
     {
         base.OnDataLoaded(data);
-
-        if (data.Columns.Contains(SubjectSide.Column) && !data.Columns.Contains(SubjectSide.ViewColumn))
-        {
-            data.Columns[SubjectSide.Column]!.ColumnName = SubjectSide.ViewColumn;
-        }
+        ServiceColumn.Mark(data, SubjectSide.Column);
     }
 }

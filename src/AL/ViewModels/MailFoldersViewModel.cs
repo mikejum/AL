@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Linq;
+﻿using System.Collections.ObjectModel;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -27,13 +25,11 @@ public sealed record MailFolderRow(string Counterparty, string Folder);
 public sealed partial class MailFoldersViewModel : ObservableObject
 {
     private readonly IReferenceRepository _repo;
-    private readonly IDialogService _dialog;
     private readonly IShellHost _shell;
 
     public MailFoldersViewModel(IReferenceRepository repo, IDialogService dialog, IShellHost shell)
     {
         _repo = repo;
-        _dialog = dialog;
         _shell = shell;
         Reload();
     }

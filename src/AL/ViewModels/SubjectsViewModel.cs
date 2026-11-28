@@ -11,8 +11,9 @@ namespace AL.ViewModels;
 /// по двойному клику по строке (см. <see cref="SetAsCurrentSubject"/>), отображается внизу
 /// левой панели.
 ///
-/// ДВЕ ПОЛОВИНЫ — «Свои» и «Чужие» (см. <see cref="SubjectSide"/>): своих ведёт эта база,
-/// чужие живут в базах контрагентов. Переключаются ярлыками, признак — столбец «Свой».
+/// ТРИ ГРУППЫ — «Свои», «Чужие», «Работники» (см. <see cref="SubjectSide"/>, 30.09.2026): своих
+/// ведёт эта база, чужие живут в базах контрагентов, работники — те же чужие без синхронизации,
+/// с «Ценой Рв». Переключаются ярлыками, признак — столбец «Группа».
 /// </summary>
 public sealed class SubjectsViewModel : ReferenceTableViewModel
 {
@@ -32,22 +33,58 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
         // загрузка, и таблица открывается сразу на нужном ярлыке, без промежуточного показа
         // чужой половины. Записи в настройки здесь не происходит — см. OnSideTabChanged.
         SelectedSideTab = SubjectSide.Clamp(UserSettings.Current.SubjectsTab);
+
+        // РАБОТНИКИ – ТОЛЬКО У «Я САМ» (решение пользователя, 16.10.2026): работники принадлежат ему (их объекты-субъекты – у него),
+        // у прочих своих ярлык «Работники» притушен. Сменили текущего субъекта – ярлык перепроверяется.
+        KeepWorkerTabAvailable();
+        _appState.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(IAppState.CurrentSubjectId))
+            {
+                OnPropertyChanged(nameof(SideTab3Enabled));
+                KeepWorkerTabAvailable();
+            }
+        };
     }
 
-    // ==================== Ярлыки «Свои» / «Чужие» ====================
+    // ==================== Ярлыки «Свои» / «Чужие» / «Работники» ====================
 
-    /// <summary>Две половины справочника; порядок задан номерами в <see cref="SubjectSide"/>.</summary>
-    public override IReadOnlyList<string> SideTabs { get; } =
-        new[] { SubjectSide.OwnTitle, SubjectSide.OtherTitle };
+    /// <summary>Ярлык «Работники» – только у «Я сам» (текущий субъект – первая запись справочника; 16.10.2026).</summary>
+    public override bool SideTab3Enabled
+    {
+        get
+        {
+            try
+            {
+                return Repository.GetSelfSubject() is not { } self || _appState.CurrentSubjectId is not int id || id == self.Id;
+            }
+            catch
+            {
+                return true;   // база не прочиталась – не запираем
+            }
+        }
+    }
+
+    /// <summary>Притушенный ярлык «Работники» открытым не остаётся – «Свои».</summary>
+    private void KeepWorkerTabAvailable()
+    {
+        if (SelectedSideTab == SubjectSide.WorkerTab && !SideTab3Enabled)
+        {
+            SelectedSideTab = SubjectSide.OwnTab;
+        }
+    }
+
+    /// <summary>Три группы справочника; порядок задан номерами в <see cref="SubjectSide"/>.</summary>
+    public override IReadOnlyList<string> SideTabs { get; } = SubjectSide.Titles;
 
     /// <summary>
-    /// Отбор открытой половины. Столбца может не оказаться (база старой схемы) — тогда отбора
+    /// Отбор открытой группы. Столбца может не оказаться (база старой схемы) — тогда отбора
     /// нет вовсе: пустой отбор показывает всех, а неверный уронил бы и сам показ, и запасной
     /// путь разбора отбора (он присваивает то же выражение).
     /// </summary>
     protected override string SideFilter
         => View?.Table is { } data && data.Columns.Contains(SubjectSide.Column)
-            ? $"[{SubjectSide.Column}] = {(SelectedSideTab == SubjectSide.OtherTab ? "False" : "True")}"
+            ? SubjectSide.Where(SubjectSide.Clamp(SelectedSideTab))
             : string.Empty;
 
     /// <summary>
@@ -89,9 +126,6 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
         // уведомления она осталась бы в том виде, в каком окно открылось.
         OnPropertyChanged(nameof(ShowSubjectSettingsButton));
 
-        // КНОПКА СВЯЗИ ЖИВЁТ ТОЛЬКО НА «ЧУЖИХ», а ярлык переключают на ходу — без уведомления
-        // она осталась бы в том виде, в каком окно открылось.
-
         // Восстановление ярлыка при создании окна проходит этим же путём — записывать в файл
         // то, что в нём и лежит, незачем.
         if (UserSettings.Current.SubjectsTab == tab)
@@ -104,12 +138,12 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     }
 
     /// <summary>
-    /// «Свой» — служебный столбец: полем справочника он не показывается ни в таблице, ни в
-    /// форме, ни в списке полей. Его показ — ярлыки и две ветви дерева структуры.
+    /// «Группа» (и прежний «Свой») — служебный столбец: полем справочника он не показывается ни
+    /// в таблице, ни в форме, ни в списке полей. Его показ — ярлыки и три ветви дерева структуры.
     /// </summary>
     public override bool IsHiddenColumn(string? name)
         => base.IsHiddenColumn(name)
-           || string.Equals(name, SubjectSide.Column, System.StringComparison.OrdinalIgnoreCase)
+           || SubjectSide.IsServiceColumn(name)
            // Индивидуальные настройки контрагента — тоже служебные: их место в своём окне
            // (кнопка «Индивидуальные настройки»), а не в ряду полей справочника.
            || SubjectSettings.IsSettingColumn(name);
@@ -122,6 +156,7 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     protected override void OnDataLoaded(DataTable data)
     {
         ServiceColumn.Mark(data, SubjectSide.Column);
+
         foreach (var c in SubjectSettings.Columns)
         {
             ServiceColumn.Mark(data, c);
@@ -129,22 +164,27 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     }
 
     /// <summary>
-    /// НОВАЯ ЗАПИСЬ ПОПАДАЕТ В ОТКРЫТУЮ ПОЛОВИНУ. Поля «Свой» в форме нет (оно служебное),
+    /// НОВАЯ ЗАПИСЬ ПОПАДАЕТ В ОТКРЫТУЮ ГРУППУ. Поля «Группа» в форме нет (оно служебное),
     /// поэтому признак ставит окно — по ярлыку, на котором запись заводят. У ПРАВКИ признак не
-    /// трогаем: переноса между половинами нет (см. SubjectSide).
+    /// трогаем: переноса между группами нет (см. SubjectSide). Прежний «Свой» ставится тоже:
+    /// свой — Да, чужой и работник — Нет (им пользуется сборка из папки бота).
     /// </summary>
     protected override void OnBeforeRowSave(DataRow row, bool inserting)
     {
-        if (!inserting || !row.Table.Columns.Contains(SubjectSide.Column))
+        if (!inserting)
         {
             return;
         }
 
-        row[SubjectSide.Column] = SelectedSideTab != SubjectSide.OtherTab;
+        var group = SubjectSide.Clamp(SelectedSideTab);
+        if (row.Table.Columns.Contains(SubjectSide.Column))
+        {
+            row[SubjectSide.Column] = group;
+        }
     }
 
     /// <summary>
-    /// ИМЕНА СУБЪЕКТОВ НЕ ПОВТОРЯЮТСЯ НИ В ОДНОЙ ИЗ ПОЛОВИН: имя — ключ, по которому субъекта
+    /// ИМЕНА СУБЪЕКТОВ НЕ ПОВТОРЯЮТСЯ НИ В ОДНОЙ ИЗ ГРУПП: имя — ключ, по которому субъекта
     /// находят отборы и отчёты, и два «Иванова» в разных ярлыках были бы неразличимы. Но
     /// занятое имя может лежать на ДРУГОМ ярлыке, и обычный отказ «уже существует» указывал бы
     /// на запись, которой на экране нет. Поэтому называем ярлык.
@@ -157,14 +197,14 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
             return base.DuplicateKeyMessage(name);
         }
 
-        var clashIsOwn = IsOwnRow(clash);
-        if (clashIsOwn == (SelectedSideTab != SubjectSide.OtherTab))
+        var clashGroup = GroupOfRow(clash);
+        if (clashGroup == SubjectSide.Clamp(SelectedSideTab))
         {
             return base.DuplicateKeyMessage(name);   // повтор на том же ярлыке — он и так виден
         }
 
         return $"Субъект «{name}» уже заведён на ярлыке "
-               + $"«{(clashIsOwn ? SubjectSide.OwnTitle : SubjectSide.OtherTitle)}». "
+               + $"«{SubjectSide.TitleOf(clashGroup)}». "
                + "Имена субъектов не могут повторяться ни на одной из вкладок справочника.";
     }
 
@@ -194,13 +234,16 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     }
 
     /// <summary>
-    /// Строка — СВОЙ субъект? Столбца может не быть (база старой схемы) — тогда своими считаем
-    /// всех: так справочник работает ровно как до деления на половины, а не запрещает всё подряд.
+    /// Группа строки. Столбца может не быть (база старой схемы) — тогда своими считаем всех: так
+    /// справочник работает ровно как до деления на группы, а не запрещает всё подряд.
     /// </summary>
-    private static bool IsOwnRow(DataRow row)
-        => !row.Table.Columns.Contains(SubjectSide.Column)
-           || row[SubjectSide.Column] is null or DBNull
-           || System.Convert.ToBoolean(row[SubjectSide.Column]);
+    private static int GroupOfRow(DataRow row)
+        => row.Table.Columns.Contains(SubjectSide.Column)
+            ? SubjectSide.Read(row[SubjectSide.Column])
+            : SubjectSide.OwnTab;
+
+    /// <summary>Строка — СВОЙ субъект (работник и чужой — нет).</summary>
+    private static bool IsOwnRow(DataRow row) => GroupOfRow(row) == SubjectSide.OwnTab;
 
     /// <summary>
     /// СЛУЖЕБНОЕ ИМЯ. Отчёт хранит критерий «Субъект: Имя = [Текущий субъект]» — подстановку,
@@ -211,7 +254,7 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     public const string CurrentSubjectName = "Текущий субъект";
 
     /// <summary>Имя субъекта не может совпасть со служебной подстановкой текущего субъекта.</summary>
-    protected override string? ValidateFieldValue(string column, string text)
+    protected override string? ValidateFieldValueCore(string column, string text)
     {
         if (string.Equals(column, "Имя", System.StringComparison.OrdinalIgnoreCase))
         {
@@ -225,12 +268,19 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
             {
                 return $"Имя «{CurrentSubjectName}» служебное, его ввод запрещен.";
             }
+
+            // ИМЯ НЕ ПЕРЕСЕКАЕТСЯ С НАЗВАНИЕМ ОБЪЕКТА (субъектный формат, решение пользователя, 05.10.2026):
+            // свои и работники – ещё и объекты под своим именем.
+            if (Repository.SubjectNameClash(name) is { } clash)
+            {
+                return clash;
+            }
         }
 
-        return base.ValidateFieldValue(column, text);
+        return base.ValidateFieldValueCore(column, text);
     }
 
-    private const string EditHeader = "1. Справочник субъектов";
+    private const string EditHeader = "1. Свойства субъектов";
     private const string SelectHeader = "Выбрать текущий субъект (двойным кликом)";
 
     private string _headerText = EditHeader;
@@ -243,6 +293,18 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     protected override string NounAccusative => "субъекта";
     protected override string NounGenitive => "субъекта";
     protected override string NounPluralGenitive => "субъектов";
+
+    /// <summary>
+    /// ЗАГОЛОВОК ОКНА ДОБАВЛЕНИЯ – С ГРУППОЙ ОТКРЫТОГО ЯРЛЫКА (решение пользователя, 21.10.2026): «Добавить субъекта «Свой» в
+    /// справочник» (Свой, Чужой, Работник).
+    /// </summary>
+    public override string AddTitle => AL.Services.Lang.F("Добавить субъекта «{0}» в справочник",
+        AL.Services.Lang.T(SubjectSide.Clamp(SelectedSideTab) switch
+        {
+            SubjectSide.OtherTab => "Чужой",
+            SubjectSide.WorkerTab => "Работник",
+            _ => "Свой"
+        }));
 
     /// <summary>
     /// Заголовок правой панели. По умолчанию — «Редактировать справочник субъектов»
@@ -405,6 +467,12 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     /// </summary>
     protected override void OnAfterRowSave(bool inserting)
     {
+        // Объект-человек – вслед за именем субъекта (субъектный формат, 05.10.2026).
+        if (!inserting)
+        {
+            Repository.SyncSubjectObjectNames();
+        }
+
         if (inserting || _appState.CurrentSubjectId is not int id || View?.Table is not DataTable data
             || !data.Columns.Contains(Table.IdColumn) || !data.Columns.Contains(Table.UniqueColumn))
         {
@@ -431,6 +499,49 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
     }
 
     /// <summary>
+    /// СУБЪЕКТ – ОН ЖЕ ОБЪЕКТ (решение пользователя, 05.10.2026): у своего и работника заводится объект-человек
+    /// (К = 1, субъектный, составной, сложный) служебным «Добавить»; владелец – сам свой субъект, у работника – «Я сам».
+    /// </summary>
+    /// <summary>
+    /// НОВЫЙ СУБЪЕКТ, ЕГО ОБЪЕКТ И ЦЕНА ЧАСА – ОДНОЙ ТРАНЗАКЦИЕЙ (решение пользователя, 15.10.2026): прежде запись субъекта фиксировалась
+    /// сама, и «Назад» в окне цены оставлял субъекта без объекта и цены. Отказ теперь откатывает всё, окно записи остаётся заполненным.
+    /// </summary>
+    protected override void SaveData(DataTable data)
+    {
+        if (data.GetChanges(DataRowState.Added) is null)
+        {
+            base.SaveData(data);
+            return;
+        }
+
+        Repository.SaveSubjectsWithObjects(Table, data, AL.Services.AppClock.Now);
+    }
+
+    protected override void OnRecordSaved(string name, System.Collections.Generic.IReadOnlyList<FieldEntry> fields)
+    {
+        try
+        {
+            if (Repository.FindId(SubjectSide.Table, "Имя", name) is { } id)
+            {
+                Repository.EnsureSubjectObject(System.Convert.ToInt32(id), AL.Services.AppClock.Now);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            Dialog.ShowMessage(ex.Message);
+        }
+    }
+
+    /// <summary>Удаление субъекта уносит его незадействованный объект-человек (05.10.2026).</summary>
+    protected override void OnRowDeleting(DataRow row, object id)
+    {
+        if (id is not (null or System.DBNull))
+        {
+            Repository.DeleteSubjectObject(System.Convert.ToInt32(id));
+        }
+    }
+
+    /// <summary>
     /// Установить выбранную строку текущим субъектом. Вызывается ТОЛЬКО по двойному
     /// клику по строке (не при обычном выборе строки). После установки — сообщение.
     ///
@@ -449,8 +560,8 @@ public sealed class SubjectsViewModel : ReferenceTableViewModel
         if (!IsOwnRow(row.Row))
         {
             Dialog.ShowMessage(
-                "Текущим субъектом можно сделать только своего – за чужого учёт ведёт он сам, "
-                + "в своей базе.");
+                "Текущим субъектом можно сделать только своего – за чужого и работника учёт "
+                + "ведётся не в этой базе.");
             return;
         }
 

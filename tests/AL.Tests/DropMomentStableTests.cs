@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -72,10 +69,6 @@ public sealed class DropMomentStableTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -103,7 +96,7 @@ public sealed class DropMomentStableTests : IDisposable
     /// <summary>Строка объекта из «Все объекты» – ровно та, что тащат и по которой строится меню.</summary>
     private DataRowView RowOf(string name)
     {
-        var all = new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+        var all = ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell);
         all.Activate();
         Assert.NotNull(all.View);
         return all.View!.Cast<DataRowView>()
@@ -153,6 +146,14 @@ public sealed class DropMomentStableTests : IDisposable
         Assert.True(modify.AcceptsRow(row));
         modify.Activate();
         Assert.True(modify.AcceptsRow(row));
+
+        // План можно удалить до срока, и проверка броска совпадает с видимостью в окне.
+        var delete = new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+        Assert.True(delete.AcceptsRow(row));
+        Assert.True(delete.ShowsObjects(new[] { Convert.ToInt32(row["ID"]) }));
+        delete.Activate();
+        Assert.True(delete.AcceptsRow(row));
+        Assert.Contains(delete.View!.Cast<DataRowView>(), r => Convert.ToInt32(r["ID"]) == Convert.ToInt32(row["ID"]));
 
         // «Собрать» открывается на текущем моменте – планового объекта в его списке нет, и
         // перетаскивание его не принимает (ни до захода, ни после).

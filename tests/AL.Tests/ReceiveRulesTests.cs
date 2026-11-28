@@ -1,18 +1,13 @@
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.Services.Exchange;
-using AL.ViewModels;
 using Xunit;
 using Xunit.Abstractions;
 
 namespace AL.Tests;
 
 /// <summary>
-/// ТЕСТ 92 (решение пользователя, 25.09.2026). ПРАВИЛА ПРИЁМА ПРИСЛАННОГО ПО ДОКУМЕНТУ – они
+/// ТЕСТ 92 (решение пользователя, 25.09.2026; с 12.10.2026 – получение по извещению). ПРАВИЛА ПРИЁМА ПРИСЛАННОГО – они
 /// хранились в «Параметрах системы» и в индивидуальных настройках контрагента, но при исполнении
 /// сделки не применялись (пропали вместе с пакетным обменом 07.09.2026):
 /// а) «записывать за объектом наши свойства» – объект под тем же названием с нашими свойствами;
@@ -54,8 +49,9 @@ public sealed class ReceiveRulesTests : IDisposable
 
     private sealed class Dialog : IDialogService
     {
-        public void ShowMessage(string message, string title = "AL") { }
-        public void ShowError(string message, string title = "Ошибка") { }
+        public string Last { get; private set; } = string.Empty;
+        public void ShowMessage(string message, string title = "AL") => Last = message;
+        public void ShowError(string message, string title = "Ошибка") => Last = message;
         public bool Confirm(string message, string title = "Подтверждение") => true;
         public string? Prompt(string message, string title = "AL", string initial = "") => null;
     }
@@ -74,17 +70,8 @@ public sealed class ReceiveRulesTests : IDisposable
             new[] { new ObjectAddData(CatalogRef(name), m, qty, null, null, Traits: traits) }, NoValues, NoValues);
     }
 
-    /// <summary>Пётр передаёт нам по документу (исполнение у нас, как при «Одобрить»).</summary>
-    private void Receive(params DealItem[] items)
-    {
-        var doc = new DealDocument
-        {
-            Theme = Guid.NewGuid(), Number = 1, Created = DateTime.Now, Action = DealAction.Transfer,
-            Kind = DealKind.Offer, Sender = "Пётр", Receiver = "Я сам", Proposer = "Пётр",
-            Give = new DealSide { Items = items.ToList() }
-        };
-        DealFlow.Execute(_db.Repo, new Dialog(), doc, _db.Me, "Я сам", _petr);
-    }
+    /// <summary>Пётр прислал извещение, получение оформлено по нему (с 12.10.2026; прежде – исполнение документа сделки).</summary>
+    private void Receive(params DealItem[] items) => NoticeReceive.Run(_db, "Пётр", items);
 
     private static DealItem Mass(string name, double mass, params (string, string)[] fields)
         => new() { Name = name, Mass = mass, Fields = fields.Select(f => new PacketField { Name = f.Item1, Value = f.Item2 }).ToList() };
@@ -111,15 +98,20 @@ public sealed class ReceiveRulesTests : IDisposable
     }
 
     [Fact]
-    public void а_Наши_свойства_масса_переводится_в_штуки_коэффициентом()
+    public void а_Наши_свойства_масса_в_штуки_не_переводится_даже_при_паре()
     {
+        // 13.10.2026: коэффициенты с количеством – у пар «исходный → итоговый»; при приёме превращения нет, и масса в
+        // штуки не переводится автоматически, даже при наличии пары. Получение ждёт ручного числа (26.11.2026).
         UserSettings.Current.RenameConflictingObjects = false;
         Add("Болт", 5);
-        Assert.True(_db.Repo.SetNameFactor("Болт", toMass: true, 0.1));
+        CatalogRef("Лом болтов");   // формат не известен – пара «К↔М» подходит
+        Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, "Болт", "Лом болтов", 0.1));
 
-        Receive(Mass("Болт", 2.0));
+        var ex = Assert.Throws<InvalidOperationException>(() => Receive(Mass("Болт", 2.0)));
+        _out.WriteLine(ex.Message);
+        Assert.Contains("впишите количество", ex.Message);
 
-        Assert.Equal((1, 25, 0d), Live("Болт"));
+        Assert.Equal((1, 5, 0d), Live("Болт"));
         Assert.Null(_db.Repo.GetObjectTraitsByName("Болт 2"));
     }
 
@@ -129,9 +121,10 @@ public sealed class ReceiveRulesTests : IDisposable
         UserSettings.Current.RenameConflictingObjects = false;
         Add("Гвоздь", 5);
 
-        var ex = Assert.Throws<DealFailedException>(() => Receive(Mass("Гвоздь", 2.0)));
+        var ex = Assert.Throws<InvalidOperationException>(() => Receive(Mass("Гвоздь", 2.0)));
         _out.WriteLine(ex.Message);
-        Assert.Contains("К→М", ex.Message);
+        // Без ручного ввода числа получить объект с другим измерителем нельзя.
+        Assert.Contains("впишите количество", ex.Message);
         Assert.Equal((1, 5, 0d), Live("Гвоздь"));
     }
 
@@ -217,5 +210,74 @@ public sealed class ReceiveRulesTests : IDisposable
 
         Assert.Equal((1, 8, 0d), Live("Болт"));
         Assert.Null(_db.Repo.GetObjectTraitsByName("Болтик"));
+    }
+
+    [Theory]
+    [InlineData(false, 2, 2, 1, 2)]
+    [InlineData(true, 2, 2, 1, 2)]
+    [InlineData(false, 1, 2, 1, 1)]
+    [InlineData(true, 1, 2, 1, 1)]
+    [InlineData(false, 2, 2, 1, 1)]
+    [InlineData(true, 2, 2, 1, 1)]
+    public void Различия_Сч_и_Вщ_обрабатываются_обоими_правилами(
+        bool rename, int ourStructure, int ourMatter, int structure, int matter)
+    {
+        UserSettings.Current.RenameConflictingObjects = rename;
+        var ours = new ObjectTraitValues(Measures.Qty.Format, ourStructure, ourMatter);
+        Add("Прибор", 5, ours);
+        var incoming = new DealItem { Name = "Прибор", Quantity = 3, Format = Measures.Qty.Format,
+            Structure = structure, Matter = matter };
+
+        Receive(incoming);
+
+        Assert.Equal(ours, _db.Repo.GetObjectTraitsByName("Прибор")!.Value);
+        if (rename)
+        {
+            Assert.Equal((1, 5, 0d), Live("Прибор"));
+            Assert.Equal((1, 3, 0d), Live("Прибор 2"));
+            Assert.Equal(new ObjectTraitValues(Measures.Qty.Format, structure, matter),
+                _db.Repo.GetObjectTraitsByName("Прибор 2")!.Value);
+        }
+        else
+        {
+            Assert.Equal((1, 8, 0d), Live("Прибор"));
+            Assert.Null(_db.Repo.GetObjectTraitsByName("Прибор 2"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, false, true)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, true, true)]
+    public void Индивидуальные_правила_приоритетны_только_при_их_включении(
+        bool individual, bool globalRename, bool globalCreate)
+    {
+        UserSettings.Current.RenameConflictingObjects = globalRename;
+        UserSettings.Current.CreatePacketFields = globalCreate;
+        _db.Repo.SaveSubjectSettings(_petr, new SubjectSettingsData(individual, "", "",
+            Rename: !globalRename, CreateFields: !globalCreate));
+        var rename = individual ? !globalRename : globalRename;
+        var create = individual ? !globalCreate : globalCreate;
+        Assert.Equal((rename, create), IncomingRules.RulesFor(_db.Repo, _petr));
+        Add("Прибор", 5, new ObjectTraitValues(Measures.Qty.Format, 2, 2));
+
+        Receive(new DealItem { Name = "Прибор", Quantity = 3, Format = Measures.Qty.Format,
+            Structure = 1, Matter = 1,
+            Fields = new() { new PacketField { Name = "Материал корпуса", Value = "Сталь" } } });
+
+        var target = rename ? "Прибор 2" : "Прибор";
+        Assert.Equal(rename ? 5 : 8, Live("Прибор").Qty);
+        Assert.Equal(rename ? 3 : 0, Live("Прибор 2").Qty);
+        Assert.Equal(create ? "Сталь" : null, CatalogValue(target, "Материал корпуса"));
+        Assert.Equal(create, _db.Repo.GetColumnNames("Справочник объектов").Contains("Материал корпуса"));
+        Assert.Equal(new ObjectTraitValues(Measures.Qty.Format, rename ? 1 : 2, rename ? 1 : 2),
+            _db.Repo.GetObjectTraitsByName(target)!.Value);
+        Assert.Equal(globalRename, UserSettings.Current.RenameConflictingObjects);
+        Assert.Equal(globalCreate, UserSettings.Current.CreatePacketFields);
     }
 }

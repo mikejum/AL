@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -11,6 +8,7 @@ using Xunit.Abstractions;
 namespace AL.Tests;
 
 /// <summary>Тест пользователя № 1 (13.09.2026): коэффициент перевода при «Собрать».</summary>
+[Collection("Настройки программы")]
 public sealed class PieceWeightFactorAssembleTests : PieceWeightFactorTests
 {
     public PieceWeightFactorAssembleTests(ITestOutputHelper output) : base(output, mix: false) { }
@@ -20,6 +18,7 @@ public sealed class PieceWeightFactorAssembleTests : PieceWeightFactorTests
 }
 
 /// <summary>Тест пользователя № 2 (13.09.2026): то же, что № 1, но для «Сплавить».</summary>
+[Collection("Настройки программы")]
 public sealed class PieceWeightFactorMeltTests : PieceWeightFactorTests
 {
     public PieceWeightFactorMeltTests(ITestOutputHelper output) : base(output, mix: true) { }
@@ -30,19 +29,27 @@ public sealed class PieceWeightFactorMeltTests : PieceWeightFactorTests
 
 /// <summary>
 /// КОЭФФИЦИЕНТ ПЕРЕВОДА ПРИ СБОРКЕ (СПЛАВЛЕНИИ) ШТУЧНЫХ С ВЕСОВЫМ, РЕЗУЛЬТАТ ВЕСОВОЙ.
-/// а) окно берёт «К→М» штучных и «М→К» весовых и предлагает по ним массу и количество
+/// 22.10.2026 (решение пользователя): ПАРЫ – ТОЛЬКО У ОДНОИМЁННЫХ ИСХОДНЫХ – болт и песок разноимённы, поэтому пункты «а» и «в»
+/// ниже переведены: пары итог не предлагают, не пишутся и не переписываются; «б» и плановые – как были.
+/// (13.10.2026: коэффициенты с количеством – у пар «исходное → итог»: «К↔М» болта – пара «Болт → Смесь», «К↔М» песка – пара
+/// «Песок → Смесь» (штук смеси на килограмм песка), количество предлагается, когда пары всех исходных дают одно число.)
+/// а) окно берёт пары «Болт → Смесь» и «Песок → Смесь» и предлагает по ним массу и количество
 ///    результата; заполнены оба — запись просит стереть лишнее;
 /// б) масса результата обязана превышать массу весовых — иначе запрет (и в окне, и в базе);
 /// в) масса не изменена против предложенной — коэффициент тот же, ничего не пишется;
 ///    изменена (или предложить было нечего) — вес штуки = (масса − масса весовых) / штуки,
-///    пишется без вопроса, если включено «Высчитывать коэффициенты перевода автоматически»
-///    (решение пользователя, 19.09.2026; прежде спрашивали); выключено — операция без записи.
+///    новый пишется без вопроса, если включено «Высчитывать коэффициенты перевода автоматически»
+///    (решение пользователя, 19.09.2026), известный переписывается по вопросу; выключено — масса
+///    только по коэффициенту (решения пользователя, 12.10.2026; тест 244).
 /// Решения пользователя: у штучных разных названий коэффициент не определяется; у плановой
 /// операции — тоже (масса — прогноз).
 /// </summary>
 public abstract class PieceWeightFactorTests : IDisposable
 {
     private readonly TestBase _db;
+    // Окна здесь заполняют «Работу выполнена» не всегда: «Принудительный расчёт трудовой стоимости» (по умолчанию
+    // включён) выключается на время теста, иначе исход зависел от настроек, оставленных другими классами.
+    private readonly bool _force = UserSettings.Current.ForceCostCalculation;
     private readonly ITestOutputHelper _out;
     private readonly bool _mix;
     private readonly DateTime _t0 = new(2026, 1, 1, 10, 0, 0);
@@ -51,11 +58,16 @@ public abstract class PieceWeightFactorTests : IDisposable
     protected PieceWeightFactorTests(ITestOutputHelper output, bool mix)
     {
         _db = new TestBase();
+        UserSettings.Current.ForceCostCalculation = false;
         _out = output;
         _mix = mix;
     }
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        UserSettings.Current.ForceCostCalculation = _force;
+        _db.Dispose();
+    }
 
     protected abstract string MassWithoutFactors { get; }
 
@@ -121,10 +133,6 @@ public abstract class PieceWeightFactorTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -151,21 +159,28 @@ public abstract class PieceWeightFactorTests : IDisposable
                ?? throw new InvalidOperationException($"объекта «{name}» нет среди текущих");
     }
 
-    /// <summary>5 болтов («К→М» 0,4, если задан) и 10 кг песка («М→К» 2, если задан).</summary>
+    /// <summary>
+    /// 5 болтов и 10 кг песка; с коэффициентами – пары итога «Смесь» (13.10.2026: коэффициенты с количеством – у пар):
+    /// «Болт → Смесь» К↔М 0,4 (кг смеси на болт) и К↔К 5 (штук смеси на болт), «Песок → Смесь» К↔М 2,5 (штук смеси на кг).
+    /// Прежде – «К↔М» названий: болт 0,4, песок 2 (количество складывалось: 5 + 10 × 2 = 25).
+    /// </summary>
     private (int Bolts, int Sand) BoltsAndSand(bool withFactors)
     {
         var bolts = Add("Болт", qty: 5);
         var sand = Add("Песок", mass: 10d);
         if (withFactors)
         {
-            Assert.True(_db.Repo.SetObjectFactor(bolts, toMass: true, 0.4d));
-            Assert.True(_db.Repo.SetObjectFactor(sand, toMass: false, 2d));
+            CatalogRef("Смесь");   // итог заведён заранее, формат не известен – подходит любой вид пары
+            Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, "Болт", "Смесь", 0.4d));
+            Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyQty, "Болт", "Смесь", 5d));
+            Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, "Песок", "Смесь", 2.5d));
         }
 
         return (bolts, sand);
     }
 
-    private double? ToMass(int objectId) => _db.Repo.FactorsOfObject(objectId)?.ToMass;
+    /// <summary>Пара «название → Смесь» К↔М (у болта – масса смеси на штуку).</summary>
+    private double? ToMass(string name) => _db.Repo.PairFactor(name, "Смесь", Factors.QtyMass);
 
     // ---------------- окно ----------------
 
@@ -205,17 +220,18 @@ public abstract class PieceWeightFactorTests : IDisposable
         "Масса на выходе должна превышать массу исходных весовых объектов: величина 10, строка 2.";
 
 
-    // ================= а) умолчания по коэффициентам =================
+    // ================= а) умолчания: пары разноимённых не действуют =================
 
     [Fact]
-    public void а_Масса_и_количество_предлагаются_по_коэффициентам()
+    public void а_Пары_разноимённых_итог_не_предлагают()
     {
+        // ПРЕЖДЕ (13.10.2026) по парам «Болт → Смесь», «Песок → Смесь» предлагались масса 12 и количество 25; с 22.10.2026 пары –
+        // только у одноимённых исходных (решение пользователя: болт и песок не доли смеси) – умолчания прежние.
         var (bolts, sand) = BoltsAndSand(withFactors: true);
         var w = Open(bolts, sand);
 
-        // Масса: 10 + 5 × 0,4 = 12; количество: 5 + 10 × 2 = 25.
-        Assert.Equal(12d, double.Parse(Mass(w), CultureInfo.CurrentCulture), 6);
-        Assert.Equal("25", Qty(w));
+        Assert.Equal("1", Qty(w));
+        Assert.Equal(MassWithoutFactors, Mass(w));
     }
 
     [Fact]
@@ -229,24 +245,15 @@ public abstract class PieceWeightFactorTests : IDisposable
     }
 
     [Fact]
-    public void а_Умолчания_пересчитываются_по_взятой_части()
-    {
-        var (bolts, sand) = BoltsAndSand(withFactors: true);
-        var w = Open(bolts, sand);
-
-        // Из 5 болтов взяты 2: масса 10 + 2 × 0,4 = 10,8; количество 2 + 10 × 2 = 22.
-        w.BeforeRows.First(r => r.ObjectId == bolts).QtyField.Value = "2";
-
-        Assert.Equal(10.8d, double.Parse(Mass(w), CultureInfo.CurrentCulture), 6);
-        Assert.Equal("22", Qty(w));
-    }
-
-    [Fact]
     public void а_Заполнены_оба_поля_запись_просит_стереть_лишнее()
     {
-        var (bolts, sand) = BoltsAndSand(withFactors: true);
+        var (bolts, sand) = BoltsAndSand(withFactors: false);
         var w = Open(bolts, sand);
+        Field(w, "Количество").Value = "1";
+        Field(w, "Масса").Value = "12";
 
+        Assert.False(Commit(w));
+        Assert.Empty(_dialog.Messages);
         Assert.False(Commit(w));
         Assert.Contains("Заполните одно числовое поле: либо «Количество» (штучный объект), либо «Масса» (весовой).",
             _dialog.Messages);
@@ -264,6 +271,8 @@ public abstract class PieceWeightFactorTests : IDisposable
         var w = Open(bolts, sand);
         SetWeight(w, mass.Replace(",", CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator));
 
+        Assert.False(Commit(w));
+        Assert.Empty(_dialog.Messages);
         Assert.False(Commit(w));
         // Формат — решение пользователя: величина массы весовых и строка «Было», где весовой стоит.
         Assert.Contains(MassMessage, _dialog.Messages);
@@ -294,43 +303,27 @@ public abstract class PieceWeightFactorTests : IDisposable
         Assert.Contains(bolts, _db.LiveObjectIds());
     }
 
-    // ================= в) запись коэффициента =================
+    // ================= в) запись коэффициента: пары разноимённых не пишутся =================
 
     [Fact]
-    public void в_Умолчание_не_изменено_ничего_не_пишется()
+    public void в_Пара_разноимённых_не_переписывается()
     {
-        var (bolts, sand) = BoltsAndSand(withFactors: true);
-        var w = Open(bolts, sand);
-        Field(w, "Количество").Value = string.Empty;   // масса 12 — предложенная
-
-        Assert.True(Commit(w));
-        Assert.Empty(_dialog.Questions);
-        Assert.Equal(0.4d, ToMass(bolts)!.Value, 6);
-    }
-
-    [Fact]
-    public void в_Изменено_запись_без_вопроса()
-    {
+        // ПРЕЖДЕ масса 13 против предложенных 12 переписывала «Болт → Смесь» по вопросу (12.10.2026); с 22.10.2026 пары – только у
+        // одноимённых исходных: заданная пара здесь не действует – ни вопроса, ни правки, ни новой пары песка.
         var (bolts, sand) = BoltsAndSand(withFactors: true);
         var w = Open(bolts, sand);
         SetWeight(w, "13");
 
         Assert.True(Commit(w));
         Assert.Empty(_dialog.Questions);
-        Assert.Equal(0.6d, ToMass(bolts)!.Value, 6);   // (13 − 10) / 5
-
-        // Строка архива с новым коэффициентом ссылается на блок операции (решение пользователя, 13.09.2026).
-        using var conn = new System.Data.OleDb.OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
-        conn.Open();
-        using var last = new System.Data.OleDb.OleDbCommand(
-            "SELECT TOP 1 [Блок] FROM [Архив цен] WHERE [Название] = 'Болт' ORDER BY [ID] DESC", conn);
-        using var block = new System.Data.OleDb.OleDbCommand("SELECT MAX([ID]) FROM [Операционные блоки]", conn);
-        Assert.Equal(Convert.ToInt32(block.ExecuteScalar()), Convert.ToInt32(last.ExecuteScalar()));
+        Assert.Equal(0.4d, ToMass("Болт")!.Value, 6);
+        Assert.Equal(2.5d, ToMass("Песок")!.Value, 6);
     }
 
     [Fact]
-    public void в_Параметр_выключен_операция_идёт_без_записи()
+    public void в_Параметр_выключен_пара_разноимённых_не_запирает()
     {
+        // ПРЕЖДЕ (12.10.2026) при выключенном параметре итог обязан был равняться массе по паре; пары разноимённых не действуют.
         var saved = UserSettings.Current.AutoFactors;
         UserSettings.Current.AutoFactors = false;
         try
@@ -341,8 +334,7 @@ public abstract class PieceWeightFactorTests : IDisposable
 
             Assert.True(Commit(w));
             Assert.Empty(_dialog.Questions);
-            Assert.DoesNotContain(bolts, _db.LiveObjectIds());   // операция выполнена
-            Assert.Equal(0.4d, ToMass(bolts)!.Value, 6);           // коэффициент прежний
+            Assert.Equal(0.4d, ToMass("Болт")!.Value, 6);
         }
         finally
         {
@@ -351,43 +343,35 @@ public abstract class PieceWeightFactorTests : IDisposable
     }
 
     [Fact]
-    public void в_Коэффициента_не_было_запись_без_вопроса()
+    public void в_Коэффициента_не_было_пара_не_пишется()
     {
+        // ПРЕЖДЕ вес болта (12 − 10) / 5 = 0,4 писался без вопроса; с 22.10.2026 – только у одноимённых исходных.
         var (bolts, sand) = BoltsAndSand(withFactors: false);
         var w = Open(bolts, sand);
         SetWeight(w, "12");
 
         Assert.True(Commit(w));
         Assert.Empty(_dialog.Questions);
-        Assert.Equal(0.4d, ToMass(bolts)!.Value, 6);
+        Assert.Null(ToMass("Болт"));
+        Assert.Null(ToMass("Песок"));
     }
 
     [Fact]
-    public void в_Считается_по_взятым_штукам()
+    public void в_Штучные_разных_названий_масса_не_спрашивается()
     {
-        var (bolts, sand) = BoltsAndSand(withFactors: false);
-        var w = Open(bolts, sand);
-        w.BeforeRows.First(r => r.ObjectId == bolts).QtyField.Value = "2";
-        SetWeight(w, "11");
-
-        Assert.True(Commit(w));
-        Assert.Empty(_dialog.Questions);
-        Assert.Equal(0.5d, ToMass(bolts)!.Value, 6);   // (11 − 10) / 2
-    }
-
-    [Fact]
-    public void в_Штучные_разных_названий_вопроса_нет()
-    {
+        // ПРЕЖДЕ (12.10.2026, тест 246) окно спрашивало массу взятого у каждого штучного названия и писало пары из ответа; пары
+        // разноимённых не пишутся (22.10.2026) – спрашивать нечего.
         var bolts = Add("Болт", qty: 5);
         var nuts = Add("Гайка", qty: 3);
         var sand = Add("Песок", mass: 10d);
         var w = Open(bolts, nuts, sand);
         SetWeight(w, "12");
+        w.AskSourceAmounts = (_, _, _) => throw new InvalidOperationException("вопроса быть не должно");
 
         Assert.True(Commit(w));
         Assert.Empty(_dialog.Questions);
-        Assert.Null(ToMass(bolts));
-        Assert.Null(ToMass(nuts));
+        Assert.Null(ToMass("Болт"));
+        Assert.Null(ToMass("Гайка"));
     }
 
     [Fact]
@@ -405,7 +389,7 @@ public abstract class PieceWeightFactorTests : IDisposable
 
         Assert.True(Commit(w));
         Assert.Empty(_dialog.Questions);
-        Assert.Null(ToMass(bolts));
+        Assert.Null(ToMass("Болт"));
     }
 
     [Fact]
@@ -423,6 +407,6 @@ public abstract class PieceWeightFactorTests : IDisposable
             moment, moment, "Смесь", new Dictionary<string, object?>(), null,
             NoValues, NoValues, NoValues, mix: _mix, newSum: null, newQty: 0, newMass: 12d);
 
-        Assert.Null(ToMass(bolts));
+        Assert.Null(ToMass("Болт"));
     }
 }

@@ -1,4 +1,3 @@
-using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -47,8 +46,7 @@ namespace AL.Views;
 /// СОДЕРЖИМОЕ КНОПКИ НЕ ПРЯЧЕТСЯ: зелёный полупрозрачен (70 %), да и держится доли секунды —
 /// подпись читается сквозь него, как число сквозь подсветку счётчика.
 ///
-/// НЕУДАЧА НЕ ПОДСВЕЧИВАЕТСЯ: о ней говорит сообщение, и красная вспышка вдобавок к нему
-/// была бы криком на пустом месте.
+/// Ошибки подсвечиваются красным тем же способом.
 ///
 /// ОТКАТ — В ОДНО ДЕЙСТВИЕ, как и просили: довольно сделать тело <see cref="Flash"/> пустым;
 /// все вызовы <c>UiFlash.Ok(…)</c> при этом можно оставить на месте.
@@ -56,7 +54,8 @@ namespace AL.Views;
 public static class UiFlash
 {
     /// <summary>Цвет вспышки — тот же, что у мигания счётчика (ObjectCountBlink в App.xaml).</summary>
-    private static readonly Color Green = Color.FromArgb(0xB3, 0x4C, 0xD9, 0x64);
+    internal static readonly Color Green = Color.FromArgb(0xB3, 0x4C, 0xD9, 0x64);
+    internal static readonly Color Red = Color.FromArgb(0xB3, 0xF0, 0x45, 0x45);
 
     /// <summary>Длительность одного мелькания — как у счётчика.</summary>
     private static readonly Duration Beat = new(TimeSpan.FromMilliseconds(320));
@@ -150,13 +149,17 @@ public static class UiFlash
     /// Успех: подсветить последнюю нажатую кнопку. Для мест, где о кнопке ничего не известно, —
     /// моделей окон, общей выгрузки и прочего кода без разметки.
     /// </summary>
-    public static void Ok()
+    public static void Ok() => FlashLast(error: false);
+
+    public static void Error() => FlashLast(error: true);
+
+    private static void FlashLast(bool error)
     {
         if (_lastPressed is not null
             && _lastPressed.TryGetTarget(out var button)
             && button.IsVisible)
         {
-            Flash(button);
+            Flash(button, error: error);
         }
     }
 
@@ -176,8 +179,8 @@ public static class UiFlash
         Ok();
     }
 
-    /// <summary>Коротко подсветить элемент зелёным поверх него самого.</summary>
-    public static void Flash(UIElement element)
+    /// <summary>Коротко подсветить элемент поверх него самого.</summary>
+    public static void Flash(UIElement element, int beats = Beats, bool error = false, bool circular = false)
     {
         // ЛОВИМ ВСЁ. Подсветка — не то дело, ради которого можно уронить окно: операция к
         // этому мгновению уже выполнена, и молчаливый отказ от вспышки лучше падения
@@ -192,7 +195,7 @@ public static class UiFlash
                 return;
             }
 
-            var adorner = new FlashAdorner(element);
+            var adorner = new FlashAdorner(element, error, circular);
             layer.Add(adorner);
             adorner.Run(() =>
             {
@@ -200,7 +203,7 @@ public static class UiFlash
                 // Оставленное, оно закрасило бы кнопку насовсем (и не пускало бы мышь,
                 // если бы не IsHitTestVisible = false).
                 try { layer.Remove(adorner); } catch { /* слой уже разобран — не беда */ }
-            });
+            }, beats);
         }
         catch
         {
@@ -236,11 +239,13 @@ public static class UiFlash
     /// </summary>
     private sealed class FlashAdorner : Adorner
     {
-        private static readonly SolidColorBrush Fill = CreateFill();
+        private static readonly SolidColorBrush SuccessFill = CreateFill(Green);
+        private static readonly SolidColorBrush ErrorFill = CreateFill(Red);
+        private readonly SolidColorBrush _fill;
 
-        private static SolidColorBrush CreateFill()
+        private static SolidColorBrush CreateFill(Color color)
         {
-            var brush = new SolidColorBrush(Green);
+            var brush = new SolidColorBrush(color);
 
             // ЗАМОРАЖИВАЕМ: кисть общая на все вспышки и меняться не должна, а замороженная
             // ещё и рисуется быстрее и безопасна к обращению из любого потока.
@@ -248,8 +253,12 @@ public static class UiFlash
             return brush;
         }
 
-        public FlashAdorner(UIElement adornedElement) : base(adornedElement)
+        private readonly bool _circular;
+
+        public FlashAdorner(UIElement adornedElement, bool error, bool circular) : base(adornedElement)
         {
+            _circular = circular;
+            _fill = error ? ErrorFill : SuccessFill;
             IsHitTestVisible = false;
             Opacity = 0d;
         }
@@ -262,14 +271,21 @@ public static class UiFlash
                 return;
             }
 
+            if (_circular)
+            {
+                var circleRadius = Math.Min(size.Width, size.Height) / 2d;
+                drawingContext.DrawEllipse(_fill, null, new Point(size.Width / 2d, size.Height / 2d), circleRadius, circleRadius);
+                return;
+            }
+
             // Скругление не больше половины меньшей стороны — иначе у узкой кнопки-значка
             // прямоугольник вывернулся бы.
             var radius = Math.Min(Radius, Math.Min(size.Width, size.Height) / 2d);
-            drawingContext.DrawRoundedRectangle(Fill, null, new Rect(size), radius, radius);
+            drawingContext.DrawRoundedRectangle(_fill, null, new Rect(size), radius, radius);
         }
 
         /// <summary>Мигнуть и позвать <paramref name="done"/> по окончании.</summary>
-        public void Run(Action done)
+        public void Run(Action done, int beats)
         {
             var animation = new DoubleAnimation
             {
@@ -277,7 +293,7 @@ public static class UiFlash
                 To = 1d,
                 Duration = Beat,
                 AutoReverse = true,
-                RepeatBehavior = new RepeatBehavior(Beats),
+                RepeatBehavior = new RepeatBehavior(beats),
                 FillBehavior = FillBehavior.Stop
             };
 

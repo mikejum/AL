@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using Xunit;
 
@@ -107,18 +104,6 @@ public sealed class TraitsFromEtalonOperationsTests : IDisposable
     }
 
     [Fact]
-    public void Рабочее_время()
-    {
-        Add("Болт", qty: 2);
-
-        var moment = Moment();
-        _db.Repo.SetWorkTime(new[] { new WorkTimeInput(Obj("Болт"), 2.5d) }, moment, moment, null,
-            NoValues, NoValues, NoValues);
-
-        Assert.Equal(2.5d, Info(Obj("Болт")).WorkTime ?? 0d, 4);
-    }
-
-    [Fact]
     public void Актуализация_объектов()
     {
         Add("Кирпич", qty: 5, term: Term);
@@ -149,9 +134,13 @@ public sealed class TraitsFromEtalonOperationsTests : IDisposable
         Add("Гвоздь", qty: 3);
         Add("Доска", qty: 2, subject: petrov);
 
+        // Обмен со своим запрещён (решение пользователя, 12.10.2026): между своими – две передачи навстречу.
         var moment = Moment();
         _db.Repo.ExchangeObjects(_db.Me, petrov, new[] { Whole(Obj("Гвоздь")) },
-            new[] { Whole(Obj("Доска", petrov)) }, Side(moment, moment), Side(moment, moment), 12);
+            Array.Empty<MergePartInput>(), Side(moment, moment), Side(moment, moment), 11);
+        var back = Moment();
+        _db.Repo.ExchangeObjects(petrov, _db.Me, new[] { Whole(Obj("Доска", petrov)) },
+            Array.Empty<MergePartInput>(), Side(back, back), Side(back, back), 11);
 
         Assert.Equal(2, Info(Obj("Доска")).Quantity);
         Assert.Equal(3, Info(Obj("Гвоздь", petrov)).Quantity);

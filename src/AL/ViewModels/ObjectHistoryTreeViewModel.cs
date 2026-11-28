@@ -1,12 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Globalization;
-using System.Linq;
+﻿using System.Globalization;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 
 namespace AL.ViewModels;
 
@@ -53,8 +48,11 @@ public sealed partial class ObjectHistoryNode : ObservableObject
         bool composite, bool complex, int plannedStatus, string subject = "", bool isChange = false,
         int? quantity = null, double? mass = null, decimal? sum = null, bool isAuto = false,
         int creation = 0, bool obligation = false, DateTime? departed = null, bool truncated = false,
-        double? workTime = null, bool reserved = false)
+        double? workTime = null, bool reserved = false, bool negative = false)
     {
+        // ОТРИЦАТЕЛЬНЫЙ — по всем измерителям (признак узла истории, этап 6 «новых измерителей»,
+        // 02.10.2026) либо по тройке, которую узел несёт сам.
+        Negative = negative || quantity < 0 || mass < 0d || sum < 0m;
         Reserved = reserved;
         WorkTime = workTime;
         Obligation = obligation;
@@ -75,6 +73,9 @@ public sealed partial class ObjectHistoryNode : ObservableObject
         IsAuto = isAuto;
         Creation = creation;
     }
+
+    /// <summary>Отрицательный объект (плановое выбытие): хоть один показатель меньше нуля.</summary>
+    public bool Negative { get; }
 
     public int Id { get; }
 
@@ -115,6 +116,8 @@ public sealed partial class ObjectHistoryNode : ObservableObject
         15 => "Рабочее время",
         16 => "Исправление",
         17 => "Отмена",
+        33 => "Потребление",   // «Потребить» (05.10.2026; см. Consumption)
+        34 => "Начисление труда",   // «Начислить труд» (15.10.2026; см. OperationLabor)
         20 => "Автосоединение", // служебная: авто-соединение одинаковых объектов
         _ => string.Empty
     };
@@ -169,23 +172,30 @@ public sealed partial class ObjectHistoryNode : ObservableObject
 
     public decimal? Sum { get; }
 
-    /// <summary>
-    /// Тип объекта для значка столбца «Тип»: 0 — штучный (есть количество),
-    /// 1 — весовой (есть масса), 2 — денежный (есть номинал).
-    /// </summary>
-    public int ObjectType
-    {
-        get
-        {
-            var quantity = Quantity ?? 0;
-            var mass = Mass ?? 0d;
-            var nominal = Sum ?? 0m;
+    private Amounts _values;
 
-            // ПО НЕНУЛЕВОМУ ПОЛЮ, а не «> 0»: у планового удаления величина отрицательная,
-            // но тип объекта тот же. Ровно так считают и списки объектов.
-            return quantity != 0 ? 0 : (mass != 0d ? 1 : (nominal != 0m ? 2 : 0));
-        }
+    /// <summary>
+    /// ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 6 «новых измерителей», 02.10.2026): прежняя тройка не
+    /// знала объёма, длины и площади. Не заданы – из тройки.
+    /// </summary>
+    public Amounts Values
+    {
+        get => _values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : _values;
+        init => _values = value;
     }
+
+    /// <summary>
+    /// ПОКАЗЫВАЕМЫЕ ИЗМЕРИТЕЛИ ОКНА (этап 6 «новых измерителей», 02.10.2026): строки О, Д, П формы
+    /// – по правилу окна (см. MeasureDisplay); не задано – показ включён либо величина есть у узла.
+    /// </summary>
+    public Func<Measure, bool>? MeasureShown { get; set; }
+
+    /// <summary>
+    /// Тип объекта для значка столбца «Фт» – код измерителя (0 штучный … 5 плоский; см. Measures).
+    /// </summary>
+    // ПО НЕНУЛЕВОМУ ПОЛЮ, а не «> 0»: у планового удаления величина отрицательная,
+    // но тип объекта тот же. Ровно так считают и списки объектов.
+    public int ObjectType => AL.Services.AbstractNames.TypeCode(Values.FirstNonZero()?.Code ?? 0, Name);
 
     /// <summary>Ветвь: предки узла либо, в половине потомков, его потомки.</summary>
     public List<ObjectHistoryNode> Children { get; } = new();
@@ -220,28 +230,119 @@ public sealed partial class ObjectHistoryNode : ObservableObject
         ? OperationNumber.ToString(CultureInfo.CurrentCulture)
         : string.Empty;
 
-    /// <summary>Количество (пусто, если у объекта его нет).</summary>
-    public string QuantityText => IsUnknownRow ? "?" : FormatNum(Quantity);
+    /// <summary>Новый интерфейс величин (05.10.2026): число и единица (см. UnitShow). Выбрана единица в списке «Ед.» –
+    /// число в ней (деревья «Составных частей», «Разобрать», сеть «Истории»; 10.10.2026).</summary>
+    public string NumberText
+    {
+        get
+        {
+            if (IsUnknownRow || ChosenUnit?.Unit is not { } unit || Values.FirstNonZero() is not { } own)
+            {
+                return UnitShow.Number(Name, Values, IsUnknownRow);
+            }
+
+            var value = Values.Value(own);
+            var shown = unit.Ratio == 1d ? value : Math.Round(value / (decimal)unit.Ratio, 4, MidpointRounding.AwayFromZero);
+            return shown != 0m ? shown.ToString("#,##0.####", CultureInfo.CurrentCulture) : string.Empty;
+        }
+    }
+
+    public string UnitText => UnitShow.Unit(Name, Values, IsUnknownRow);
+
+    private IReadOnlyList<UnitChoice>? _unitChoices;
+    private UnitChoice? _chosenUnit;
+    private bool _chosenSet;
+
+    /// <summary>
+    /// «ЕД.» ДЕРЕВА – СПИСОК ЕДИНИЦ СВОЕГО ФОРМАТА (у денег – валюты названия; решение пользователя, 10.10.2026: как в
+    /// таблицах). Выбор меняет только показ «Числа» строки.
+    /// </summary>
+    public IReadOnlyList<UnitChoice> UnitChoices
+        => _unitChoices ??= IsUnknownRow || Values.FirstNonZero() is not { } own
+            ? Array.Empty<UnitChoice>()
+            : UnitPicker.OfMeasure(own, UnitShow.Units, UnitShow.CurrencyOf(Name));
+
+    /// <summary>Выбирать есть из чего – список отзывается на мышь (иначе галочки нет).</summary>
+    public bool CanChooseUnit => UnitChoices.Count > 1;
+
+    /// <summary>Выбранная единица: по умолчанию – единица названия, иначе текущая, иначе основная (как в таблицах).</summary>
+    public UnitChoice? ChosenUnit
+    {
+        get
+        {
+            if (!_chosenSet)
+            {
+                _chosenSet = true;
+                if (Values.FirstNonZero() is { } own && !IsUnknownRow)
+                {
+                    var preferred = UnitPicker.Preferred(UnitShow.Units, UnitShow.NameUnitOf(Name), own, UnitShow.CurrencyOf(Name));
+                    _chosenUnit = UnitChoices.FirstOrDefault(c => c.Unit?.Id == preferred?.Id);
+                }
+            }
+
+            return _chosenUnit;
+        }
+        set
+        {
+            if (value is null || ReferenceEquals(value, _chosenUnit))
+            {
+                return;
+            }
+
+            _chosenSet = true;
+            _chosenUnit = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NumberText));
+        }
+    }
+
+    /// <summary>Количество (пусто, если у объекта его нет); дробное («Трассировка»: в единице отчёта, например в сотнях – 19.10.2026) – как прочие измерители.</summary>
+    public string QuantityText => IsUnknownRow || MissingInTrace(Measures.Qty) ? "?"
+        : Values[Measures.Qty] is decimal q && q != decimal.Truncate(q) ? FormatMeasure(q) : FormatNum(Quantity);
 
     /// <summary>Масса — не более четырёх знаков после запятой.</summary>
-    public string MassText => IsUnknownRow ? "?" : FormatMass(Mass);
+    public string MassText => IsUnknownRow || MissingInTrace(Measures.Mass) ? "?" : FormatMass(Mass);
 
     /// <summary>Сумма — денежный формат.</summary>
-    public string SumText => IsUnknownRow ? "?" : FormatMoney(Sum);
+    public string SumText => IsUnknownRow || MissingInTrace(Measures.Sum) ? "?" : FormatMoney(Sum);
+
+    /// <summary>Объём, длина, площадь – не более четырёх знаков (этап 6 «новых измерителей»).</summary>
+    public string VolumeText => MeasureText(Measures.Volume);
+
+    public string LengthText => MeasureText(Measures.Length);
+
+    public string AreaText => MeasureText(Measures.Area);
+
+    /// <summary>Величина измерителя для показа: пусто – нет либо ноль.</summary>
+    public string MeasureText(Measure m) => IsUnknownRow || MissingInTrace(m) ? "?" : FormatMeasure(Values[m]);
+
+    /// <summary>
+    /// СЕТЬ «ТРАССИРОВКИ» – «?» ВМЕСТО ПУСТОТЫ (решение пользователя, 22.10.2026, как в отчёте): измерителя у объекта нет либо доля узла
+    /// неизвестна. Показываются только выбранные в окне «Данные» – прочие столбцы спрятаны.
+    /// </summary>
+    private bool MissingInTrace(Measure m) => IsTraceNet && ShowMissingMeasures && Values[m] is null;
+
+    /// <summary>Показывать ли «?» у пустого измерителя в сети трассировки.</summary>
+    public bool ShowMissingMeasures { get; init; } = true;
+
+    /// <summary>Дробная величина: не более четырёх знаков, ноль – пусто (как масса).</summary>
+    public static string FormatMeasure(decimal? value)
+        => value is null || value.Value == 0m ? string.Empty
+            : Math.Round(value.Value, 4, MidpointRounding.AwayFromZero).ToString("#,##0.####", CultureInfo.CurrentCulture);
 
     /// <summary>Рабочее время объекта (столбец «Рв»).</summary>
     public double? WorkTime { get; }
 
     /// <summary>Рабочее время — два знака после запятой.</summary>
-    public string WorkText => IsUnknownRow ? "?" : AL.Data.WorkTimeRule.Text(WorkTime);
+    public string WorkText => IsUnknownRow || IsTraceNet && WorkTime is null ? "?" : AL.Data.WorkTimeRule.Text(WorkTime);
 
     private static string FormatNum(int? value)
-        => value is null or 0 ? string.Empty : value.Value.ToString(CultureInfo.CurrentCulture);
+        => value is null or 0 ? string.Empty : value.Value.ToString("#,##0", CultureInfo.CurrentCulture);
 
     private static string FormatMass(double? value)
         => value is null || value.Value == 0 ? string.Empty
             : Math.Round(value.Value, 4, MidpointRounding.AwayFromZero)
-                .ToString("0.####", CultureInfo.CurrentCulture);
+                .ToString("#,##0.####", CultureInfo.CurrentCulture);
 
     private static string FormatMoney(decimal? value)
         => value is null || value.Value == 0 ? string.Empty
@@ -299,10 +400,13 @@ public sealed partial class ObjectHistoryNode : ObservableObject
         new() { Name = "Номинал", Value = SumText, IsReadOnly = true },
     };
 
-        // Резервирование выключено в «Параметрах системы» – строки «Рз» нет (17.09.2026).
-        if (!CurrentObjectsViewModel.ReserveEnabled)
+        // О, Д, П – по правилу показа окна (этап 6 «новых измерителей», 02.10.2026).
+        foreach (var m in MeasureDisplay.Hideable)
         {
-            fields.RemoveAll(f => f.IconKind == "Reserve");
+            if (MeasureShown?.Invoke(m) ?? MeasureDisplay.IsShown(m, new[] { Values }))
+            {
+                fields.Add(new FieldEntry { Name = m.Field, Value = MeasureText(m), IsReadOnly = true });
+            }
         }
 
         // МЕСТО СТРОКИ — то же, что у столбца: между «Номиналом» и «Субъектом». Форма и
@@ -314,7 +418,7 @@ public sealed partial class ObjectHistoryNode : ObservableObject
             {
                 // Имя поля в модели полное; ПОКАЗЫВАЕТСЯ «Рв» с подсказкой, как в таблице
                 // (LocField, решение пользователя, 29.09.2026).
-                Name = "Рабочее время",
+                Name = AL.Data.WorkTimeRule.Column,
                 Value = WorkText,
                 IsReadOnly = true
             });
@@ -395,9 +499,6 @@ public sealed partial class ObjectHistoryNode : ObservableObject
     /// </summary>
     public int NavKind { get; init; }
 
-    /// <summary>Дерево структуры: строка — НЕ корень (свойство/связанное поле). Для значка типа.</summary>
-    public bool NavIsField => NavKind != 0;
-
     /// <summary>Куда ведёт ветвь (для дерева навигации). Null — переход не предусмотрен.</summary>
     public object? NavTarget { get; init; }
 
@@ -406,6 +507,29 @@ public sealed partial class ObjectHistoryNode : ObservableObject
     /// навигации: корневой справочник = «1», допсправочник = его номер в реестре.
     /// </summary>
     public string NavNumber { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Дерево структуры: ЧИСЛОВОЕ поле (решение пользователя, 05.10.2026) – имя показывается со
+    /// звёздочкой («Калории*»), см. AL.Data.NumericField.
+    /// </summary>
+    public bool NavNumeric { get; init; }
+
+    /// <summary>Дерево структуры: ССЫЛОЧНОЕ поле – связь с субъектом (10.10.2026), имя с двумя звёздочками («Хозяин**»).</summary>
+    public bool NavLink { get; init; }
+
+    /// <summary>Подпись строки дерева структуры: имя, у числового поля – со звёздочкой, у ссылочного – с двумя.</summary>
+    public string NavCaption => NavCaptionOverride
+                                ?? (NavLink ? Name + AL.Data.SubjectLink.Mark : NavNumeric ? Name + AL.Data.NumericField.Mark : Name);
+
+    /// <summary>Подпись строки вместо имени поля (ветвь «Контрагенты (обязательства)» – это поле «Имя», 07.10.2026).</summary>
+    public string? NavCaptionOverride { get; set; }
+
+    /// <summary>Раздел первого уровня общего дерева свойств.</summary>
+    [ObservableProperty]
+    private bool _navSection;
+
+    /// <summary>Своя подсказка строки дерева (разделы вкладки «Отношения с…», 07.10.2026); null – подсказка по имени поля.</summary>
+    public string? NavTip { get; set; }
 
     /// <summary>Дерево структуры: поле скрыто (перечёркнутый глаз в столбце «Вид»).</summary>
     public bool NavHidden { get; set; }
@@ -420,14 +544,6 @@ public sealed partial class ObjectHistoryNode : ObservableObject
     /// <summary>Дерево структуры: правимое имя поля (в режиме ввода).</summary>
     [ObservableProperty]
     private string _editingName = string.Empty;
-
-    /// <summary>Подпись вида ветви — правый столбец дерева навигации.</summary>
-    public string NavKindText => NavKind switch
-    {
-        0 => "Справочник",
-        2 => "Дополнительный справочник",
-        _ => "Свойство"
-    };
 
     /// <summary>
     /// Подсветка НАЙДЕННОГО ВЕЩЕСТВА — на весь столбец иерархии, бледно-жёлтым. Так
@@ -517,7 +633,42 @@ public sealed partial class ObjectHistoryNode : ObservableObject
     /// <summary>Фон ячейки названия: и текущая, и помеченные Ctrl+щелчком строки — синие,
     /// как обычное множественное выделение в таблицах.</summary>
     public System.Windows.Media.Brush NameBackground =>
-        IsCurrent || IsMarked ? SelectedBrush : System.Windows.Media.Brushes.Transparent;
+        IsCurrent || IsMarked ? SelectedBrush : IsFind ? FindBrush : System.Windows.Media.Brushes.Transparent;
+
+    /// <summary>
+    /// «ТРАССИРОВКА», СЕТЬ (решения пользователя, 17.10.2026): итоговый объект – отвечает условиям забора; подсвечен жёлтым, название
+    /// полужирным.
+    /// </summary>
+    public bool IsFind { get; init; }
+
+    public System.Windows.FontWeight NameWeight => IsFind ? System.Windows.FontWeights.SemiBold : System.Windows.FontWeights.Normal;
+
+    /// <summary>За узлом искомое определить невозможно («Трассировка», 17.10.2026) – после названия пометка.</summary>
+    public bool Impossible { get; init; }
+
+    /// <summary>
+    /// «ТРАССИРОВКА», СЕТЬ (решение пользователя, 17.10.2026): Ов, Пв и «Труд» – по настройкам отчёта. <see cref="ShowWork"/> = null – прочие
+    /// окна «Истории»: «Труд» по галочке «Параметров системы» (стиль строки берёт привязку к ней).
+    /// </summary>
+    public bool? ShowWork { get; init; }
+
+    public bool IsTraceNet => ShowWork is not null;
+
+    public System.Windows.Visibility TraceWorkVisibility => ShowWork == true ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+    public bool ShowSpent { get; init; }
+
+    public bool ShowConsumed { get; init; }
+
+    public double? Spent { get; init; }
+
+    public double? Consumed { get; init; }
+
+    public string SpentText => IsUnknownRow || IsTraceNet && Spent is null ? "?" : AL.Data.WorkTimeRule.Text(Spent);
+
+    public string ConsumedText => IsUnknownRow || IsTraceNet && Consumed is null ? "?" : AL.Data.WorkTimeRule.Text(Consumed);
+
+    private static readonly System.Windows.Media.Brush FindBrush = Freeze("#FFE98A");
 
     /// <summary>Цвет названия: на синем фоне — белый.</summary>
     public System.Windows.Media.Brush NameForeground =>
@@ -628,566 +779,23 @@ public sealed partial class ObjectHistoryNode : ObservableObject
 }
 
 /// <summary>
-/// Одна половина истории — ярлык «Предки» либо «Потомки». Держит своё дерево, свой
-/// плоский список строк (для режимов «Таблица» и «Форма»), свою текущую строку и
-/// навигацию по ней. Режим просмотра общий на окно, поэтому берётся у владельца.
+/// ДЕРЕВО УЗЛОВ – построение, разметка (уровни, сквозные линии) и перенос узла. Общее для «Трассировки», окна частей
+/// «Разобрать» и дерева веществ «Разложить»; прежде жило в окне отчёта «История объекта» (снят 20.10.2026).
 /// </summary>
-public sealed partial class HistorySideViewModel : ObservableObject
+public static class HistoryTree
 {
-    private readonly ObjectHistoryTreeViewModel _owner;
-
-    public HistorySideViewModel(ObjectHistoryTreeViewModel owner, bool forward)
+    /// <summary>Величины всех узлов дерева.</summary>
+    public static void CollectAmounts(ObjectHistoryItem node, List<Amounts> into)
     {
-        _owner = owner;
-        Forward = forward;
-    }
-
-    /// <summary>true — ярлык «Потомки».</summary>
-    public bool Forward { get; }
-
-    /// <summary>Корень ярлыка — одна запись, дальше ветви.</summary>
-    public ObservableCollection<ObjectHistoryNode> Roots { get; } = new();
-
-    /// <summary>То же дерево, развёрнутое в плоский список, — для таблицы и формы.</summary>
-    public ObservableCollection<ObjectHistoryNode> Rows { get; } = new();
-
-    /// <summary>
-    /// СЕТЬ ярлыка — те же объекты, каждый один раз, связи дорожками (см. ObjectNetwork).
-    /// Узлы свои (не из дерева): в дереве объект может стоять несколько раз, в сети — один.
-    /// </summary>
-    public ObservableCollection<ObjectHistoryNode> NetRows { get; } = new();
-
-    /// <summary>Строки, по которым ходят навигация и подсветка в ТЕКУЩЕМ виде: сеть или прочие.</summary>
-    private IList<ObjectHistoryNode> Current => _owner.IsNetworkMode ? NetRows : Rows;
-
-    private static readonly List<FieldEntry> NoFields = new();
-
-    /// <summary>
-    /// ПОКАЗ «Рв» ПЕРЕКЛЮЧИЛИ — собрать строки формы заново. Данных это не касается, поэтому
-    /// историю из базы не перечитываем: перечитывание сбросило бы раскрытые ветви и текущую
-    /// строку, а на удалённом объекте ещё и показало бы окно «Объект не найден».
-    /// </summary>
-    internal void RefreshWorkTimeRow()
-    {
-        foreach (var node in Rows)
+        if (!node.IsUnknownRow)
         {
-            node.ForgetFormFields();
+            into.Add(node.Amounts);
         }
 
-        foreach (var node in NetRows)
+        foreach (var child in node.Children)
         {
-            node.ForgetFormFields();
+            CollectAmounts(child, into);
         }
-
-        OnPropertyChanged(nameof(FormFields));
-    }
-
-    /// <summary>Текущая строка: она же выделяется в дереве и правит подсветку родства.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(FormFields))]
-    private ObjectHistoryNode? _selected;
-
-    partial void OnSelectedChanged(ObjectHistoryNode? value)
-    {
-        var found = value is null ? -1 : Current.IndexOf(value);
-        if (found >= 0)
-        {
-            _index = found;
-        }
-
-        ObjectHistoryNode.ApplyHighlight(Current, value);
-        OnPropertyChanged(nameof(Position));
-
-        // Хвост строки пути показывает, где текущий объект в иерархии.
-        _owner.OnSideSelectionChanged(this);
-    }
-
-    /// <summary>
-    /// Сделать узел текущим и выделить его в дереве: щелчок по звену пути должен
-    /// двигать не только подсветку, но и само выделение.
-    /// </summary>
-    internal void SelectNode(ObjectHistoryNode node)
-    {
-        Selected = node;
-        node.IsSelectedNode = true;
-    }
-
-    /// <summary>Поля текущей строки для режима «Форма».</summary>
-    public List<FieldEntry> FormFields => Selected?.FormFields ?? NoFields;
-
-    private int _index;
-
-    public string Position => Current.Count == 0 ? "0 / 0" : $"{_index + 1} / {Current.Count}";
-
-    public bool IsTableMode => _owner.IsTableMode;
-
-    public bool IsFormMode => _owner.IsFormMode;
-
-    public bool IsTreeMode => _owner.IsTreeMode;
-
-    /// <summary>Вид «Сеть» (см. NetRows).</summary>
-    public bool IsNetworkMode => _owner.IsNetworkMode;
-
-    /// <summary>
-    /// Режим переключили на окне — сообщить об этом ярлыку. ТЕКУЩАЯ СТРОКА ПЕРЕХОДИТ ВМЕСТЕ С
-    /// ВИДОМ: у сети узлы свои, поэтому выбранный объект ищется в строках нового вида по номеру
-    /// (в дереве он мог стоять несколько раз — берём первое вхождение).
-    /// </summary>
-    internal void RaiseModeChanged()
-    {
-        OnPropertyChanged(nameof(IsTableMode));
-        OnPropertyChanged(nameof(IsFormMode));
-        OnPropertyChanged(nameof(IsTreeMode));
-        OnPropertyChanged(nameof(IsNetworkMode));
-
-        var id = Selected?.Id;
-        var rows = Current;
-        var at = id is { } wanted ? rows.ToList().FindIndex(r => r.Id == wanted) : -1;
-        _index = Math.Max(0, at);
-        Selected = rows.Count > 0 ? rows[_index] : null;
-        if (Selected is not null && !IsNetworkMode)
-        {
-            Selected.IsSelectedNode = true;
-        }
-
-        OnPropertyChanged(nameof(Position));
-    }
-
-    /// <summary>Заполнить ярлык построенным деревом, его плоским списком и сетью.</summary>
-    internal void Fill(List<ObjectHistoryNode> roots, List<ObjectHistoryNode> rows,
-        List<ObjectHistoryNode>? netRows = null)
-    {
-        Roots.Clear();
-        Rows.Clear();
-        NetRows.Clear();
-
-        foreach (var r in roots)
-        {
-            Roots.Add(r);
-        }
-
-        foreach (var row in rows)
-        {
-            Rows.Add(row);
-        }
-
-        foreach (var row in netRows ?? new List<ObjectHistoryNode>())
-        {
-            NetRows.Add(row);
-        }
-
-        // Текущая строка — первая (корень) в том виде, что показан.
-        _index = 0;
-        Selected = Current.Count > 0 ? Current[0] : null;
-
-        if (roots.Count > 0)
-        {
-            roots[0].IsSelectedNode = true;
-        }
-
-        OnPropertyChanged(nameof(Position));
-    }
-
-    [RelayCommand]
-    private void First() => MoveTo(0);
-
-    [RelayCommand]
-    private void Prev() => MoveTo(_index - 1);
-
-    [RelayCommand]
-    private void Next() => MoveTo(_index + 1);
-
-    [RelayCommand]
-    private void Last() => MoveTo(Rows.Count - 1);
-
-    private void MoveTo(int index)
-    {
-        var rows = Current;
-        if (rows.Count == 0)
-        {
-            return;
-        }
-
-        _index = Math.Clamp(index, 0, rows.Count - 1);
-        Selected = rows[_index];
-        OnPropertyChanged(nameof(Position));
-    }
-}
-
-/// <summary>
-/// Встроенное окно «История объекта». Ярлык «Предки» — из чего объект собран, ярлык
-/// «Потомки» — во что он превратился. Три режима просмотра (таблица, форма, дерево)
-/// и строка пути под заголовком — как в «Комплектности».
-///
-/// Данные читаются из базы: связи берутся из фаз операций (см.
-/// <see cref="IReferenceRepository.GetObjectHistory"/>).
-/// </summary>
-public sealed partial class ObjectHistoryTreeViewModel : ObservableObject
-{
-    private readonly IReferenceRepository _repo;
-    private readonly IAppState _appState;
-    private readonly IDialogService _dialog;
-    private readonly IShellHost _shell;
-
-    private int _objectId;
-    private string _objectName;
-
-    /// <summary>
-    /// Пройденный путь: объекты, через которые переходили кнопкой «Перейти». Первое
-    /// звено — тот объект, с которого историю открыли.
-    /// </summary>
-    private readonly List<(int Id, string Name)> _trail = new();
-
-    /// <remarks>
-    /// <paramref name="appState"/> самому окну не нужен — он нужен «Детализации операции»,
-    /// которую отсюда открывает кнопка «Показать операцию».
-    /// </remarks>
-    public ObjectHistoryTreeViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
-        IShellHost shell, int objectId, string objectName)
-    {
-        _repo = repo;
-        _appState = appState;
-        _dialog = dialog;
-        _shell = shell;
-        _objectId = objectId;
-        _objectName = objectName;
-
-        Ancestors = new HistorySideViewModel(this, forward: false);
-        Descendants = new HistorySideViewModel(this, forward: true);
-
-        _trail.Add((objectId, objectName));
-    }
-
-    public IShellHost Shell => _shell;
-
-    /// <summary>Заголовок пересчитывается при переходе к другому объекту.</summary>
-    public string HeaderText => "2. " + (string.IsNullOrWhiteSpace(_objectName)
-        ? AL.Services.Lang.F("История объекта № {0}", _objectId)
-        : AL.Services.Lang.F("История объекта: {0}", _objectName))
-        // ВЕТВЬ ОБРЕЗАНА ГЛУБИНОЙ — не то же, что «предков больше нет». Прежде отличить было
-        // нечем, и обрезанный объект выглядел возникшим сам по себе. Глубина задаётся в
-        // «Настройка → Параметры системы».
-        + (_truncated ? " " + AL.Services.Lang.T("(показано не полностью)") : string.Empty);
-
-    /// <summary>Где-то в показанных деревьях ветвь обрезана глубиной.</summary>
-    private bool _truncated;
-
-    // ОДНОЙ СТРОКОЙ, А НЕ ТРЕМЯ СЛАГАЕМЫМИ: перевод ищется по надписи целиком, и склеенная
-    // из кусков фраза не нашлась бы в словаре ни одним из них.
-    public string Hint =>
-        "«Предки» – из чего объект собран, «Потомки» – во что он превратился. "
-        + "Связь на том же уровне – тот же объект до изменения. "
-        + "Кнопка «Сделать текущим» делает выбранный объект текущим и перестраивает деревья.";
-
-    /// <summary>Ярлык «Предки»: корень — выбранный объект, ниже то, из чего он собран.</summary>
-    public HistorySideViewModel Ancestors { get; }
-
-    /// <summary>Ярлык «Потомки»: корень — он же, ниже то, во что он превратился.</summary>
-    public HistorySideViewModel Descendants { get; }
-
-    /// <summary>Открытый ярлык: 0 — «Предки», 1 — «Потомки».</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ActiveSide))]
-    private int _activeTab;
-
-    /// <summary>Ярлык, к которому относятся навигация и кнопка «Перейти».</summary>
-    public HistorySideViewModel ActiveSide => ActiveTab == 1 ? Descendants : Ancestors;
-
-    /// <summary>
-    /// ДОСТУПНА ЛИ КНОПКА «СДЕЛАТЬ ТЕКУЩИМ»: строка выбрана И это НЕ тот объект, чья история
-    /// открыта. Прежде кнопка была яркой всегда и на текущем объекте отвечала сообщением «Этот
-    /// объект уже текущий» – о запрете человек узнавал только нажав. Сообщение оставлено: тот же
-    /// переход делают Enter на строке и двойной щелчок, а они кнопки не спрашивают.
-    ///
-    /// Пересчитывается вместе со строкой пути (см. UpdatePath): её перестраивает каждая смена
-    /// выбранной строки, ярлыка и самого текущего объекта – ровно то, от чего зависит и эта
-    /// кнопка.
-    /// </summary>
-    public bool CanMakeCurrent => ActiveSide.Selected is { } node && node.Id != _objectId;
-
-    /// <summary>Строка пути под заголовком — как в «Комплектности».</summary>
-    public ObservableCollection<PathItem> PathItems { get; } = new();
-
-    // ===== Режим просмотра =====
-
-    /// <summary>
-    /// Режим просмотра: 0 — таблица, 1 — форма, 2 — дерево, 3 — сеть. Кнопка переключает их
-    /// по кругу, а какой сейчас — видно по её значку. ЗАПОМИНАЕТСЯ МЕЖДУ СЕАНСАМИ в общем
-    /// порядке (решение пользователя, 07.09.2026): открывается тем видом, что оставили в
-    /// прошлый раз; на новой машине — деревом.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTableMode))]
-    [NotifyPropertyChangedFor(nameof(IsFormMode))]
-    [NotifyPropertyChangedFor(nameof(IsTreeMode))]
-    [NotifyPropertyChangedFor(nameof(IsNetworkMode))]
-    [NotifyPropertyChangedFor(nameof(ShowsTreeHeader))]
-    [NotifyPropertyChangedFor(nameof(HierarchyHeader))]
-    [NotifyPropertyChangedFor(nameof(ActiveSide))]
-    [NotifyPropertyChangedFor(nameof(ModeText))]
-    // ⚠️ ТОЛЬКО «СЕТЬ» (решение пользователя, 29.09.2026): таблица, форма и дерево скрыты вместе с
-    // переключателем режимов, код оставлен. Прежде – запомненный режим:
-    // UserSettings.Current.GetViewMode(ViewModeKey, 2).
-    private int _viewMode = 3;
-
-    /// <summary>Ключ запоминания режима просмотра между сеансами.</summary>
-    private const string ViewModeKey = "history:view";
-
-    public bool IsTableMode => ViewMode == 0;
-
-    public bool IsFormMode => ViewMode == 1;
-
-    public bool IsTreeMode => ViewMode == 2;
-
-    /// <summary>Вид «Сеть»: те же ярлыки, объекты по одному разу, связи дорожками (см. ObjectNetwork).</summary>
-    public bool IsNetworkMode => ViewMode == 3;
-
-    /// <summary>Своя шапка столбцов нужна дереву и сети: у таблицы и формы шапка своя.</summary>
-    public bool ShowsTreeHeader => IsTreeMode || IsNetworkMode;
-
-    /// <summary>Заголовок столбца связей: «Иерархия объекта» у дерева, «Сеть объекта» у сети.</summary>
-    public string HierarchyHeader => IsNetworkMode ? "Сеть объекта" : "Иерархия объекта";
-
-    /// <summary>Подсказка кнопки: какой режим показан сейчас.</summary>
-    public string ModeText => ViewMode switch
-    {
-        1 => "Режим просмотра: форма",
-        2 => "Режим просмотра: дерево",
-        3 => "Режим просмотра: сеть",
-        _ => "Режим просмотра: таблица"
-    };
-
-    partial void OnViewModeChanged(int value)
-    {
-        UserSettings.Current.SetViewMode(ViewModeKey, value);
-        UserSettings.Current.Save();
-
-        Ancestors.RaiseModeChanged();
-        Descendants.RaiseModeChanged();
-
-        // Строка пути и кнопка «Сделать текущим» смотрят на текущую строку ДЕЙСТВУЮЩЕГО вида:
-        // у сети узлы свои.
-        UpdatePath();
-    }
-
-    /// <summary>
-    /// Все ветви развёрнуты — одна кнопка в двух положениях (см. «Вещественный состав»).
-    /// </summary>
-    [ObservableProperty]
-    private bool _allExpanded = true;
-
-    partial void OnAllExpandedChanged(bool value) => ForAllNodes(n => n.IsExpanded = value);
-
-    private void ForAllNodes(Action<ObjectHistoryNode> what)
-    {
-        Walk(Ancestors.Roots, what);
-        Walk(Descendants.Roots, what);
-
-        static void Walk(IEnumerable<ObjectHistoryNode> nodes, Action<ObjectHistoryNode> what)
-        {
-            foreach (var node in nodes)
-            {
-                what(node);
-                Walk(node.Children, what);
-            }
-        }
-    }
-
-    /// <summary>Следующий режим по кругу: таблица → форма → дерево → сеть.</summary>
-    [RelayCommand]
-    // С ЗАЖАТОЙ CTRL — В ОБРАТНУЮ СТОРОНУ (решение пользователя): режимов несколько, и до
-    // предыдущего иначе шли по кругу.
-    private void CycleMode() => ViewMode = (ViewMode + (System.Windows.Input.Keyboard.Modifiers.HasFlag(
-        System.Windows.Input.ModifierKeys.Control) ? 4 - 1 : 1)) % 4;
-
-    /// <summary>
-    /// Прочитать историю. Возвращает false, если прочитать не удалось: вызывающий тогда не
-    /// открывает окно, а «Перейти» откатывает заголовок и путь. Прежде отказ оставлял на
-    /// экране ЧУЖОЕ дерево под новым заголовком — и следующий переход шёл уже от чужой строки.
-    /// </summary>
-    public bool Load()
-    {
-        ObjectHistoryItem? back;
-        ObjectHistoryItem? forward;
-        var depth = UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth);
-        try
-        {
-            back = _repo.GetObjectHistory(_objectId, forward: false, depth);
-            forward = _repo.GetObjectHistory(_objectId, forward: true, depth);
-        }
-        catch (Exception ex)
-        {
-            _dialog.ShowError($"Не удалось прочитать историю объекта.\n{ex.Message}");
-            return false;
-        }
-
-        if (back is null)
-        {
-            _dialog.ShowMessage("Объект не найден.");
-            return false;
-        }
-
-        _objectName = back.Name;
-        _truncated = AnyItem(back, i => i.Truncated)
-            || (forward is not null && AnyItem(forward, i => i.Truncated));
-        OnPropertyChanged(nameof(HeaderText));
-
-        // Сеть ярлыка — из того же дерева, каждый объект один раз (см. ObjectNetwork).
-        var ancestors = BuildTree(back, forward: false, out var ancestorRows);
-        Ancestors.Fill(ancestors, ancestorRows, ObjectNetwork.Build(back, forward: false));
-
-        if (forward is not null)
-        {
-            var descendants = BuildTree(forward, forward: true, out var descendantRows);
-            Descendants.Fill(descendants, descendantRows, ObjectNetwork.Build(forward, forward: true));
-        }
-        else
-        {
-            Descendants.Fill(new List<ObjectHistoryNode>(), new List<ObjectHistoryNode>());
-        }
-
-        UpdatePath();
-        return true;
-    }
-
-    /// <summary>
-    /// ПОКАЗ «Рв» ПЕРЕКЛЮЧИЛИ, ПОКА ОКНО ОТКРЫТО. Столбец таблицы следит за настройкой
-    /// привязкой, столбец дерева — шириной (её ставит окно), а строки формы собраны и
-    /// запомнены: их и просим сложить заново. Из базы ничего не перечитываем — данные те же.
-    /// </summary>
-    public void RefreshWorkTimeRow()
-    {
-        Ancestors.RefreshWorkTimeRow();
-        Descendants.RefreshWorkTimeRow();
-    }
-
-    /// <summary>Есть ли в дереве узел с заданным признаком.</summary>
-    private static bool AnyItem(ObjectHistoryItem node, Func<ObjectHistoryItem, bool> what)
-        => what(node) || node.Children.Any(c => AnyItem(c, what));
-
-    /// <summary>
-    /// Перестроить строку пути: сначала объекты, через которые переходили, затем
-    /// хвост — где текущая строка находится внутри показанной иерархии. Хвост и
-    /// делает путь живым: он меняется при каждой смене текущего объекта.
-    /// </summary>
-    private void UpdatePath()
-    {
-        if (_trail.Count > 0)
-        {
-            // Название читается вместе с историей, поэтому уточняется здесь.
-            _trail[^1] = (_objectId, _objectName);
-        }
-
-        var chain = ObjectHistoryNode.ChainFromRoot(ActiveSide.Selected);
-
-        PathItems.Clear();
-        for (var i = 0; i < _trail.Count; i++)
-        {
-            var isLast = i == _trail.Count - 1 && chain.Count == 0;
-            PathItems.Add(new PathItem(_trail[i].Name, i, isLast));
-        }
-
-        for (var i = 0; i < chain.Count; i++)
-        {
-            PathItems.Add(new PathItem(chain[i].Name, -1, i == chain.Count - 1, chain[i]));
-        }
-
-        OnPropertyChanged(nameof(CanMakeCurrent));
-    }
-
-    /// <summary>Текущая строка ярлыка сменилась — перестроить хвост пути.</summary>
-    internal void OnSideSelectionChanged(HistorySideViewModel side)
-    {
-        if (ReferenceEquals(side, ActiveSide))
-        {
-            UpdatePath();
-        }
-    }
-
-    partial void OnActiveTabChanged(int value) => UpdatePath();
-
-    /// <summary>
-    /// Щелчок по звену строки пути: звено-объект делает своим текущую строку,
-    /// звено-переход возвращает к тому объекту, с которого шли дальше.
-    /// </summary>
-    public void GoToPath(PathItem? item)
-    {
-        if (item is null)
-        {
-            return;
-        }
-
-        if (item.Node is not null)
-        {
-            ActiveSide.SelectNode(item.Node);
-            return;
-        }
-
-        GoToLevel(item.Level);
-    }
-
-    /// <summary>Перейти к звену пути (0 — объект, с которого историю открыли).</summary>
-    public void GoToLevel(int level)
-    {
-        if (level < 0 || level >= _trail.Count || level == _trail.Count - 1)
-        {
-            return;
-        }
-
-        // ОТКАТ ПРИ НЕУДАЧЕ: не удалось прочитать — остаёмся там, где были. Прежде заголовок
-        // и путь менялись до чтения, и после отказа на экране висело чужое дерево.
-        var wasId = _objectId;
-        var wasName = _objectName;
-        var wasTrail = new List<(int Id, string Name)>(_trail);
-
-        _trail.RemoveRange(level + 1, _trail.Count - level - 1);
-        _objectId = _trail[level].Id;
-        _objectName = _trail[level].Name;
-        if (!Load())
-        {
-            _objectId = wasId;
-            _objectName = wasName;
-            _trail.Clear();
-            _trail.AddRange(wasTrail);
-            OnPropertyChanged(nameof(HeaderText));
-            UpdatePath();
-        }
-    }
-
-    /// <summary>Перейти к выбранному объекту: он становится текущим, деревья строятся заново.</summary>
-    public bool GoTo(ObjectHistoryNode? node)
-    {
-        if (node is null)
-        {
-            _dialog.ShowMessage("Выберите объект.");
-            return false;
-        }
-
-        if (node.Id == _objectId)
-        {
-            _dialog.ShowMessage("Этот объект уже текущий.");
-            return false;
-        }
-
-        var wasId = _objectId;
-        var wasName = _objectName;
-
-        _trail.Add((node.Id, node.Name));
-        _objectId = node.Id;
-        _objectName = node.Name;
-
-        // Не прочиталось — откатываемся целиком (см. GoToLevel).
-        if (!Load())
-        {
-            _trail.RemoveAt(_trail.Count - 1);
-            _objectId = wasId;
-            _objectName = wasName;
-            OnPropertyChanged(nameof(HeaderText));
-            UpdatePath();
-            return false;
-        }
-
-        return true;
     }
 
     /// <summary>
@@ -1226,9 +834,11 @@ public sealed partial class ObjectHistoryTreeViewModel : ObservableObject
             ComplectRow.PlannedCode(item.Planned, item.Obligation, item.EditDate),
             item.Subject, item.IsChange,
             item.Quantity, item.Mass, item.Sum, item.IsAuto, item.Creation,
-            item.Obligation, item.Departed, item.Truncated, item.WorkTime, item.Reserved)
+            item.Obligation, item.Departed, item.Truncated, item.WorkTime, item.Reserved, item.Negative)
         {
-            IsUnknownRow = item.IsUnknownRow
+            IsUnknownRow = item.IsUnknownRow,
+            Values = item.Amounts,
+            ShowMissingMeasures = item.ShowMissingMeasures
         };
 
         foreach (var child in item.Children)
@@ -1332,15 +942,28 @@ public sealed partial class ObjectHistoryTreeViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// «Показать операцию»: детализация той операции, которой создан ВЫБРАННЫЙ узел
-    /// открытого ярлыка (строка одна на все три режима — таблицу, форму и дерево).
-    /// </summary>
-    [RelayCommand]
-    private void ShowOperation()
-        => OperationDetailOpener.ShowForObject(_repo, _appState, _dialog, _shell,
-            ActiveSide.Selected?.Id);
 
-    [RelayCommand]
-    private void Back() => _shell.CloseModal(true);
+    /// <summary>
+    /// ПЕРЕНОС УЗЛА ДЕРЕВА – сам объект, а не строка списка: у дерева её нет. Общий для дерева
+    /// «Истории», её сети и дерева «Составных частей».
+    /// </summary>
+    internal static System.Windows.DataObject DragData(ObjectHistoryNode node)
+        => new(DraggedObject.DragFormat,
+            new System.Collections.Generic.List<DraggedObject>
+            {
+                // «Пл» здесь — состояние показа (0…4), плановым считается ненулевое.
+                // Отрицательность (плановое выбытие) считаем по числам узла: операции,
+                // кроме «Удалить»/«Изменить»/«Актуализировать», такие объекты не принимают.
+                //
+                // ОБЯЗАТЕЛЬСТВО ПЕРЕДАЁТСЯ ШЕСТЫМ ПРИЗНАКОМ. Прежде он не передавался
+                // вовсе и всегда был «нет», и обязательство, брошенное из дерева истории
+                // на «Разобрать» или «Разрезать», проходило мимо запрета: пункт меню
+                // зеленел, операция принимала объект.
+                new(node.Id, node.Composite, node.Complex, node.PlannedStatus != 0,
+                    node.Values.AnyNegative,
+                    node.Obligation,
+                    // ВЫБЫВШИЙ (есть потомки) – только в смотровые окна, не в действия.
+                    node.IsDeparted,
+                    Name: node.Name)
+            });
 }

@@ -47,7 +47,7 @@ public sealed partial class SubjectSettingsViewModel : ObservableObject
     public IShellHost Shell => _shell;
 
     public string HeaderText
-        => Lang.F("Индивидуальные настройки: контрагент «{0}»", _subjectName);
+        => Lang.F("Индивидуальные настройки: субъект «{0}»", _subjectName);
 
     /// <summary>Настроено индивидуально. Обратная сторона — <see cref="UseCommon"/>.</summary>
     [ObservableProperty]
@@ -151,7 +151,7 @@ public sealed partial class SubjectSettingsViewModel : ObservableObject
         }
         catch (System.Exception ex)
         {
-            _dialog.ShowError($"Не удалось записать настройки.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось записать настройки. {ex.Message}");
             return false;
         }
     }

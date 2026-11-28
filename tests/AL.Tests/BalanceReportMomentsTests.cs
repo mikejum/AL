@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -36,7 +32,6 @@ public sealed class BalanceReportMomentsTests : IDisposable
 {
     private readonly TestBase _db;
     private readonly ITestOutputHelper _out;
-    private readonly decimal? _savedWorkPrice = UserSettings.Current.WorkTimePrice;
     private readonly string? _savedMainCurrency = UserSettings.Current.MainCurrency;
 
     private static DateTime Day(int day, int hour = 12) => new(2026, 8, day, hour, 0, 0);
@@ -50,7 +45,6 @@ public sealed class BalanceReportMomentsTests : IDisposable
 
     public void Dispose()
     {
-        UserSettings.Current.WorkTimePrice = _savedWorkPrice;
         UserSettings.Current.MainCurrency = _savedMainCurrency;
         UserSettings.Current.Save();
         _db.Dispose();
@@ -65,7 +59,9 @@ public sealed class BalanceReportMomentsTests : IDisposable
         public List<string> Messages { get; } = new();
         public void ShowMessage(string message, string title = "AL") => Messages.Add(message);
         public void ShowError(string message, string title = "Ошибка") => Messages.Add(message);
-        public bool Confirm(string message, string title = "Подтверждение") => true;
+        public List<string> Questions { get; } = new();
+        public bool Answer { get; set; } = true;
+        public bool Confirm(string message, string title = "Подтверждение") { Questions.Add(message); return Answer; }
         public string? Prompt(string message, string title = "AL", string initial = "") => null;
     }
 
@@ -101,7 +97,7 @@ public sealed class BalanceReportMomentsTests : IDisposable
 
     private void Run(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -116,7 +112,7 @@ public sealed class BalanceReportMomentsTests : IDisposable
     private void Price(string name, decimal price, DateTime moment)
     {
         Run($"UPDATE [{PriceCatalog.OwnerTable}] SET [{PriceCatalog.Price}] = ? WHERE [ID] = ?", price, CatalogRef(name));
-        _db.Repo.ArchivePrice(name, price, null, null, moment);
+        _db.Repo.ArchivePrice(name, price, FactorValues.Empty, moment);
     }
 
     // ---------------- отчёт ----------------
@@ -127,7 +123,8 @@ public sealed class BalanceReportMomentsTests : IDisposable
         bool useRegistrationMoment = false, bool plannedByArrival = false,
         bool useCost = false, bool useWorkCost = false,
         bool useWorkTime = false, bool workInMoney = false,
-        bool useFactors = false, bool factorAtPeriodEnd = false)
+        bool useFactors = false, bool factorAtPeriodEnd = false,
+        bool useVolume = false)
         => new(_db.Repo, _shell, _dialog,
             new BalanceReportParams(new List<int>(), null, to,
                 UseQty: true, UseMass: true, UseSum: false,
@@ -138,7 +135,8 @@ public sealed class BalanceReportMomentsTests : IDisposable
                 UseFactors: useFactors, FactorAtPeriodEnd: factorAtPeriodEnd,
                 FilterPlanned: planned,
                 PlannedByArrival: plannedByArrival,
-                UseRegistrationMoment: useRegistrationMoment));
+                UseRegistrationMoment: useRegistrationMoment,
+                UseVolume: useVolume));
 
     /// <summary>Остаток в строке названия по ключу поля («qty», «mass», «cost», «work»); строки нет или ячейка пуста — null.</summary>
     private double? Closing(BalanceReportViewModel report, string name, string field, string what)
@@ -146,7 +144,7 @@ public sealed class BalanceReportMomentsTests : IDisposable
         var row = report.Rows.FirstOrDefault(r => r.Label == name);
         var text = row is not null && row.Cells.TryGetValue($"close_{field}", out var v) ? v.Trim() : string.Empty;
         _out.WriteLine($"{what}: «{name}» {field} = «{text}»{(row is null ? " (строки нет)" : string.Empty)}");
-        return text.Length == 0
+        return text.Length == 0 || text == "×"
             ? null
             : double.Parse(text.Replace(" ", string.Empty).Replace(" ", string.Empty), CultureInfo.CurrentCulture);
     }
@@ -220,17 +218,17 @@ public sealed class BalanceReportMomentsTests : IDisposable
         Add("Песок", Day(5), Day(5), mass: 2.5d, work: 2d);
         Price("Болт", 10m, Day(6));
         Price("Песок", 8m, Day(6));
-        UserSettings.Current.WorkTimePrice = 100m;
 
         // а) без учёта труда — измеритель × цена.
         var plain = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useCost: true);
         Assert.Equal(40d, Closing(plain, "Болт", "cost", "а) без труда"));      // 4 × 10
         Assert.Equal(20d, Closing(plain, "Песок", "cost", "а) без труда"));     // 2,5 × 8
 
-        // б) с учётом труда — плюс рабочее время × цена рабочего времени.
+        // б) «С УЧЁТОМ ТРУДА» СНЯТО (решение пользователя, 10.10.2026: средняя цена часа – профанация): прежний флажок
+        // сохранённого отчёта стоимость не меняет.
         var withWork = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useCost: true, useWorkCost: true);
-        Assert.Equal(340d, Closing(withWork, "Болт", "cost", "б) с трудом"));   // 40 + 3 × 100
-        Assert.Equal(220d, Closing(withWork, "Песок", "cost", "б) с трудом"));  // 20 + 2 × 100
+        Assert.Equal(40d, Closing(withWork, "Болт", "cost", "б) флажок не действует"));
+        Assert.Equal(20d, Closing(withWork, "Песок", "cost", "б) флажок не действует"));
     }
 
     // ================= Тест 49: рабочее время в натуральном и стоимостном измерителе =================
@@ -240,17 +238,48 @@ public sealed class BalanceReportMomentsTests : IDisposable
     {
         Add("Болт", Day(5), Day(5), qty: 4, work: 3d);
         Add("Песок", Day(5), Day(5), mass: 2.5d, work: 2d);
-        UserSettings.Current.WorkTimePrice = 100m;
 
         // а) в натуральном — только отнесённое время.
         var natural = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useWorkTime: true);
         Assert.Equal(3d, Closing(natural, "Болт", "work", "а) время"));
         Assert.Equal(2d, Closing(natural, "Песок", "work", "а) время"));
 
-        // б) в стоимостном — время × цена рабочего времени.
+        // б) СТОИМОСТНОГО ИЗМЕРИТЕЛЯ НЕТ (10.10.2026): прежний флажок – всё равно время.
         var money = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useWorkTime: true, workInMoney: true);
-        Assert.Equal(300d, Closing(money, "Болт", "work", "б) деньги"));
-        Assert.Equal(200d, Closing(money, "Песок", "work", "б) деньги"));
+        Assert.Equal(3d, Closing(money, "Болт", "work", "б) время"));
+        Assert.Equal(2d, Closing(money, "Песок", "work", "б) время"));
+    }
+
+    // ================= Тест 184: трудовое время со знаком =================
+
+    /// <summary>
+    /// ТЕСТ 184 (задание пользователя, 08.10.2026, этап 4; переписан 10.10.2026): прежние поля «Рв» и «Ов» отчёта – одно
+    /// «Трудовое время (Труд)», со знаком: у орудия (правка в минус) остаток отрицательный; измеритель – только время.
+    /// </summary>
+    [Fact]
+    public void Тест184_трудовое_время_со_знаком()
+    {
+        Add("Болт", Day(5), Day(5), qty: 4, work: 3d);
+        Add("Песок", Day(5), Day(5), mass: 2.5d, work: 2d);
+        foreach (var (name, work) in new[] { ("Болт", -7d), ("Песок", 1.5d) })
+        {
+            var info = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).Single(i => i.Name.Trim() == name);
+            _db.Repo.ModifyObjects(new[] { new ModifyObjectInput(info.Id, info.Amounts.Qty, info.Amounts.Mass, null, Name: name, WorkTime: work) },
+                Day(6), Day(6), null, NoValues, NoValues, NoValues);
+        }
+
+        // а) остатки – со знаком.
+        var report = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useWorkTime: true);
+        Assert.Equal(-7d, Closing(report, "Болт", "work", "а) Труд"));
+        Assert.Equal(1.5d, Closing(report, "Песок", "work", "а) Труд"));
+
+        // б) стоимостного измерителя нет (10.10.2026): прежний флажок – всё равно время.
+        var money = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual, useWorkTime: true, workInMoney: true);
+        Assert.Equal(-7d, Closing(money, "Болт", "work", "б) Труд"));
+
+        // в) без галочки столбца нет.
+        var off = Report(Day(30), planned: CurrentObjectsViewModel.PlannedActual);
+        Assert.Null(Closing(off, "Болт", "work", "в) нет поля"));
     }
 
     // ================= Тест 50: коэффициенты перевода, современные и исторические =================
@@ -258,56 +287,47 @@ public sealed class BalanceReportMomentsTests : IDisposable
     private void ClearFactorArchive(string name)
         => Run($"DELETE FROM [{PriceCatalog.Archive}] WHERE [Название] = ?", name);
 
+    /// <summary>
+    /// 13.10.2026: коэффициенты с количеством – у пар, отчёт количество не переводит (решение пользователя). Масса болтов и
+    /// количество песка больше не выводятся; правило «современные – 20-го, исторические – 10-го» проверяется на коэффициенте
+    /// названия «М↔О» (объём песка).
+    /// </summary>
     [Fact]
     public void Тест50_коэффициенты_современные_и_исторические()
     {
-        var bolts = Add("Болт", Day(5), Day(5), qty: 7);
+        Add("Болт", Day(5), Day(5), qty: 7);
         var sand = Add("Песок", Day(5), Day(5), mass: 12.5d);
 
         // Коэффициенты вписаны дважды: 10-го и 20-го. В справочнике действует последний.
-        Assert.True(_db.Repo.SetObjectFactor(bolts, toMass: true, 0.45d));
-        Assert.True(_db.Repo.SetObjectFactor(sand, toMass: false, 3.2d));
-        ClearFactorArchive("Болт");
+        Assert.True(_db.Repo.SetObjectFactor(sand, Factors.MassVolume, 3.2d));
         ClearFactorArchive("Песок");
-        _db.Repo.ArchivePrice("Болт", null, 0.35d, null, Day(10));
-        _db.Repo.ArchivePrice("Болт", null, 0.45d, null, Day(20));
-        _db.Repo.ArchivePrice("Песок", null, null, 2d, Day(10));
-        _db.Repo.ArchivePrice("Песок", null, null, 3.2d, Day(20));
+        _db.Repo.ArchivePrice("Песок", null, FactorValues.Empty.With(Factors.MassVolume, 2d), Day(10));
+        _db.Repo.ArchivePrice("Песок", null, FactorValues.Empty.With(Factors.MassVolume, 3.2d), Day(20));
 
         // а) современные — вписанные 20-го.
-        var modern = Report(Day(15), planned: CurrentObjectsViewModel.PlannedActual, useFactors: true, factorAtPeriodEnd: false);
+        var modern = Report(Day(15), planned: CurrentObjectsViewModel.PlannedActual, useFactors: true, factorAtPeriodEnd: false,
+            useVolume: true);
         Assert.Equal(7d, Closing(modern, "Болт", "qty", "а) современные"));
-        Assert.Equal(3.15d, Closing(modern, "Болт", "mass", "а) современные")!.Value, 4);   // 7 × 0,45
+        Assert.False(Present(Closing(modern, "Болт", "mass", "а) современные")), "масса штучного переводится");
         Assert.Equal(12.5d, Closing(modern, "Песок", "mass", "а) современные"));
-        Assert.Equal(40d, Closing(modern, "Песок", "qty", "а) современные"));              // 12,5 × 3,2
+        Assert.Equal(40d, Closing(modern, "Песок", "vol", "а) современные")!.Value, 4);     // 12,5 × 3,2
+        Assert.False(Present(Closing(modern, "Песок", "qty", "а) современные")), "количество весового переводится");
 
         // б) исторические — вписанные 10-го (действовали на 15-е).
-        var history = Report(Day(15), planned: CurrentObjectsViewModel.PlannedActual, useFactors: true, factorAtPeriodEnd: true);
-        Assert.Equal(2.45d, Closing(history, "Болт", "mass", "б) исторические")!.Value, 4);  // 7 × 0,35
-        Assert.Equal(25d, Closing(history, "Песок", "qty", "б) исторические"));             // 12,5 × 2
+        var history = Report(Day(15), planned: CurrentObjectsViewModel.PlannedActual, useFactors: true, factorAtPeriodEnd: true,
+            useVolume: true);
+        Assert.Equal(25d, Closing(history, "Песок", "vol", "б) исторические")!.Value, 4);   // 12,5 × 2
+        Assert.False(Present(Closing(history, "Болт", "mass", "б) исторические")), "масса штучного переводится");
     }
-
     // ================= Тест 51: эталон — цены современные и исторические =================
 
-    /// <summary>Пометить название деньгами: «Валюта» во втором уровне «Названия» справочника объектов.</summary>
+    /// <summary>Пометить название деньгами: «Валюта» справочника объектов.</summary>
     private void MarkMoney(string name, string currency)
     {
         CatalogRef(name);
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            using var probe = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
-            probe.Open();
-            using var find = new OleDbCommand(
-                "SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = ? AND [Поле] = ?", probe);
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Справочник объектов";
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Название";
-            table = find.ExecuteScalar() is string t ? t : string.Empty;
-        }
 
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        Run($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", name, currency);
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, currency);
     }
 
     [Fact]
@@ -391,10 +411,6 @@ public sealed class BalanceReportMomentsTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }

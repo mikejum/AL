@@ -46,8 +46,8 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
                 <!-- ПЕРЕКЛЮЧАТЕЛЬ «ТАБЛИЦА/ФОРМА» — первым в панели, как во всех окнах
                      операций. Вид общий на оба ярлыка: операция одна. -->
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="0,0,16,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
 
                 <!-- ЛИСТАНИЕ И КОРЗИНА — только при нескольких объектах. -->
@@ -132,10 +132,15 @@
             </Viewbox>
         </Button>
         <!-- Ярлыки «По расходу» / «По приходу» -->
-        <TabControl x:Name="Tabs" Grid.Row="1"
+        <TabControl BorderThickness="0" x:Name="Tabs" Grid.Row="1"
                     ItemsSource="{Binding Sides}"
                     SelectedItem="{Binding ActiveSide, Mode=TwoWay}"
                     Background="{DynamicResource App.Background}">
+            <TabControl.ItemContainerStyle>
+                <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+                    <Setter Property="views:ExecutionPalette.Side" Value="{Binding BeforeSide, Converter={StaticResource ExecutionSide}}" />
+                </Style>
+            </TabControl.ItemContainerStyle>
             <TabControl.ItemTemplate>
                 <DataTemplate>
                     <TextBlock Text="{Binding Header, Converter={StaticResource Loc}}" Padding="6,2" VerticalAlignment="Center" FontWeight="Bold" />
@@ -143,7 +148,7 @@
             </TabControl.ItemTemplate>
             <TabControl.ContentTemplate>
                 <DataTemplate>
-                    <Grid Margin="0,8,0,0">
+                    <Grid views:ExecutionPalette.Side="{Binding BeforeSide, Converter={StaticResource ExecutionSide}}" Margin="0,8,0,0">
                         <Grid.RowDefinitions>
                             <!-- Объект тянется до упора вниз; панель навигации и свойства
                                  прижаты к низу и обрезаны по своим полям — как в остальных окнах. -->
@@ -157,7 +162,8 @@
                                  справочника они свои, постоянного набора тут нет.
                                  Ячейки берут ТЕ ЖЕ шаблоны, что и форма, — значки, списки
                                  и календарь ведут себя одинаково в обоих видах. -->
-                            <DataGrid Grid.Row="0"
+                            <Border Grid.Row="0" Style="{StaticResource ExecutionTableFrame}"><Grid>
+                            <DataGrid views:ExecutionPalette.Grid="Table" views:OperationColumnWidths.Group="Objects"
                                       views:FieldTable.Fields="{Binding ObjectFields}"
                                       Visibility="{Binding ShowsTable, Converter={StaticResource BoolToVis}}"
                                       ItemsSource="{Binding Rows}"
@@ -175,7 +181,7 @@
                                       ColumnHeaderStyle="{StaticResource GridEditorHeader}" />
 
                             <!-- ВИД «ФОРМА»: поля текущего объекта сверху вниз. -->
-                            <DataGrid Grid.Row="0" ItemsSource="{Binding ObjectFields}"
+                            <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" ItemsSource="{Binding ObjectFields}"
                                       Visibility="{Binding ShowsForm, Converter={StaticResource BoolToVis}}"
                                       AutoGenerateColumns="False"
                                       IsReadOnly="{Binding ObjectReadOnly}"
@@ -197,6 +203,7 @@
                                     </DataGridTemplateColumn>
                                 </DataGrid.Columns>
                             </DataGrid>
+                            </Grid></Border>
 
 
                             <!-- НАВИГАЦИЯ ПО ОБЪЕКТАМ — под верхней таблицей и слева, как в
@@ -212,7 +219,7 @@
                             <!-- Нижняя таблица стороны: время операции, комментарий,
                                  свойства фазы (по приходу) и операции. По расходу —
                                  только просмотр; по приходу — редактируется. -->
-                            <DataGrid Grid.Row="2" MaxHeight="260" Margin="0,12,0,0"
+                            <DataGrid views:OperationColumnWidths.Group="Bottom" Grid.Row="2" MaxHeight="260" Margin="0,12,0,0" views:HeightSplitter.Key="Актуализировать: высота нижней таблицы"
                                       ItemsSource="{Binding BottomFields}"
                                       IsReadOnly="{Binding BottomReadOnly}"
                                       AutoGenerateColumns="False"
@@ -222,7 +229,7 @@
                                       VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
                                       FontSize="14" RowHeaderWidth="0">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
                                                         IsReadOnly="True" Width="Auto" MinWidth="80"
                                                         ElementStyle="{StaticResource FieldNameCell}" />
                                     <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="80"
@@ -240,10 +247,11 @@
              объектам сюда больше не входит: её место — под верхней таблицей (см. NavBar). -->
         <DockPanel Grid.Row="2" Margin="0,18,0,0" LastChildFill="False">
             <!-- «Назад» возвращает в окно выбора, операцию она не отменяет. -->
-            <Button x:Name="BackButton" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" x:Name="BackButton" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     Click="OnCancel" PreviewKeyDown="OnBackKeyDown" />
+            <views:RestoreOperationButton DockPanel.Dock="Left" Content="{views:Loc Восстановить}" MinWidth="120" Padding="8,7" Margin="8,0,0,0" Style="{DynamicResource {x:Type Button}}" />
 
-            <Button x:Name="OkButton" DockPanel.Dock="Right" Content="{views:Loc Актуализировать}"
+            <Button ToolTip="Ctrl+Enter" x:Name="OkButton" DockPanel.Dock="Right" Content="{Binding CommitText, Converter={StaticResource Loc}}"
                     Width="120" Padding="0,7" IsDefault="True" Click="OnOk" PreviewKeyDown="OnOkKeyDown" />
         </DockPanel>
     </Grid>

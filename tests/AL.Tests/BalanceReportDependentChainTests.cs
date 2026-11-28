@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -90,10 +87,6 @@ public sealed class BalanceReportDependentChainTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -260,6 +253,85 @@ public sealed class BalanceReportDependentChainTests : IDisposable
         AssertContinents(Report("Фазы (приход)", turnover: true), "Тест 63, фазы");
     }
 
+    /// <summary>
+    /// ТЕСТ 247 (ошибка, найденная при разборе свойств, 13.10.2026): свойство-путь от поля РАСХОДНОЙ фазы не разрешалось
+    /// никогда – поле искалось только среди полей прихода, фаза бралась приходная, создавшая объект. А и Б добавлены, затем
+    /// удалены с «Городом» расходной фазы: обороты по «Континенту» с вкладки «Фазы (расход)».
+    /// </summary>
+    [Fact]
+    public void Тест247_справочник_расходной_фазы_обороты_по_континенту()
+    {
+        var field = FieldRow("Поля фазы", expense: true);
+        CountryAndContinent("Поля фазы");
+
+        Add(_db.Me, "А", 80, Moment0);
+        Add(_db.Me, "Б", 100, Moment0.AddMinutes(1));
+        var a = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("А"), allowNegative: true)!.Value;
+        var b = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("Б"), allowNegative: true)!.Value;
+        var m = Moment0.AddMinutes(5);
+        _db.Repo.DeleteObjectParts(new[] { new MergePartInput(a, true, null, null, null) }, m, m, null,
+            new[] { new PhaseValueData(field, "Хабаровск") }, NoValues);
+        m = m.AddMinutes(1);
+        _db.Repo.DeleteObjectParts(new[] { new MergePartInput(b, true, null, null, null) }, m, m, null,
+            new[] { new PhaseValueData(field, "Вашингтон") }, NoValues);
+
+        AssertContinents(Report("Фазы (расход)", turnover: true), "Тест 247, расходная фаза");
+    }
+
+    /// <summary>
+    /// ТЕСТ 247в: путь от поля ПРИХОДНОЙ фазы на строке РАСХОДА – по приходной фазе расходующей операции, и когда прямых свойств
+    /// фаз в отчёте нет (фазы операций прежде читались только при них). А и Б добавлены без значения и изменены (новое название)
+    /// с «Городом» приходной фазы «Изменить»: у континента – приход нового объекта и расход прежнего (Евразия 80 + 80, Америка
+    /// 100 + 100).
+    /// </summary>
+    [Fact]
+    public void Тест247в_приходная_фаза_на_строке_расхода()
+    {
+        var field = FieldRow("Поля фазы", expense: false);
+        CountryAndContinent("Поля фазы");
+
+        Add(_db.Me, "А", 80, Moment0);
+        Add(_db.Me, "Б", 100, Moment0.AddMinutes(1));
+        CatalogRef("А2");
+        CatalogRef("Б2");
+        var a = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("А"), allowNegative: true)!.Value;
+        var b = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("Б"), allowNegative: true)!.Value;
+        var m = Moment0.AddMinutes(5);
+        _db.Repo.ModifyObjects(new[] { new ModifyObjectInput(a, null, 80d, null, Name: "А2") }, m, m, null,
+            NoValues, new[] { new PhaseValueData(field, "Хабаровск") }, NoValues);
+        m = m.AddMinutes(1);
+        _db.Repo.ModifyObjects(new[] { new ModifyObjectInput(b, null, 100d, null, Name: "Б2") }, m, m, null,
+            NoValues, new[] { new PhaseValueData(field, "Вашингтон") }, NoValues);
+
+        var rows = Report("Фазы (приход)", turnover: true);
+        Assert.Equal(160d, rows["Евразия"]);
+        Assert.Equal(200d, rows["Америка"]);
+    }
+
+    /// <summary>
+    /// ТЕСТ 247б: путь от поля операции на строке РАСХОДА – по операции, израсходовавшей объект (прежде – по создавшей).
+    /// А и Б добавлены без значения, удалены операцией с «Городом»: в оборотах расхода – Евразия 80, Америка 100.
+    /// </summary>
+    [Fact]
+    public void Тест247б_справочник_операций_на_расходе()
+    {
+        var field = FieldRow("Поля операции");
+        CountryAndContinent("Поля операции");
+
+        Add(_db.Me, "А", 80, Moment0);
+        Add(_db.Me, "Б", 100, Moment0.AddMinutes(1));
+        var a = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("А"), allowNegative: true)!.Value;
+        var b = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("Б"), allowNegative: true)!.Value;
+        var m = Moment0.AddMinutes(5);
+        _db.Repo.DeleteObjectParts(new[] { new MergePartInput(a, true, null, null, null) }, m, m, null,
+            NoValues, new[] { new PhaseValueData(field, "Хабаровск") });
+        m = m.AddMinutes(1);
+        _db.Repo.DeleteObjectParts(new[] { new MergePartInput(b, true, null, null, null) }, m, m, null,
+            NoValues, new[] { new PhaseValueData(field, "Вашингтон") });
+
+        AssertContinents(Report("Операции", turnover: true), "Тест 247б, операции на расходе");
+    }
+
     [Fact]
     public void Тест63_справочник_операций_обороты_по_континенту()
     {
@@ -301,5 +373,41 @@ public sealed class BalanceReportDependentChainTests : IDisposable
 
         AssertContinents(Report("Отправители (приход)", turnover: true), "Тест 64, отправители");
         AssertContinents(Report("Получатели (расход)", turnover: true), "Тест 64, получатели");
+    }
+
+    // ================= Тест 153: «Потребители (расход)» (05.10.2026) =================
+
+    /// <summary>
+    /// ВКЛАДКА «ПОТРЕБИТЕЛИ (РАСХОД)» ОТЧЁТА «ОСТАТКИ И ОБОРОТЫ» (просьба пользователя, 05.10.2026): «17. Потребить»
+    /// пишет потребителя в фазу расхода (поле «Потребители»), и обороты разносятся по свойствам потребителя –
+    /// тем же путём, что «Получатели». Потребители – свой субъект (город Хабаровск) и работник (Вашингтон).
+    /// Плановое потребление после актуализации считается так же.
+    /// </summary>
+    [Fact]
+    public void Тест153_потребители_обороты_по_континенту()
+    {
+        var petrov = _db.AddSubject("Петров", SubjectSide.OwnTab);
+        var smith = _db.AddSubject("Смит", SubjectSide.WorkerTab);
+        Column("Справочник субъектов", "Город");
+        _db.Repo.UpdateRow("Справочник субъектов", petrov, new Dictionary<string, object?> { ["Город"] = "Хабаровск" });
+        _db.Repo.UpdateRow("Справочник субъектов", smith, new Dictionary<string, object?> { ["Город"] = "Вашингтон" });
+        CountryAndContinent("Справочник субъектов");
+
+        Add(_db.Me, "А", 80, Moment0);
+        Add(_db.Me, "Б", 100, Moment0.AddMinutes(1));
+        int Obj(string name) => _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef(name), allowNegative: false)
+                                ?? throw new InvalidOperationException($"«{name}» нет");
+
+        // А потребляет Петров (текущим моментом).
+        var m = Moment0.AddMinutes(2);
+        _db.Repo.ConsumeObjects(petrov, new[] { new MergePartInput(Obj("А"), true, null, null, null) }, m, m, null, NoValues, NoValues);
+
+        // Б потребляет Смит – по плану, затем план исполняется (потребитель переходит в фазу расхода).
+        var reg = Moment0.AddMinutes(3);
+        _db.Repo.ConsumeObjects(smith, new[] { new MergePartInput(Obj("Б"), true, null, null, null) }, reg, reg.AddDays(2), null, NoValues, NoValues);
+        var negative = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).Single(i => i.Name.Trim() == "Б" && i.Planned);
+        _db.Repo.ActualizeNegativePlan(negative.Id, out _, operationTime: Moment0.AddMinutes(4));
+
+        AssertContinents(Report("Потребители (расход)", turnover: true), "Тест 153, потребители");
     }
 }

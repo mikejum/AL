@@ -34,11 +34,12 @@
                        Foreground="{DynamicResource App.Foreground}" />
             <!-- Значок помощи встроенного окна: шапка главного окна со своим значком закрыта (тест 66). -->
             <views:HelpButton DockPanel.Dock="Right" VerticalAlignment="Center" Topic="Справочник операций" />
+            <views:BackButton DockPanel.Dock="Right" Margin="0,0,10,0" VerticalAlignment="Center" />   <!-- возврат в предыдущее окно (решение пользователя, 15.10.2026) -->
         </DockPanel>
 
         <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="False"
                    Visibility="{Binding IsOverlay, Converter={StaticResource BoolToVis}}">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     Command="{Binding BackCommand}" />
         </DockPanel>
 
@@ -154,7 +155,7 @@
         </Border>
 
         <!-- Таблица полей операции -->
-        <DataGrid ItemsSource="{Binding View}"
+        <DataGrid views:GridStatePersistence.Key="Поля операции" ItemsSource="{Binding View}"
                   SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                   AutoGenerateColumns="False" IsReadOnly="True"
                   CanUserAddRows="False" CanUserDeleteRows="False"

@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 
@@ -37,7 +34,7 @@ public class MixObjectsViewModel : MergeObjectsViewModel
     /// <see cref="NavItemViewModel.MenuTitle"/> на «Собрать в целое», и без этого пункт
     /// унаследовал бы чужую подпись. Возвращаем собственное название.
     /// </summary>
-    public override string MenuTitle => "6. Расплавить/Смешать";
+    public override string MenuTitle => "5. Расплавить/Смешать";
 
     /// <summary>
     /// Глава помощи – «Сплавить/Смешать»: у слитого пункта своей главы нет, а по названию
@@ -45,9 +42,6 @@ public class MixObjectsViewModel : MergeObjectsViewModel
     /// «Расплавить» само (<see cref="RemeltOperationViewModel.HelpTopic"/>).
     /// </summary>
     public override string HelpTopic => "Сплавить/Смешать";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
 
     protected override bool MixMode => true;
 
@@ -123,7 +117,7 @@ public class MixObjectsViewModel : MergeObjectsViewModel
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось прочитать объект.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось прочитать объект. {ex.Message}");
             return false;
         }
 
@@ -147,10 +141,15 @@ public class MixObjectsViewModel : MergeObjectsViewModel
             return false;
         }
 
-        var editor = new RemeltOperationViewModel(Repo, AppState, Dialog, _shell, id, meltUnits: meltUnits);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        RemeltOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new RemeltOperationViewModel(Repo, AppState, Dialog, _shell, id, meltUnits: meltUnits);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         // РАСПЛАВЛЕНИЕ СОСТАВНОГО ОБЪЕКТА — ПОТЕРЯ СТРУКТУРЫ (решение пользователя, 11.09.2026): какие

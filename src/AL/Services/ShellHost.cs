@@ -1,4 +1,3 @@
-using System;
 using System.Windows.Threading;
 using AL.Views;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,9 +16,45 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
 {
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsModalActive))]
+    [NotifyPropertyChangedFor(nameof(DisplayedOverlayContent))]
+    [NotifyPropertyChangedFor(nameof(IsModalPresentationReady))]
     private object? _overlayContent;
 
-    public bool IsModalActive => OverlayContent is not null;
+    public bool IsModalActive => DisplayedOverlayContent is not null;
+
+    private readonly System.Collections.Generic.List<PresentationScope> _presentations = new();
+    private PresentationScope? HeldPresentation => _presentations.LastOrDefault(p => p.Held is not null && ReferenceEquals(p.Parent, _frame));
+    public object? DisplayedOverlayContent => HeldPresentation?.Held ?? OverlayContent;
+    public bool IsModalPresentationReady => HeldPresentation is null;
+
+    internal bool RetainsPresentation(object content) => _presentations.Any(p => p.Contents.Contains(content));
+
+    public IDisposable RetainModalPresentation()
+    {
+        var scope = new PresentationScope(this, _frame);
+        _presentations.Add(scope);
+        return scope;
+    }
+
+    private sealed class PresentationScope(ShellHost owner, DispatcherFrame? parent) : IDisposable
+    {
+        public DispatcherFrame? Parent { get; } = parent;
+        public object? Held { get; set; }
+        public HashSet<object> Contents { get; } = new(ReferenceEqualityComparer.Instance);
+
+        public void Dispose()
+        {
+            if (!owner._presentations.Remove(this)) return;
+            owner.NotifyPresentation();
+        }
+    }
+
+    private void NotifyPresentation()
+    {
+        OnPropertyChanged(nameof(DisplayedOverlayContent));
+        OnPropertyChanged(nameof(IsModalActive));
+        OnPropertyChanged(nameof(IsModalPresentationReady));
+    }
 
     /// <summary>Блокировать ли меню (см. <see cref="IShellHost.IsMenuBlocked"/>).</summary>
     [ObservableProperty]
@@ -33,6 +68,11 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
 
     /// <summary>Счётчик показов окон (см. IShellHost.ModalGeneration).</summary>
     public int ModalGeneration { get; private set; }
+
+    /// <summary>Открытые встроенные окна снизу вверх (см. IShellHost.Overlays).</summary>
+    private readonly System.Collections.Generic.List<object> _overlays = new();
+
+    public System.Collections.Generic.IReadOnlyList<object> Overlays => _overlays.ToArray();
 
     /// <summary>
     /// Показано встроенное окно либо сообщение (<see cref="MessagePanel"/>). Слушает первое окно
@@ -55,9 +95,24 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
             return null;
         }
 
+        // Отложенный вопрос действия (резерв) – перед первым окном операции, то есть после всех проверок (20.10.2026).
+        if (!OperationGate.PassBefore(content))
+        {
+            return false;
+        }
+
+        // Повтор шаблона (22.10.2026): окно выполнения заполняется образцом перед показом.
+        AL.ViewModels.TemplateReplay.PassBefore(content);
+
         var prevContent = OverlayContent;
         var prevFrame = _frame;
         var prevBlocked = IsMenuBlocked;
+
+        foreach (var scope in _presentations.Where(p => ReferenceEquals(p.Parent, prevFrame)))
+        {
+            scope.Held = null;
+            scope.Contents.Add(content);
+        }
 
         // ОТВЕТ ОКНА ТОЖЕ ПРИНАДЛЕЖИТ СВОЕМУ УРОВНЮ. Поле одно на всю стопку, а CloseModal
         // только просит цикл завершиться: код успевает открыть поверх ещё одно окно (уход по
@@ -78,9 +133,20 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
         var prevClosingAll = _closingAll;
         _closingAll = false;
 
+        // Быстрый повторный щелчок не должен пройти в кнопку появившегося окна (например,
+        // в «ОК» сообщения после выполнения операции). События мыши маршрутизируются через
+        // главное окно, где UiBusy отсечёт щелчок по времени его фактического ввода.
+        UiBusy.ArmRecentClickGuard();
+
+        _overlays.Add(content);
         OverlayContent = content;
+        NotifyPresentation();
         Shown?.Invoke(content);
         DebugLog.Write($"окно ОТКРЫТО: {content?.GetType().Name} (меню {(blocksMenu ? "блокировано" : "свободно")})");
+        if (content is not MessagePanel)
+        {
+            AL.Data.DbCounter.ReportWhenIdle($"окно ОТКРЫТО: {content?.GetType().Name}");
+        }
 
         // Курсор занятости на время ПОЯВЛЕНИЯ окна (переход к следующему окну операции и т. п.):
         // ставим сейчас, снимаем, как только окно отрисовано. Диалоги-сообщения (MessagePanel)
@@ -96,7 +162,10 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
         // всплывает изнутри неё же. Без этого пользователь читал бы вопрос под часами, а
         // «система думает» означало бы «система ждёт вашего ответа» — прямая ложь.
         // Область гасит курсор и возвращает его при выходе, если внешняя busy-область ещё жива.
-        using IDisposable? busyPause = content is MessagePanel ? UiBusy.Suspend() : null;
+        // И НАД ЛЮБЫМ ОКНОМ, ОТКРЫТЫМ ИЗНУТРИ BUSY-ОБЛАСТИ (ошибка пользователя, 06.10.2026): «???» в «Добавить»
+        // открывает окно единиц изнутри записи, и всё время выбора валюты мышь крутила кружок ожидания. Окно, как и
+        // сообщение, ждёт пользователя.
+        using IDisposable? busyPause = content is MessagePanel || UiBusy.IsBusy ? UiBusy.Suspend() : null;
 
         // Сообщение поверх неблокирующего экрана всё равно блокирует меню.
         IsMenuBlocked = blocksMenu || prevBlocked;
@@ -110,10 +179,21 @@ public sealed partial class ShellHost : ObservableObject, IShellHost
         var result = _result;
         _result = prevResult;
         DebugLog.Write($"окно ЗАКРЫТО: {content?.GetType().Name}, ответ {result?.ToString() ?? "–"}");
+        if (content is not MessagePanel)
+        {
+            AL.Data.DbCounter.ReportWhenIdle($"окно ЗАКРЫТО: {content?.GetType().Name}");
+        }
 
         // Восстанавливаем то, что было под текущим окном (в т.ч. при вложенности).
         _frame = prevFrame;
+        _overlays.Remove(content!);
+        if (!_closingAll && content is not MessagePanel
+            && _presentations.LastOrDefault(p => ReferenceEquals(p.Parent, prevFrame)) is { } presentation)
+        {
+            presentation.Held = content;
+        }
         OverlayContent = prevContent;
+        NotifyPresentation();
         IsMenuBlocked = prevBlocked;
 
         // Каскад, шедший до нас, продолжается: наше окно закрылось, признак возвращаем.

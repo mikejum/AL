@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -69,10 +66,6 @@ public sealed class DefaultNameTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -169,21 +162,21 @@ public sealed class DefaultNameTests : IDisposable
         split.AddPartCommand.Execute(null);
         Assert.Equal("Огурец, часть 3", split.Parts[2].NameField.Value);
 
-        // «Разделить» по количеству (решение пользователя, 25.09.2026): первая часть – «Новое название»
+        // «Разделить» по количеству (решение пользователя, 25.09.2026): первая часть – «Болт 2» (с 09.10.2026; прежде «Новое название»)
         // с правимым количеством, ПОСЛЕДНЯЯ – исходный объект под своим названием, количество заперто
         // (остаток). Новая часть встаёт перед исходным, убирается тоже она.
         var bolts = Add("Болт", 6);
         var divide = new SplitOperationViewModel(_db.Repo, NewState(), _dialog, _shell, bolts, byCount: true);
         Assert.True(divide.Load());
-        Assert.Equal("Новое название", divide.Parts[0].NameField.Value);
+        Assert.Equal("Болт 2", divide.Parts[0].NameField.Value);
         Assert.False(divide.Parts[0].QtyField.IsReadOnly);
         Assert.Equal("Болт", divide.Parts[1].NameField.Value);
         Assert.True(divide.Parts[1].QtyField.IsReadOnly);
         divide.AddPartCommand.Execute(null);
-        Assert.Equal(new[] { "Новое название", "Новое название", "Болт" }, divide.Parts.Select(p => p.NameField.Value));
+        Assert.Equal(new[] { "Болт 2", "Болт 3", "Болт" }, divide.Parts.Select(p => p.NameField.Value));
         Assert.True(divide.Parts[2].QtyField.IsReadOnly);
         divide.RemovePartCommand.Execute(null);
-        Assert.Equal(new[] { "Новое название", "Болт" }, divide.Parts.Select(p => p.NameField.Value));
+        Assert.Equal(new[] { "Болт 2", "Болт" }, divide.Parts.Select(p => p.NameField.Value));
 
         var node = Merge("Узел", Add("Винт", 1), Add("Шайба", 1));
         var remelt = new RemeltOperationViewModel(_db.Repo, NewState(), _dialog, _shell, node, meltUnits: false);

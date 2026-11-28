@@ -1,10 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using System.Data.OleDb;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
 using AL.Services;
 
 namespace AL.Data;
@@ -49,7 +44,8 @@ public sealed partial class AccessReferenceRepository
         string? comment,
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues, IReadOnlyList<PhaseValueData> operationValues,
-        double? restMass = null, double addedWork = 0d)
+        double? restMass = null, double addedWork = 0d, Amounts? restValues = null,
+        int? replacesOperationId = null, int? initiatorSubjectId = null)
     {
         const string TblObjects = "Объекты";
         const string TblOperations = "Операции";
@@ -75,19 +71,21 @@ public sealed partial class AccessReferenceRepository
         var step = "старт";
 
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+                UndoLatestOperationTx(conn, tx, original, 8, initiatorSubjectId);
+
             step = "чтение объекта";
             int subj, objRef;
-            int? srcQty;
-            double? srcMass;
-            decimal? srcSum;
+            // Величины исходного — по всем измерителям (этап 3, 27.09.2026).
+            Amounts srcAmounts;
             bool planned;
             bool srcComposite, srcComplex;
 
             using (var cmd = new OleDbCommand(
-                $"SELECT [Субъект], [Объект], [Количество], [Масса], [Сумма], [Плановый], [Дата выбытия], "
+                $"SELECT [Субъект], [Объект], {Measures.ColumnsSql()}, [Плановый], [Дата выбытия], "
                     // Составность и вещественность — по эталону названия (снятие чтений из «Объектов»).
                     + $"{ObjectTraits.CompositeOfObjectSql()}, {ObjectTraits.ComplexOfObjectSql()} " +
                 $"FROM {Q(TblObjects)} WHERE [ID] = ?", conn, tx))
@@ -106,9 +104,7 @@ public sealed partial class AccessReferenceRepository
 
                 subj = r["Субъект"] is null or DBNull ? 0 : Convert.ToInt32(r["Субъект"]);
                 objRef = r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]);
-                srcQty = ToIntOrNull(r["Количество"]);
-                srcMass = ToDoubleOrNull(r["Масса"]);
-                srcSum = ToDecimalOrNull(r["Сумма"]);
+                srcAmounts = Amounts.Read(r);
                 planned = r["Плановый"] is not (null or DBNull) && Convert.ToBoolean(r["Плановый"]);
                 srcComposite = r["Составной"] is not (null or DBNull) && Convert.ToBoolean(r["Составной"]);
                 srcComplex = r["Сложный"] is not (null or DBNull) && Convert.ToBoolean(r["Сложный"]);
@@ -117,6 +113,23 @@ public sealed partial class AccessReferenceRepository
             // ОТКАЗА ПО КУЧЕ БОЛЬШЕ НЕТ (решение пользователя, 10.09.2026): раскладывать
             // множественный объект можно. Какая штука берётся, когда берут часть, решает метод
             // выбытия — партии переходят к взятому по ФИФО/ЛИФО (см. TakeLots ниже).
+
+            // ИЗВЛЕЧЁННОЕ ВЕЩЕСТВО В ДРУГОМ ИЗМЕРИТЕЛЕ – ТОЛЬКО ПРИ ПРЯМОЙ ПАРЕ КОЭФФИЦИЕНТА (решение
+            // пользователя, 01.10.2026; страховка): окно выдаёт вещества в измерителе исходного, но
+            // объём, длина и площадь между собой не переводятся и при прямом вызове.
+            if (MeasureOfObjectTx(conn, tx, objRef, srcAmounts) is { } ownMeasure)
+            {
+                foreach (var v in substances.Where(x => x.Chosen))
+                {
+                    var va = v.Amounts;
+                    if (Measures.Conserved.FirstOrDefault(m => m.Units(va[m]) != 0L) is { } substanceMeasure
+                        && !MeasureConversion.Joins(ownMeasure, srcAmounts, substanceMeasure))
+                    {
+                        throw new InvalidOperationException(MeasureConversion.PartMessage(
+                            v.Name, ReadCatalogName(conn, tx, objRef), ownMeasure, substanceMeasure));
+                    }
+                }
+            }
 
             step = "блок";
             var blockId = InsertTx(conn, tx, "Операционные блоки",
@@ -137,40 +150,20 @@ public sealed partial class AccessReferenceRepository
                 // остальных операциях взятия части (соединение, удаление, обмен, правка,
                 // актуализация). Здесь его не было, и рассогласованные числа ушли бы в базу
                 // как есть — вплоть до отрицательного остатка.
-                var takenQty = Math.Max(0, Math.Min(srcQty ?? 0, taken.TakenQty ?? 0));
-                var takenMass = Math.Max(0d, Math.Min(srcMass ?? 0d, taken.TakenMass ?? 0d));
-                var takenSum = Math.Max(0m, Math.Min(srcSum ?? 0m, taken.TakenSum ?? 0m));
-
-                var restQty = Math.Max(0, (srcQty ?? 0) - takenQty);
-                var restPartMass = Math.Max(0d, (srcMass ?? 0d) - takenMass);
-                var restSum = Math.Max(0m, (srcSum ?? 0m) - takenSum);
-
-                // Количество — только у штучного (по формату эталона; решение пользователя,
-                // 26.09.2026): у весового и денежного его нет, обе половины пишутся без него. У
-                // штучного при делении по массе обе половины получают не меньше единицы — иначе
-                // остаток вышел бы «нуль штук массой 4», без своего измерителя.
-                if (!IsPieceFormatTx(conn, tx, objRef, srcQty, srcMass, srcSum))
-                {
-                    takenQty = 0;
-                    restQty = 0;
-                }
-                else if ((srcQty ?? 0) > 0
-                    && (restQty > 0 || restPartMass > 1e-9 || restSum > 0m))
-                {
-                    takenQty = Math.Max(1, takenQty);
-                    restQty = Math.Max(1, restQty);
-                }
+                // Общий расчёт изъятия части (см. PlanWithdrawal); здесь пустых показателей нет — нули:
+                // и не заданное в запросе значит «ничего не взято», а не «целиком».
+                // Взятое — по всем измерителям запроса (MergePartInput.Taken; этап 3, 27.09.2026).
+                var sourceAmounts = srcAmounts.NullsToZero();
+                var w = PlanWithdrawal(conn, tx, objRef, sourceAmounts, taken.Taken.NullsToZero());
+                var takenAmounts = w.Taken.NullsToZero();
+                var restAmounts = w.Remainder.NullsToZero();
 
                 // Составной при изъятии части не режется (см. ForbidPartialComposite).
-                ForbidPartialComposite(conn, tx, objRef, srcComposite, srcQty, takenQty, srcMass, takenMass, srcSum, takenSum);
+                ForbidPartialComposite(conn, tx, objRef, srcComposite, sourceAmounts, takenAmounts);
 
                 // Труд делится вместе с объектом (правило «б»): в разложение уходит доля
                 // взятой части, нетронутому остатку достаётся своя.
-                var decWork = SplitWork(ReadWorkTime(conn, tx, oid), new[]
-                {
-                    (double)takenQty + takenMass + (double)takenSum,
-                    (double)restQty + restPartMass + (double)restSum
-                });
+                var decWork = SplitWork(ReadLabor(conn, tx, oid), new[] { takenAmounts.WorkWeight, restAmounts.WorkWeight });
 
                 var splitNum = SplitOpNumber(IsPieceObjectTx(conn, tx, oid));
                 var splitOpId = InsertTx(conn, tx, TblOperations,
@@ -183,7 +176,7 @@ public sealed partial class AccessReferenceRepository
 
                 var splitExpense = InsertTx(conn, tx, TblPhase,
                     ("Операция", OleDbType.Integer, splitOpId), ("Расход", OleDbType.Boolean, true));
-                InsertTx(conn, tx, TblRecords,
+                InsertRowTx(conn, tx, TblRecords,
                     ("Фаза", OleDbType.Integer, splitExpense), ("Объект", OleDbType.Integer, oid));
                 SetDeparted(conn, tx, TblObjects, oid, opTime);
 
@@ -197,32 +190,26 @@ public sealed partial class AccessReferenceRepository
                 // жить как прежде»): он пропадал из «Комплектности», его больше не брала
                 // «Разобрать», а следующее авто-соединение с одноимённым составным объектом
                 // срывалось на несовпадении структуры.
-                workId = InsertTx(conn, tx, TblObjects,
+                workId = InsertTx(conn, tx, TblObjects, ObjectFields(takenAmounts,
                     ("Субъект", OleDbType.Integer, subj),
                     ("Объект", OleDbType.Integer, objRef),
                     ("Дата создания", OleDbType.DBTimeStamp, opTime),
-                    ("Количество", OleDbType.Integer, takenQty),
-                    ("Масса", OleDbType.Double, RoundMass(takenMass)),
-                    ("Сумма", OleDbType.Currency, takenSum),
                     (WorkTimeRule.Column, OleDbType.Double, decWork[0]),
                     ("Составной", OleDbType.Boolean, srcComposite),
                     ("Сложный", OleDbType.Boolean, srcComplex),
-                    ("Плановый", OleDbType.Boolean, kind));
-                InsertTx(conn, tx, TblRecords,
+                    ("Плановый", OleDbType.Boolean, kind)));
+                InsertRowTx(conn, tx, TblRecords,
                     ("Фаза", OleDbType.Integer, splitIncome), ("Объект", OleDbType.Integer, workId));
 
-                var restId = InsertTx(conn, tx, TblObjects,
+                var restId = InsertTx(conn, tx, TblObjects, ObjectFields(restAmounts,
                     ("Субъект", OleDbType.Integer, subj),
                     ("Объект", OleDbType.Integer, objRef),
                     ("Дата создания", OleDbType.DBTimeStamp, opTime),
-                    ("Количество", OleDbType.Integer, restQty),
-                    ("Масса", OleDbType.Double, RoundMass(restPartMass)),
-                    ("Сумма", OleDbType.Currency, restSum),
                     (WorkTimeRule.Column, OleDbType.Double, decWork[1]),
                     ("Составной", OleDbType.Boolean, srcComposite),
                     ("Сложный", OleDbType.Boolean, srcComplex),
-                    ("Плановый", OleDbType.Boolean, kind));
-                InsertTx(conn, tx, TblRecords,
+                    ("Плановый", OleDbType.Boolean, kind)));
+                InsertRowTx(conn, tx, TblRecords,
                     ("Фаза", OleDbType.Integer, splitIncome), ("Объект", OleDbType.Integer, restId));
 
                 // Партии кучи: взятые — под разлагаемую часть, прочие — под остаток (см. Lots).
@@ -242,7 +229,7 @@ public sealed partial class AccessReferenceRepository
             step = "фаза-расход";
             var expensePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, true));
-            InsertTx(conn, tx, TblRecords,
+            InsertRowTx(conn, tx, TblRecords,
                 ("Фаза", OleDbType.Integer, expensePhaseId), ("Объект", OleDbType.Integer, workId));
             SetDeparted(conn, tx, TblObjects, workId, opTime);
             WritePhaseValues(conn, tx, TblPhaseValues, expensePhaseId, expensePhaseValues);
@@ -251,8 +238,9 @@ public sealed partial class AccessReferenceRepository
             var incomePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, false));
 
-            var chosen = new List<(int Id, int Ref, int Qty, double Mass, decimal Sum)>();
-            var rest = new List<(int Id, int Ref, int Qty, double Mass, decimal Sum)>();
+            // Вещества — с величинами по всем измерителям (этап 3, 27.09.2026).
+            var chosen = new List<(int Id, int Ref, Amounts A)>();
+            var rest = new List<(int Id, int Ref, Amounts A)>();
             var restCount = substances.Count(x => !x.Chosen);
 
             // РАБОЧЕЕ ВРЕМЯ ДЕЛИТСЯ МЕЖДУ ВЕЩЕСТВАМИ (правило «ж»): ПРОПОРЦИОНАЛЬНО ТРУДУ
@@ -281,11 +269,12 @@ public sealed partial class AccessReferenceRepository
                     continue;
                 }
 
-                var sv = substances[wi];
-                subWeights[wi] = (sv.Mass ?? 0d) + (double)(sv.Sum ?? 0m) + sv.Quantity;
+                // Вес — сумма показателей по всем измерителям (этап 3, 27.09.2026; прежде масса + номинал + количество).
+                subWeights[wi] = substances[wi].Amounts.WorkWeight;
             }
 
-            var substanceWork = SplitWork(ReadWorkTime(conn, tx, workId), subWeights);
+            var substanceWork = SplitWork(ReadLabor(conn, tx, workId), subWeights);
+            var substanceLabour = new double[substances.Count];   // доли «Работы выполнена» – в Ов субъекта (08.10.2026)
 
             // ТРУД, ВЛОЖЕННЫЙ В САМОМ РАЗЛОЖЕНИИ (строка «Работа выполнена»), ДОСТАЁТСЯ ИЗВЛЕКАЕМЫМ
             // ВЕЩЕСТВАМ, а не остатку: работали над тем, что извлекали (решение пользователя).
@@ -336,7 +325,7 @@ public sealed partial class AccessReferenceRepository
                     for (var pi = 0; pi < picked.Count; pi++)
                     {
                         var wi = picked[pi];
-                        substanceWork[wi] = WorkTimeRule.Round(substanceWork[wi] + addedSub[pi]) ?? 0d;
+                        substanceLabour[wi] = addedSub[pi];
                     }
                 }
             }
@@ -367,32 +356,37 @@ public sealed partial class AccessReferenceRepository
                 // когда их больше одного, выходом не являются: их тут же поглощает обратный
                 // сплав, и живут они одно мгновение. Им числа состава оставляем — иначе в базе
                 // появились бы строки вовсе без измерителя (ни количества, ни массы).
+                //
+                // ВЕЩЕСТВО — В ИЗМЕРИТЕЛЕ ИСХОДНОГО ОБЪЕКТА (решение пользователя, 26.09.2026; этап 3,
+                // 27.09.2026): величины берутся из запроса по всем измерителям (DecomposePartInput.Amounts),
+                // масса — лишь один из них. Количество — прежним правилом: сохраняющий показатель есть —
+                // ноль, иначе количество состава, иначе (номинал есть — ноль) единица.
+                var vAmounts = v.Amounts;
                 var vQty = v.Chosen || restCount == 1
                     ? 0
-                    : (v.Mass ?? 0d) > 0d
+                    : Measures.Conserved.Any(m => vAmounts.Value(m) > 0m)
                         ? 0
-                        : v.Quantity > 0 ? v.Quantity : ((v.Sum ?? 0m) > 0m ? 0 : 1);
+                        : v.Quantity > 0 ? v.Quantity : (vAmounts.Value(Measures.Sum) > 0m ? 0 : 1);
+                vAmounts = vAmounts.With(Measures.Qty, vQty);
 
                 // «Наследует» — ссылка на объект-лист состава, из которого вещество извлечено
                 // ОДНОЗНАЧНО (единственный источник). Если вещество схлопнуто из нескольких
                 // одинаковых листов, SourceId пуст — наследование не пишем (происхождение
                 // неоднозначно), как договорено для «Разобрать».
-                var vid = InsertTx(conn, tx, TblObjects,
+                var vid = InsertTx(conn, tx, TblObjects, ObjectFields(vAmounts,
                     ("Субъект", OleDbType.Integer, subj),
                     ("Объект", OleDbType.Integer, vRef),
                     ("Дата создания", OleDbType.DBTimeStamp, opTime),
-                    ("Количество", OleDbType.Integer, vQty),
-                    ("Масса", OleDbType.Double, RoundMass(v.Mass)),
-                    ("Сумма", OleDbType.Currency, v.Sum),
                     (WorkTimeRule.Column, OleDbType.Double, substanceWork[vi]),
                     ("Составной", OleDbType.Boolean, false),
                     ("Сложный", OleDbType.Boolean, false),
                     ("Наследует", OleDbType.Integer, v.SourceId),
-                    ("Плановый", OleDbType.Boolean, kind));
-                InsertTx(conn, tx, TblRecords,
+                    ("Плановый", OleDbType.Boolean, kind)));
+                InsertRowTx(conn, tx, TblRecords,
                     ("Фаза", OleDbType.Integer, incomePhaseId), ("Объект", OleDbType.Integer, vid));
+                CreditLabour(tx, subj, vid, substanceLabour[vi]);
 
-                var item = (vid, vRef, vQty, v.Mass ?? 0d, v.Sum ?? 0m);
+                var item = (vid, vRef, vAmounts);
                 if (v.Chosen) { chosen.Add(item); } else { rest.Add(item); }
             }
 
@@ -421,7 +415,7 @@ public sealed partial class AccessReferenceRepository
                     ("Операция", OleDbType.Integer, mergeOpId), ("Расход", OleDbType.Boolean, true));
                 foreach (var v in rest)
                 {
-                    InsertTx(conn, tx, TblRecords,
+                    InsertRowTx(conn, tx, TblRecords,
                         ("Фаза", OleDbType.Integer, mergeExpense), ("Объект", OleDbType.Integer, v.Id));
                     SetDeparted(conn, tx, TblObjects, v.Id, opTime);
                 }
@@ -443,7 +437,7 @@ public sealed partial class AccessReferenceRepository
                     // Тип — как у прочих отказов «тёзка с другим устройством»: он доходит до
                     // пользователя без служебной приписки «(шаг: …)».
                     throw new AutoMergeStructureException(
-                        "Остаток должен получить НОВОЕ название: прежнее осталось у нетронутой "
+                        "Остаток должен получить новое название: прежнее осталось у нетронутой "
                             + "части объекта, а состав у остатка уже другой. Укажите название остатка.");
                 }
 
@@ -457,33 +451,38 @@ public sealed partial class AccessReferenceRepository
                 // оставшихся весовых веществ.
                 // Остаток сплавляется — а сплавление труд СУММИРУЕТ (правило «д»): доли
                 // невыбранных веществ снова сходятся в одну вещь.
-                var restoredWork = 0d;
+                var restoredWork = Labor.Zero;
                 foreach (var v in rest)
                 {
-                    restoredWork += ReadWorkTime(conn, tx, v.Id);
+                    restoredWork += ReadLabor(conn, tx, v.Id);
                 }
 
-                var restoredId = InsertTx(conn, tx, TblObjects,
+                // ВЕЛИЧИНЫ ОСТАТКА (этап 3, 27.09.2026): задан restValues — из него по всем измерителям;
+                // иначе — суммы оставшихся веществ, масса — заданная (restMass) либо та же сумма.
+                var restSum = rest.Aggregate(Amounts.Empty, (acc, v) => acc.Plus(v.A));
+                var restoredAmounts = restValues
+                    ?? (restMass is null ? restSum : restSum.With(Measures.Mass, (decimal)restMass.Value));
+                restoredAmounts = OldTripleToZero(restoredAmounts.With(Measures.Qty, 0m));
+
+                var restoredId = InsertTx(conn, tx, TblObjects, ObjectFields(restoredAmounts,
                     ("Субъект", OleDbType.Integer, subj),
                     ("Объект", OleDbType.Integer, restRef),
                     ("Дата создания", OleDbType.DBTimeStamp, opTime),
-                    ("Количество", OleDbType.Integer, 0),
-                    (WorkTimeRule.Column, OleDbType.Double, WorkTimeRule.Round(restoredWork) ?? 0d),
-                    ("Масса", OleDbType.Double, RoundMass(restMass ?? rest.Sum(v => v.Mass))),
-                    ("Сумма", OleDbType.Currency, rest.Sum(v => v.Sum)),
+                    (WorkTimeRule.Column, OleDbType.Double, restoredWork),
                     ("Составной", OleDbType.Boolean, false),
                     ("Сложный", OleDbType.Boolean, true),
-                    ("Плановый", OleDbType.Boolean, kind));
-                InsertTx(conn, tx, TblRecords,
+                    ("Плановый", OleDbType.Boolean, kind)));
+                InsertRowTx(conn, tx, TblRecords,
                     ("Фаза", OleDbType.Integer, mergeIncome), ("Объект", OleDbType.Integer, restoredId));
             }
 
-            // (4) Выбранные вещества — обычное авто-соединение с одинаковыми объектами.
+            // (4) Выбранные вещества — обычное авто-соединение с одинаковыми объектами. Величины — по всем
+            // измерителям (этап 6 «новых измерителей», 02.10.2026): тройка теряла объём, длину и площадь.
             step = "авто-соединение";
             foreach (var v in chosen)
             {
                 MergeIdentical(conn, tx, subj, blockId, regDate, v.Id, v.Ref, opTime,
-                    v.Qty, v.Mass, v.Sum, isFuture: kind);
+                    v.A.NullsToZero(), isFuture: kind);
             }
 
             // ОСТАТОК ИЗ ОДНОГО ВЕЩЕСТВА — САМО ЭТО ВЕЩЕСТВО (решение пользователя, 11.09.2026): он
@@ -494,7 +493,7 @@ public sealed partial class AccessReferenceRepository
             {
                 var sole = rest[0];
                 MergeIdentical(conn, tx, subj, blockId, regDate, sole.Id, sole.Ref, opTime,
-                    sole.Qty, sole.Mass, sole.Sum, isFuture: kind);
+                    sole.A.NullsToZero(), isFuture: kind);
             }
 
             // Кто ушёл в операцию целиком — тот больше не резерв: вторую половину
@@ -504,13 +503,13 @@ public sealed partial class AccessReferenceRepository
             // Новые объекты операции ищут двойников для резерва (решение пользователя, 17.09.2026).
             AutoReserveOfBlock(conn, tx, blockId);
 
-            tx.Commit();
+            CommitTx(conn, tx);
         }
         catch (Exception ex)
         {
             try { tx.Rollback(); } catch { }
             if (ex is AutoMergeStructureException) throw new AutoMergeStructureException(ex.Message);
-            throw new InvalidOperationException($"Не удалось разложить объект на вещества (шаг: {step}).\n{ex.Message}", ex);
+            throw new InvalidOperationException($"Не удалось разложить объект на вещества (шаг: {step}). {ex.Message}", ex);
         }
     }
 
@@ -525,7 +524,8 @@ public sealed partial class AccessReferenceRepository
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, IReadOnlyCollection<string>? createdNames = null,
-        double? resultMass = null, double addedWork = 0d, int? resultQty = null)
+        double? resultMass = null, double addedWork = 0d, int? resultQty = null, Amounts? resultValues = null,
+        int? replacesOperationId = null, int? initiatorSubjectId = null)
     {
         const string TblObjects = "Объекты";
         const string TblOperations = "Операции";
@@ -539,15 +539,13 @@ public sealed partial class AccessReferenceRepository
         var isPlanned = opTime > regDate;
         var step = "старт";
 
-        // ШТУЧНЫЙ РЕЗУЛЬТАТ — ПО ВЫБОРУ ПОЛЬЗОВАТЕЛЯ (решение пользователя, 06.09.2026): окно
-        // передаёт количество, и тогда числом служит оно, а массы у результата нет. Прежде
-        // результат плавления был всегда весовым.
-        var byCount = resultQty is > 0;
-
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+                UndoLatestOperationTx(conn, tx, original, 7, initiatorSubjectId);
+
             step = "чтение объекта";
             int subj;
             bool composite;
@@ -585,24 +583,26 @@ public sealed partial class AccessReferenceRepository
             }
 
             step = "числа объекта";
-            var (srcRef, srcQty, srcMass, srcSum) = ReadObjectNumbers(conn, tx, sourceId);
+            // Величины исходного — по всем измерителям (этап 6 «новых измерителей», 02.10.2026): и
+            // запрет несовместимого итога, и цена видят объём, длину и площадь. Пустое количество больше
+            // не считается единицей: у нештучного его нет, и цена шла бы за «штуку».
+            var (srcRef, srcA) = ReadObjectRefAmounts(conn, tx, sourceId);
+            var srcMass = srcA.Mass ?? 0d;
+            var srcSum = srcA.Value(Measures.Sum);
 
             // МАССУ МОГ ЗАДАТЬ ПОЛЬЗОВАТЕЛЬ. Расплавленный объект — ВЕСОВОЙ: количество у него
             // ноль, и числом служит масса. У составного объекта массы может не быть вовсе
             // («Собрать» даёт штуку без массы) — и тогда результат выходил бы либо вообще без
             // числового значения, либо (если у него есть номинал) ДЕНЕЖНЫМ, чего расплавление
             // делать не вправе. Поэтому массу требуем всегда, а окно её спрашивает.
-            // Сравниваем в хранимых долях (0,0001): масса пишется округлённой, и число
-            // мельче доли легло бы в базу нулём (см. тот же приём в MeltUnits).
-            var newMass = byCount ? 0d : (resultMass ?? srcMass);
-            if (!byCount && MassUnits(newMass) == 0L)
-            {
-                throw new InvalidOperationException(
-                    "Расплавленный объект – весовой, а массы у него не будет. "
-                        + "Задайте массу результата либо количество.");
-            }
-
-            var newQty = byCount ? resultQty!.Value : 0;
+            // ШТУЧНЫЙ РЕЗУЛЬТАТ — ПО ВЫБОРУ ПОЛЬЗОВАТЕЛЯ (решение пользователя, 06.09.2026): окно
+            // передаёт количество, и тогда числом служит оно, а массы у результата нет.
+            // Величины итога по всем измерителям — общим правилом плавки (см. MeltResultAmounts;
+            // этап 3, 27.09.2026): измеритель итога — любой сохраняющий величину.
+            var resultAmounts = MeltResultAmounts(resultValues, resultQty, resultMass, resultSum,
+                srcMass, srcSum, "Расплавленный");
+            ForbidMeltMeasure(conn, tx, srcRef, srcA, resultAmounts);
+            GuardMeltFactorTx(conn, tx, sourceId, srcRef, srcA, resultAmounts, resultName);
 
             // Название результата заводится ДО прочих записей: с него начинается ЦЕНА, а она
             // пишется первой. У расплавленного объекта ЦЕНА ИСХОДНОГО: расплавление лишает
@@ -621,12 +621,8 @@ public sealed partial class AccessReferenceRepository
             if (ReadPriceInfo(conn, tx, new List<int> { srcRef, newRef }) is { } priceInfo)
             {
                 WriteOperationPrices(conn, tx, priceInfo,
-                    new[] { (srcRef, srcQty, srcMass, srcSum) },
-                    new[]
-                    {
-                        (newRef, IsNewCatalogName(name, newNameCreated, createdNames),
-                            newQty, newMass, resultSum ?? srcSum)
-                    },
+                    new[] { (srcRef, srcA.ZerosToNull()) },
+                    new[] { (newRef, IsNewCatalogName(name, newNameCreated, createdNames), resultAmounts.ZerosToNull()) },
                     inheritPrice: true, regDate, blockId);
             }
 
@@ -642,7 +638,7 @@ public sealed partial class AccessReferenceRepository
             step = "фаза-расход";
             var expensePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, true));
-            InsertTx(conn, tx, TblRecords,
+            InsertRowTx(conn, tx, TblRecords,
                 ("Фаза", OleDbType.Integer, expensePhaseId), ("Объект", OleDbType.Integer, sourceId));
             SetDeparted(conn, tx, TblObjects, sourceId, opTime);
             // РАСПЛАВЛЕНИЕ: партии источника выбывают — состав расплава однороден (см. Lots).
@@ -650,7 +646,9 @@ public sealed partial class AccessReferenceRepository
             WritePhaseValues(conn, tx, TblPhaseValues, expensePhaseId, expensePhaseValues);
 
             step = "новый объект";
-            var newId = InsertTx(conn, tx, TblObjects,
+            // Измеритель — по выбору окна: штучный (количество, сохраняющих показателей нет) либо
+            // весовой/объёмный/… (количество 0, число — величина); все измерители — из resultAmounts.
+            var newId = InsertTx(conn, tx, TblObjects, ObjectFields(resultAmounts,
                 ("Субъект", OleDbType.Integer, subj),
                 ("Объект", OleDbType.Integer, newRef),
                 ("Дата создания", OleDbType.DBTimeStamp, opTime),
@@ -659,30 +657,27 @@ public sealed partial class AccessReferenceRepository
                 // её устройство. Прибавляется только труд, вложенный в самой этой операции
                 // (строка «Работа выполнена»): выход один, и вся прибавка идёт ему.
                 (WorkTimeRule.Column, OleDbType.Double,
-                    WorkTimeRule.Round(ReadWorkTime(conn, tx, sourceId) + addedWork) ?? 0d),
-                // Измеритель — по выбору окна: штучный (количество, массы нет) либо весовой
-                // (количество 0, число — масса).
-                ("Количество", OleDbType.Integer, newQty),
-                ("Масса", OleDbType.Double, RoundMass(newMass)),
-                ("Сумма", OleDbType.Currency, resultSum ?? srcSum),
+                    ReadLabor(conn, tx, sourceId)),
                 ("Составной", OleDbType.Boolean, false), // элементарный
                 ("Сложный", OleDbType.Boolean, true),    // сложный
-                ("Плановый", OleDbType.Boolean, isPlanned));
+                ("Плановый", OleDbType.Boolean, isPlanned)));
 
 
             step = "фаза-приход";
             var incomePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, false));
-            InsertTx(conn, tx, TblRecords,
+            InsertRowTx(conn, tx, TblRecords,
                 ("Фаза", OleDbType.Integer, incomePhaseId), ("Объект", OleDbType.Integer, newId));
+            CreditLabour(tx, subj, newId, addedWork);   // «Работа выполнена» – в Ов субъекта (08.10.2026)
             WritePhaseValues(conn, tx, TblPhaseValues, incomePhaseId, incomePhaseValues);
             WriteOperationValues(conn, tx, TblOperationValues, opId, operationValues);
 
             // Склейка с одноимёнными — и у планового объекта (решение пользователя, 11.09.2026).
             step = "авто-соединение";
-            var (objRef2, qty2, mass2, sum2) = ReadObjectNumbers(conn, tx, newId);
+            // Величины — записанные, по всем измерителям (этап 6 «новых измерителей», 02.10.2026).
+            var (objRef2, a2) = ReadObjectRefAmounts(conn, tx, newId);
             MergeIdentical(conn, tx, subj, blockId, regDate, newId, objRef2, opTime,
-                qty2, mass2, sum2, isFuture: isPlanned);
+                a2.NullsToZero(), isFuture: isPlanned);
 
             // Кто ушёл в операцию целиком — тот больше не резерв: вторую половину
             // освобождаем здесь же (решение пользователя, 12.09.2026, п. 11 ТЗ).
@@ -691,13 +686,14 @@ public sealed partial class AccessReferenceRepository
             // Новые объекты операции ищут двойников для резерва (решение пользователя, 17.09.2026).
             AutoReserveOfBlock(conn, tx, blockId);
 
-            tx.Commit();
+            ApplyStagedFactorsTx(conn, tx);   // коэффициент, вычисленный окном, – в транзакции операции (08.10.2026)
+            CommitTx(conn, tx);
         }
         catch (Exception ex)
         {
             try { tx.Rollback(); } catch { }
             if (ex is AutoMergeStructureException) throw new AutoMergeStructureException(ex.Message);
-            throw new InvalidOperationException($"Не удалось расплавить объект (шаг: {step}).\n{ex.Message}", ex);
+            throw new InvalidOperationException($"Не удалось расплавить объект (шаг: {step}). {ex.Message}", ex);
         }
     }
 
@@ -719,7 +715,8 @@ public sealed partial class AccessReferenceRepository
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, IReadOnlyCollection<string>? createdNames = null,
-        double addedWork = 0d, double? resultMass = null, int? resultQty = null)
+        double addedWork = 0d, double? resultMass = null, int? resultQty = null, Amounts? resultValues = null,
+        int? replacesOperationId = null, int? initiatorSubjectId = null)
     {
         const string TblObjects = "Объекты";
         const string TblOperations = "Операции";
@@ -733,15 +730,13 @@ public sealed partial class AccessReferenceRepository
         var isPlanned = opTime > regDate;
         var step = "старт";
 
-        // ШТУЧНЫЙ РЕЗУЛЬТАТ — ПО ВЫБОРУ ПОЛЬЗОВАТЕЛЯ (решение пользователя, 06.09.2026): окно
-        // передаёт количество, и тогда числом служит оно, а массы у результата нет. Прежде
-        // результат плавления был всегда весовым.
-        var byCount = resultQty is > 0;
-
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+                UndoLatestOperationTx(conn, tx, original, 6, initiatorSubjectId);
+
             step = "чтение объекта";
             int subj, qty;
             bool complex;
@@ -780,7 +775,12 @@ public sealed partial class AccessReferenceRepository
             }
 
             step = "числа объекта";
-            var (srcRef, _, srcMass, srcSum) = ReadObjectNumbers(conn, tx, sourceId);
+            // Величины исходного — по всем измерителям (этап 6 «новых измерителей», 02.10.2026); количество –
+            // проверенное выше (пусто читалось единицей).
+            var (srcRef, srcA) = ReadObjectRefAmounts(conn, tx, sourceId);
+            srcA = srcA.With(Measures.Qty, qty);
+            var srcMass = srcA.Mass ?? 0d;
+            var srcSum = srcA.Value(Measures.Sum);
 
             // МАССУ РЕЗУЛЬТАТА ЗАДАЁТ ПОЛЬЗОВАТЕЛЬ. Сплав — вещество, и меряется он массой:
             // количество результату пишется 0, и СЛОЖНОМУ, и ПРОСТОМУ (решение пользователя;
@@ -789,18 +789,14 @@ public sealed partial class AccessReferenceRepository
             // штучного массы не бывает вовсе — без заданной массы результат вышел бы вообще
             // без числового значения (ни штучный, ни весовой, ни денежный), причём молча.
             // Поэтому массу требуем, а окно её спрашивает — тем же порядком, что и «Расплавить».
-            // СРАВНИВАЕМ В ХРАНИМЫХ ДОЛЯХ (0,0001), а не с нулём: пишется-то масса
-            // округлённой (RoundMass), и число мельче доли легло бы в базу нулём — объект
-            // прошёл бы проверку и всё равно остался без числового значения.
-            var newMass = byCount ? 0d : (resultMass ?? srcMass);
-            if (!byCount && MassUnits(newMass) == 0L)
-            {
-                throw new InvalidOperationException(
-                    "Сплавленный объект – весовой, а массы у него не будет. "
-                        + "Задайте массу результата либо количество.");
-            }
-
-            var newQty = byCount ? resultQty!.Value : 0;
+            // ШТУЧНЫЙ РЕЗУЛЬТАТ — ПО ВЫБОРУ ПОЛЬЗОВАТЕЛЯ (решение пользователя, 06.09.2026): окно
+            // передаёт количество, и тогда числом служит оно, а массы у результата нет.
+            // Величины итога по всем измерителям — общим правилом плавки (см. MeltResultAmounts;
+            // этап 3, 27.09.2026).
+            var resultAmounts = MeltResultAmounts(resultValues, resultQty, resultMass, resultSum,
+                srcMass, srcSum, "Сплавленный");
+            ForbidMeltMeasure(conn, tx, srcRef, srcA, resultAmounts);
+            GuardMeltFactorTx(conn, tx, sourceId, srcRef, srcA, resultAmounts, resultName);
 
             // Название результата заводится ДО прочих записей: с него начинается ЦЕНА, а она
             // пишется первой. Сплавленный объект стоит столько, сколько стоили все его единицы
@@ -819,12 +815,8 @@ public sealed partial class AccessReferenceRepository
             if (ReadPriceInfo(conn, tx, new List<int> { srcRef, newRef }) is { } priceInfo)
             {
                 WriteOperationPrices(conn, tx, priceInfo,
-                    new[] { (srcRef, qty, srcMass, srcSum) },
-                    new[]
-                    {
-                        (newRef, IsNewCatalogName(name, newNameCreated, createdNames),
-                            newQty, newMass, resultSum ?? srcSum)
-                    },
+                    new[] { (srcRef, srcA.ZerosToNull()) },
+                    new[] { (newRef, IsNewCatalogName(name, newNameCreated, createdNames), resultAmounts.ZerosToNull()) },
                     inheritPrice: false, regDate, blockId);
             }
 
@@ -840,7 +832,7 @@ public sealed partial class AccessReferenceRepository
             step = "фаза-расход";
             var expensePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, true));
-            InsertTx(conn, tx, TblRecords,
+            InsertRowTx(conn, tx, TblRecords,
                 ("Фаза", OleDbType.Integer, expensePhaseId), ("Объект", OleDbType.Integer, sourceId));
             SetDeparted(conn, tx, TblObjects, sourceId, opTime);
             // РАСПЛАВЛЕНИЕ: партии источника выбывают — состав расплава однороден (см. Lots).
@@ -848,40 +840,39 @@ public sealed partial class AccessReferenceRepository
             WritePhaseValues(conn, tx, TblPhaseValues, expensePhaseId, expensePhaseValues);
 
             step = "новый объект";
-            var newId = InsertTx(conn, tx, TblObjects,
+            // Измеритель — по выбору окна: штучный (количество, сохраняющих показателей нет) либо
+            // весовой/объёмный/… (количество 0, число — величина; заданная пользователем либо исходная,
+            // см. проверку выше); все измерители — из resultAmounts. Тип «сложный/простой» переходит
+            // от исходного без изменений (см. ниже): плавление меняет измеритель, а не природу вещи.
+            var newId = InsertTx(conn, tx, TblObjects, ObjectFields(resultAmounts,
                 ("Субъект", OleDbType.Integer, subj),
                 ("Объект", OleDbType.Integer, newRef),
                 ("Дата создания", OleDbType.DBTimeStamp, opTime),
-                // Измеритель — по выбору окна: штучный (количество, массы нет) либо весовой
-                // (количество 0, число — масса). Тип «сложный/простой» переходит от исходного
-                // без изменений (см. ниже): плавление меняет измеритель, а не природу вещи.
-                ("Количество", OleDbType.Integer, newQty),
-                // Масса — заданная пользователем либо исходная (см. проверку выше).
-                ("Масса", OleDbType.Double, RoundMass(newMass)),
-                ("Сумма", OleDbType.Currency, resultSum ?? srcSum),
                 // Сплавляются ЕДИНИЦЫ ОДНОЙ КУЧИ: вещь остаётся той же, весь её труд переходит
                 // в сплав (правило «д» — суммирование, здесь слагаемое одно). Плюс труд,
                 // вложенный в самой этой операции (строка «Работа выполнена»): выход один.
                 (WorkTimeRule.Column, OleDbType.Double,
-                    WorkTimeRule.Round(ReadWorkTime(conn, tx, sourceId) + addedWork) ?? 0d),
+                    ReadLabor(conn, tx, sourceId)),
                 ("Составной", OleDbType.Boolean, false),   // элементарный
                 ("Сложный", OleDbType.Boolean, complex),   // сложный/простой — как у исходного
-                ("Плановый", OleDbType.Boolean, isPlanned));
+                ("Плановый", OleDbType.Boolean, isPlanned)));
 
 
             step = "фаза-приход";
             var incomePhaseId = InsertTx(conn, tx, TblPhase,
                 ("Операция", OleDbType.Integer, opId), ("Расход", OleDbType.Boolean, false));
-            InsertTx(conn, tx, TblRecords,
+            InsertRowTx(conn, tx, TblRecords,
                 ("Фаза", OleDbType.Integer, incomePhaseId), ("Объект", OleDbType.Integer, newId));
+            CreditLabour(tx, subj, newId, addedWork);   // «Работа выполнена» – в Ов субъекта (08.10.2026)
             WritePhaseValues(conn, tx, TblPhaseValues, incomePhaseId, incomePhaseValues);
             WriteOperationValues(conn, tx, TblOperationValues, opId, operationValues);
 
             // Склейка с одноимёнными — и у планового объекта (решение пользователя, 11.09.2026).
             step = "авто-соединение";
-            var (objRef2, qty2, mass2, sum2) = ReadObjectNumbers(conn, tx, newId);
+            // Величины — записанные, по всем измерителям (этап 6 «новых измерителей», 02.10.2026).
+            var (objRef2, a2) = ReadObjectRefAmounts(conn, tx, newId);
             MergeIdentical(conn, tx, subj, blockId, regDate, newId, objRef2, opTime,
-                qty2, mass2, sum2, isFuture: isPlanned);
+                a2.NullsToZero(), isFuture: isPlanned);
 
             // Кто ушёл в операцию целиком — тот больше не резерв: вторую половину
             // освобождаем здесь же (решение пользователя, 12.09.2026, п. 11 ТЗ).
@@ -890,13 +881,81 @@ public sealed partial class AccessReferenceRepository
             // Новые объекты операции ищут двойников для резерва (решение пользователя, 17.09.2026).
             AutoReserveOfBlock(conn, tx, blockId);
 
-            tx.Commit();
+            ApplyStagedFactorsTx(conn, tx);   // коэффициент, вычисленный окном, – в транзакции операции (08.10.2026)
+            CommitTx(conn, tx);
         }
         catch (Exception ex)
         {
             try { tx.Rollback(); } catch { }
             if (ex is AutoMergeStructureException) throw new AutoMergeStructureException(ex.Message);
-            throw new InvalidOperationException($"Не удалось сплавить объект (шаг: {step}).\n{ex.Message}", ex);
+            throw new InvalidOperationException($"Не удалось сплавить объект (шаг: {step}). {ex.Message}", ex);
         }
     }
+
+    /// <summary>
+    /// ВЕЛИЧИНЫ ИТОГА ПЛАВКИ (этап 3, 27.09.2026). Задан <paramref name="resultValues"/> — итог по всем
+    /// измерителям из него (номинал не задан — исходный, как и прежде у resultSum); иначе прежним
+    /// порядком: штучный итог (resultQty > 0) — количество без массы, весовой — масса заданная либо
+    /// исходная, номинал — заданный либо исходный. Нештучный итог обязан нести СОХРАНЯЮЩИЙ показатель
+    /// хотя бы в одну хранимую долю (прежде — только массу): сравниваем в долях, а не с нулём, потому
+    /// что величина пишется округлённой, и число мельче доли легло бы в базу нулём — объект прошёл бы
+    /// проверку и остался без числового значения.
+    /// </summary>
+    private static Amounts MeltResultAmounts(Amounts? resultValues, int? resultQty, double? resultMass,
+        decimal? resultSum, double srcMass, decimal srcSum, string resultWord)
+    {
+        Amounts result;
+        bool byCount;
+        if (resultValues is { } given)
+        {
+            byCount = given.Value(Measures.Qty) > 0m;
+            result = given.With(Measures.Sum, given[Measures.Sum] ?? srcSum);
+        }
+        else
+        {
+            byCount = resultQty is > 0;
+            result = Amounts.Empty
+                .With(Measures.Qty, byCount ? resultQty!.Value : 0)
+                .With(Measures.Mass, (decimal)(byCount ? 0d : (resultMass ?? srcMass)))
+                .With(Measures.Sum, resultSum ?? srcSum);
+        }
+
+        if (!byCount && !Measures.Conserved.Any(m => m.Units(result[m]) != 0L))
+        {
+            throw new InvalidOperationException(resultValues is null
+                ? $"{resultWord} объект – весовой, а массы у него не будет. "
+                    + "Задайте массу результата либо количество."
+                : $"{resultWord} объект – не штучный, а величины (массы, объёма, длины или площади) "
+                    + "у него не будет. Задайте величину результата либо количество.");
+        }
+
+        return OldTripleToZero(result);
+    }
+
+    /// <summary>
+    /// НЕСОВМЕСТИМЫЙ ИТОГ ПЛАВКИ (решение пользователя, 01.10.2026; страховка – окно проверяет то же):
+    /// объём, длина и площадь между собой не переводятся – итог допустим, если его измеритель у
+    /// исходного есть либо у собственного измерителя исходного («Фт» эталона) есть с ним прямая пара.
+    /// </summary>
+    private static void ForbidMeltMeasure(OleDbConnection conn, OleDbTransaction tx, int srcRef,
+        Amounts source, Amounts result)
+    {
+        if (MeasureConversion.ResultMeasure(result) is { } resultMeasure
+            && MeasureOfObjectTx(conn, tx, srcRef, source) is { } own
+            && !MeasureConversion.Joins(own, source, resultMeasure))
+        {
+            throw new InvalidOperationException(
+                MeasureConversion.MeltMessage(ReadCatalogName(conn, tx, srcRef), own, resultMeasure));
+        }
+    }
+
+    /// <summary>
+    /// Прежняя тройка (количество, масса, номинал) — числами, а не пустотой: так эти места писали её и
+    /// до перечня измерителей, и списки с отборами видят то же самое (этап 3, 27.09.2026). Новые
+    /// измерители остаются пустыми, пока не заданы.
+    /// </summary>
+    private static Amounts OldTripleToZero(Amounts a)
+        => a.With(Measures.Qty, a.Value(Measures.Qty))
+            .With(Measures.Mass, a.Value(Measures.Mass))
+            .With(Measures.Sum, a.Value(Measures.Sum));
 }

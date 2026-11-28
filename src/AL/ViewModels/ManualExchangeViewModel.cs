@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -26,9 +23,9 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     public const string FOpTime = "Момент операции";
     public const string FComment = "Комментарий";
     private const string FName = "Название";
-    private const string FQty = "Количество";
-    private const string FMass = "Масса";
-    private const string FSum = "Номинал";
+
+    // Числовые поля объекта – по одному на измеритель (К, М, Н, О, Д, П; этап 3 «новых
+    // измерителей», 27.09.2026); имя поля – Measure.Field. Прежних трёх констант больше нет.
 
     private readonly IReferenceRepository _repo;
     private readonly IAppState _appState;
@@ -45,31 +42,21 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// </summary>
     private readonly ObjectCatalogFields _catalog;
 
-    private readonly int _counterpartyId;
-    private readonly string _counterpartyName;
+    private int _counterpartyId;
+    private string _counterpartyName;
 
     /// <summary>
     /// Односторонняя ПЕРЕДАЧА (номер операции 11) — вкладки «Станет»/«Получаем» не показываются и
     /// не заполняются: передаём, ничего не получая. Обычный обмен (12) двусторонний.
     /// </summary>
-    private readonly bool _oneWay;
+    private bool _oneWay;
 
     /// <summary>
     /// ИМЕННО ПЕРЕДАЧА (11), а не любой односторонний вид окна: <see cref="_oneWay"/> ставится и
     /// предложению, и получению, и одалживанию, а предложение чужому по названиям должно знать,
     /// какая сделка предлагается — передача (11) или обмен (12).
     /// </summary>
-    private readonly bool _transfer;
-
-    /// <summary>
-    /// ПРЕДЛОЖЕНИЕ ОБМЕНА ЧУЖОМУ по названиям (решение пользователя). Плановый обмен может
-    /// касаться вещей, не заведённых ни в одной базе, и своему субъекту такое пишется плановой
-    /// парой; чужому пары не бывает — его половина живёт в его базе.
-    ///
-    /// Окно то же и в том же ОДНОСТОРОННЕМ виде. В учёт не пишется ничего: уходит документ
-    /// «Предложение» (см. DealFlow.Send), а сделка исполняется по «Выполнено».
-    /// </summary>
-    private readonly bool _offer;
+    private bool _transfer;
 
     /// <summary>
     /// ПОЛУЧЕНИЕ ОТ ЧУЖОГО БЕЗ СИНХРОНИЗАЦИИ (замысел пользователя). Окно то же и в том же
@@ -80,6 +67,9 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// ожидание получить — обычное плановое поступление.
     /// </summary>
     private readonly bool _receive;
+
+    /// <summary>Разрешить выбрать отправителя прямо в окне получения.</summary>
+    private readonly bool _allowCounterpartyChange;
 
     /// <summary>
     /// ВЗЯТЬ В ДОЛГ (замысел пользователя) — то же получение, но с обязательством вернуть.
@@ -104,14 +94,37 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// </summary>
     private readonly IReadOnlyList<Sample> _samples;
 
+    private string _receivedCounterpartyName;
+    private IReadOnlyList<string>? _counterpartySuggestions;
+    private bool _syncingCounterparty;
+
+    /// <summary>Показываемые измерители окна (см. MeasureDisplay).</summary>
+    private readonly IReadOnlyList<Measure> _shownMeasures;
+
     /// <summary>Образец, с которого списаны название и числа (пусто — вписывают с нуля).</summary>
-    public sealed record Sample(string Name, int? Qty, double? Mass, decimal? Sum);
+    /// <param name="Values">
+    /// Величины по ВСЕМ измерителям (этап 3 «новых измерителей», 27.09.2026): задано — тройка не
+    /// читается; пусто — из тройки (прежние вызовы).
+    /// </param>
+    public sealed record Sample(string Name, int? Qty, double? Mass, decimal? Sum, Amounts Values = default)
+    {
+        /// <summary>Образец по величинам.</summary>
+        public static Sample Of(string name, Amounts values) => new(name, values.Qty, values.Mass, values.Sum, values);
+
+        /// <summary>Числа образца по всем измерителям.</summary>
+        public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Qty, Mass, Sum) : Values;
+
+        /// <summary>Свойства названия из полученного извещения (Фт, Сч, Вщ; 0 – не известно) – ставятся новому названию.</summary>
+        public ObjectTraitValues Traits { get; init; }
+
+        /// <summary>Пользовательские свойства из извещения (имя поля → значение) – вписываются в открытые поля.</summary>
+        public IReadOnlyDictionary<string, string>? Properties { get; init; }
+    }
 
     public ManualExchangeViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell, int counterpartyId, string counterpartyName, bool oneWay = false,
-        bool offer = false, bool receive = false, IReadOnlyList<Sample>? samples = null, bool borrow = false,
-        bool lend = false, AL.Data.DealRecord? review = null,
-        AL.Services.Exchange.DealDocument? reviewDoc = null, bool readOnly = false)
+        bool receive = false, IReadOnlyList<Sample>? samples = null, bool borrow = false,
+        bool lend = false, bool allowCounterpartyChange = false)
     {
         _repo = repo;
         _appState = appState;
@@ -120,41 +133,11 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         _catalog = new ObjectCatalogFields(repo, dialog);
         _counterpartyId = counterpartyId;
         _counterpartyName = counterpartyName;
-        _review = review;
-        _reviewDoc = reviewDoc;
-        _readOnly = readOnly;
-
-        // РАССМОТРЕНИЕ ДОКУМЕНТА (решение пользователя, «Протокол обмена документами.md»):
-        // окно открывается тем видом, которым мы сами составили бы такое предложение, —
-        // списки документа раскладываются по нашим таблицам (см. ReviewSides), а вид окна
-        // выводится из действия и из того, кто в сделке кто.
-        if (reviewDoc is not null)
-        {
-            var (ourGive, ourWant) = ReviewSides(reviewDoc);
-            var weLend = string.Equals((reviewDoc.Lender ?? string.Empty).Trim(), Us.Trim(), StringComparison.CurrentCultureIgnoreCase);
-            if (reviewDoc.Action == AL.Services.Exchange.DealAction.Lending)
-            {
-                lend = weLend;
-                borrow = !weLend;
-            }
-            else if (reviewDoc.Action == AL.Services.Exchange.DealAction.Transfer)
-            {
-                oneWay = ourGive.Items.Count > 0;
-                receive = !oneWay;
-            }
-            else
-            {
-                oneWay = false;
-                receive = false;
-            }
-
-            offer = false;
-            samples = (lend || oneWay || (!borrow && !receive) ? ourGive : ourWant).Items
-                .Select(i => new Sample(i.Name, i.Quantity, i.Mass, i.Sum)).ToList();
-        }
-
+        _receivedCounterpartyName = counterpartyName;
+        _allowCounterpartyChange = receive && !borrow;
         _borrow = borrow;
         _lend = lend;
+        _isFormMode = UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
 
         // ⚠️ ВЗЯТИЕ В ДОЛГ ОТКРЫВАЕТСЯ НА «ПЕРЕДАЧЕ» (решение пользователя): сколько взято, видно
         // в верхней таблице, а дело человека здесь — назвать СРОК, к которому вещь придётся
@@ -162,21 +145,25 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         // одалживание по названиям открывается так же, на «Получении» (срок возврата).
         _activeOpTab = borrow || lend ? 1 : 0;
         _receive = receive || borrow;
-        _samples = samples ?? Array.Empty<Sample>();
-        // С 07.09.2026 ПРЕДЛОЖЕНИЕ — ДОКУМЕНТ СДЕЛКИ (см. DealDocument): и передача, и получение,
-        // и обмен, и одалживание в обе стороны предлагаются одним окном.
-        _offer = offer;
-        // Предложение чужому показывается тем же односторонним окном: получаемую сторону
-        // называет контрагент, а не мы. Одалживание по названиям тоже одностороннее по
-        // объектам: возвращают то же, что взяли.
-        // Предложение обмена ДВУСТОРОННЕЕ: что просим взамен, называем мы сами («Хочу взамен»).
+        // Повтор шаблона (22.10.2026): окно без образцов берёт названия и числа образца шаблона.
+        _samples = samples ?? TemplateReplay.TakeSamples(receive || borrow) ?? Array.Empty<Sample>();
+        // Одалживание по названиям одностороннее по объектам: возвращают то же, что взяли.
         _oneWay = oneWay || _receive || lend;
         _transfer = oneWay && !lend;
-        Build();
-        if (reviewDoc is not null)
+        // О, Д, П – по правилу показа для ввода по названию (MeasureDisplay.ShownForCatalog) и у
+        // участников: образцов (в том числе из полученного извещения).
+        _shownMeasures = MeasureDisplay.ShownForCatalog(repo)
+            .Union(MeasureDisplay.Shown(_samples.Select(s => s.Amounts)))
+            .OrderBy(m => m.Code).ToList();
+        // Новый интерфейс величин (05.10.2026): поля – все форматы, показ – «Число» и «Единица измерения» (UnitFieldSet).
+        _unitInput = NumberUnitPreview.Enabled;
+        if (_unitInput)
         {
-            FillFromDocument(reviewDoc);
+            _shownMeasures = Measures.All;
+            UnitShow.Refresh();
         }
+
+        Build();
 
         // ИЗМЕРИТЕЛЬ У НАС ДРУГОЙ (замечено пользователем: у контрагента «Рожь» весовая, а в
         // документе — количество; число тихо ложилось в запертую ячейку и уходило в ответ
@@ -187,7 +174,11 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             var first = _measureMismatches[0];
             CurrentIndex = first.Index;
             ActiveTab = first.Tab;
-            FieldFocus.Fail(_dialog, string.Join("\n", _measureMismatches.Select(x => x.Message)), first.Field);
+            // Это пояснение данных извещения, а не ошибка набранного пользователем
+            // числа: правило «сначала только мигание» не должно скрывать причину.
+            FieldErrorGate.Disarm();
+            _dialog.ShowMessage(string.Join(" ", _measureMismatches.Select(x => x.Message)));
+            FieldFocus.RequestWithFlash(first.Field, error: true);
         }
     }
 
@@ -210,11 +201,11 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
         if (text.Length > 0 && field.IsReadOnly)
         {
-            var open = new[] { FQty, FMass, FSum }
-                .Select(n => Field(record, n))
+            var open = Measures.All
+                .Select(m => Field(record, m.Field))
                 .FirstOrDefault(f => f is { IsReadOnly: false });
             _measureMismatches.Add((index, tab, open, AL.Services.Lang.F(
-                "«{0}»: в документе указано {1} ({2}), а у вас это {3} объект – впишите {4}.",
+                "«{0}»: в извещении указано {1} ({2}), а у вас это {3} объект – впишите {4}.",
                 name, MeasureWord(fieldName), text, KindWord(open?.Name), MeasureWord(open?.Name))));
             return;
         }
@@ -222,245 +213,31 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         field.Value = text;
     }
 
-    private static string MeasureWord(string? fieldName) => fieldName switch
+    /// <summary>Измеритель по имени числового поля (null — не числовое поле).</summary>
+    private static Measure? MeasureOfField(string? fieldName) => Measures.ByShortOrField(fieldName);
+
+    /// <summary>Имя показателя в винительном падеже: «впишите массу» (у перечня измерителей падежей нет).</summary>
+    private static string MeasureWord(string? fieldName) => MeasureOfField(fieldName)?.Field switch
     {
-        FQty => "количество",
-        FMass => "массу",
-        FSum => "номинал",
+        "Количество" => "количество",
+        "Масса" => "массу",
+        "Номинал" => "номинал",
+        "Объём" => "объём",
+        "Длина" => "длину",
+        "Площадь" => "площадь",
         _ => "величину"
     };
 
-    private static string KindWord(string? fieldName) => fieldName switch
-    {
-        FQty => "штучный",
-        FMass => "весовой",
-        FSum => "денежный",
-        _ => "иной"
-    };
-
-    // ==================== РАССМОТРЕНИЕ ДОКУМЕНТА ====================
-    //
-    // Присланное «Предложение» одобряют (с правкой списков) либо отклоняют; присланное
-    // «Одобрено» исполняют (списки уже согласованы — они заперты) либо отклоняют. Из архива
-    // документ только показывается: всё заперто, кнопок ответа нет.
-
-    private readonly AL.Data.DealRecord? _review;
-    private readonly AL.Services.Exchange.DealDocument? _reviewDoc;
-    private readonly bool _readOnly;
-
-    private string Us => _appState.CurrentSubjectName;
-
-    /// <summary>Окно открыто на документе контрагента (или архива).</summary>
-    public bool IsReview => _review is not null;
-
-    /// <summary>Списки заперты: исполнение согласованного либо просмотр из архива.</summary>
-    public bool IsLocked => _readOnly || _reviewDoc?.Kind == AL.Services.Exchange.DealKind.Approved;
-
-    /// <summary>Кнопка действия (Одобрить/Выполнить/…) — нет только при просмотре из архива.</summary>
-    public bool ShowCommit => !_readOnly;
-
-    /// <summary>«Отклонить» — только при рассмотрении присланного документа.</summary>
-    public bool ShowReject => IsReview && !_readOnly;
+    private static string KindWord(string? fieldName) => MeasureOfField(fieldName)?.Word ?? "иной";
 
     /// <summary>
-    /// Стороны документа С НАШЕЙ ТОЧКИ ЗРЕНИЯ: списки в документе записаны от лица
-    /// предложившего, и если предложил контрагент, «Предлагаю» — это то, что получаем мы.
+    /// Число для поля окна: пусто либо ноль — пустая строка; целое у штучного, до двух знаков у
+    /// денежного, до четырёх у прочих (как хранит база).
     /// </summary>
-    private (AL.Services.Exchange.DealSide OurGive, AL.Services.Exchange.DealSide OurWant) ReviewSides(
-        AL.Services.Exchange.DealDocument doc)
-    {
-        var weProposed = string.Equals(doc.Proposer.Trim(), Us.Trim(), StringComparison.CurrentCultureIgnoreCase);
-        return weProposed ? (doc.Give, doc.Want) : (doc.Want, doc.Give);
-    }
-
-    /// <summary>
-    /// Заполнить окно документом: свойства незнакомых названий, моменты обеих сторон; при
-    /// запертом документе — все поля только для чтения.
-    /// </summary>
-    private void FillFromDocument(AL.Services.Exchange.DealDocument doc)
-    {
-        var (ourGive, ourWant) = ReviewSides(doc);
-
-        // Верхняя таблица: у одалживания и передачи — один список, у обмена — два.
-        var top = _lend || _transfer || (!_borrow && !_receive && !_oneWay) ? ourGive : ourWant;
-        FillFields(_giveRecords, top.Items);
-        if (!_oneWay)
-        {
-            // Получаемое в обмене: образцы заполнили лишь верхний список, второй — отсюда.
-            // Строк столько же, сколько отдаваемых (окно правит их парами); лишние получаемые
-            // добавляют строки.
-            while (_takeRecords.Count < ourWant.Items.Count)
-            {
-                AddRecord();
-            }
-
-            for (var i = 0; i < ourWant.Items.Count; i++)
-            {
-                var it = ourWant.Items[i];
-                SetValue(_takeRecords[i], FName, it.Name);
-                SetNumber(_takeRecords[i], i, 1, FQty, it.Quantity is { } q && q != 0
-                    ? q.ToString(CultureInfo.CurrentCulture) : string.Empty, it.Name);
-                SetNumber(_takeRecords[i], i, 1, FMass, it.Mass is { } m && m != 0d
-                    ? m.ToString("0.####", CultureInfo.CurrentCulture) : string.Empty, it.Name);
-                SetNumber(_takeRecords[i], i, 1, FSum, it.Sum is { } sm && sm != 0m
-                    ? sm.ToString("0.##", CultureInfo.CurrentCulture) : string.Empty, it.Name);
-            }
-
-            FillFields(_takeRecords, ourWant.Items);
-            CurrentIndex = 0;
-        }
-
-        // Моменты: первый ярлык — момент верхнего списка, второй — момент второго (возврата
-        // либо получаемого).
-        var first = _borrow || _receive ? ourWant.Moment : ourGive.Moment;
-        var second = _borrow ? ourGive.Moment : ourWant.Moment;
-        if (first is { } f)
-        {
-            SetValue(GiveOpFields, FOpTime, f.ToString(DateFormat, CultureInfo.CurrentCulture));
-        }
-
-        if (second is { } sc)
-        {
-            SetValue(ReceiveOpFields, FOpTime, sc.ToString(DateFormat, CultureInfo.CurrentCulture));
-        }
-
-        if (IsLocked)
-        {
-            foreach (var record in _giveRecords.Concat(_takeRecords))
-            {
-                foreach (var field in record)
-                {
-                    field.IsReadOnly = true;
-                }
-            }
-
-            foreach (var field in GiveOpFields.Concat(ReceiveOpFields))
-            {
-                field.IsReadOnly = true;
-            }
-        }
-    }
-
-    /// <summary>Свойства названий из документа — в открытые для ввода поля (незнакомое название).</summary>
-    private static void FillFields(IReadOnlyList<ObservableCollection<FieldEntry>> records,
-        IReadOnlyList<AL.Services.Exchange.DealItem> items)
-    {
-        for (var i = 0; i < items.Count && i < records.Count; i++)
-        {
-            foreach (var pf in items[i].Fields)
-            {
-                var field = Field(records[i], pf.Name);
-                if (field is { IsReadOnly: false, FieldGroup: ObjectCatalogFields.Group })
-                {
-                    field.Value = pf.Value;
-                }
-            }
-        }
-    }
-
-    /// <summary>Что делает документ, словами заголовка.</summary>
-    private string ReviewAction => _lend ? "одалживание ему"
-        : _borrow ? "одалживание нам"
-        : _receive ? "передача нам"
-        : _transfer ? "передача ему"
-        : "обмен";
-
-    private string ReviewHeader
-    {
-        get
-        {
-            var doc = _reviewDoc!;
-            var number = _review!.Number;
-            if (_readOnly)
-            {
-                return AL.Services.Lang.F("Документ «{0}» № {1} – {2}, {3}", doc.Kind, number,
-                    _counterpartyName, ReviewAction);
-            }
-
-            return doc.Kind == AL.Services.Exchange.DealKind.Approved
-                ? AL.Services.Lang.F("2. Выполнить сделку с контрагентом ({0}) – он одобрил № {1}, {2}",
-                    _counterpartyName, number, ReviewAction)
-                : AL.Services.Lang.F("2. Рассмотреть предложение контрагента ({0}) № {1} – {2}",
-                    _counterpartyName, number, ReviewAction);
-        }
-    }
-
-    /// <summary>
-    /// ОТКЛОНИТЬ присланный документ: ответ «Отклонено» с теми же списками. true — окно закрыть.
-    /// </summary>
-    public bool TryReject()
-    {
-        if (_review is null || _reviewDoc is null)
-        {
-            return false;
-        }
-
-        var reply = ReplyTo(_reviewDoc, AL.Services.Exchange.DealKind.Rejected);
-        reply.Give = new AL.Services.Exchange.DealSide { Moment = _reviewDoc.Give.Moment, Items = Copy(_reviewDoc.Give.Items) };
-        reply.Want = new AL.Services.Exchange.DealSide { Moment = _reviewDoc.Want.Moment, Items = Copy(_reviewDoc.Want.Items) };
-        return AL.Services.Exchange.DealFlow.Send(_repo, _dialog, reply) is not null;
-    }
-
-    /// <summary>Заготовка ответа на рассматриваемый документ: та же тема, те же роли.</summary>
-    private AL.Services.Exchange.DealDocument ReplyTo(AL.Services.Exchange.DealDocument doc, string kind) => new()
-    {
-        Theme = doc.Theme,
-        Kind = kind,
-        Sender = Us,
-        Receiver = _counterpartyName,
-        Action = doc.Action,
-        Proposer = doc.Proposer,
-        Lender = doc.Lender,
-        ReplyTo = new AL.Services.Exchange.DealReply { Number = _review!.Number }
-    };
-
-    /// <summary>
-    /// ОТВЕТИТЬ НА ДОКУМЕНТ по полям окна. «Предложение» → «Одобрено» (списки — как их
-    /// поправили здесь); «Одобрено» → сначала исполнить у себя, потом «Выполнено». Нет своих
-    /// объектов в наличии — исполнение не проходит и ответ не уходит. true — окно закрыть.
-    /// </summary>
-    private bool CommitReview(IReadOnlyList<PlannedExchangeItem> give, ExchangeSideInput giveSide,
-        IReadOnlyList<PlannedExchangeItem> take, ExchangeSideInput takeSide, int subjectId)
-    {
-        var doc = _reviewDoc!;
-        var (ourGive, ourWant) = SidesFromWindow(give, giveSide, take, takeSide);
-        var weProposed = string.Equals(doc.Proposer.Trim(), Us.Trim(), StringComparison.CurrentCultureIgnoreCase);
-
-        var approved = doc.Kind == AL.Services.Exchange.DealKind.Approved;
-        var reply = ReplyTo(doc, approved ? AL.Services.Exchange.DealKind.Done : AL.Services.Exchange.DealKind.Approved);
-        reply.Give = weProposed ? ourGive : ourWant;
-        reply.Want = weProposed ? ourWant : ourGive;
-
-        // ОДОБРЕНИЕ ПЕРЕДАЧИ И ОДАЛЖИВАНИЯ — УЖЕ ИСПОЛНЕНИЕ (решение пользователя,
-        // 07.09.2026): своя половина записывается здесь же, а субъект запишет свою при
-        // загрузке «Одобрено» — без третьего документа. Обмен по-прежнему завершается
-        // «Выполнено». Нет своих объектов в наличии — не одобряем: сначала поправить.
-        if (approved || AL.Services.Exchange.DealKind.Executes(reply))
-        {
-            var before = _repo.NewestBlockId() ?? 0;
-            try
-            {
-                AL.Services.Exchange.DealFlow.Execute(_repo, _dialog, reply, subjectId, Us, _counterpartyId);
-            }
-            catch (AL.Services.Exchange.DealFailedException ex)
-            {
-                _dialog.ShowMessage(AL.Services.Lang.F("Сделка не исполнена: {0}", ex.Message));
-                return false;
-            }
-
-            AL.Services.Exchange.DealFlow.Send(_repo, _dialog, reply);
-
-            // Свой документ получил номер (он же ID архива) при отправке — связываем с блоком.
-            if (reply.Number > 0)
-            {
-                AL.Services.Exchange.DealFlow.LinkBlock(_repo, reply.Number, before);
-            }
-
-            return true;
-        }
-
-        return AL.Services.Exchange.DealFlow.Send(_repo, _dialog, reply) is not null;
-    }
+    private static string NumberText(decimal? value, Measure m)
+        => value is { } v && v != 0m
+            ? v.ToString(m.IsInteger ? "0" : m.IsMoney ? "0.##" : "0.####", CultureInfo.CurrentCulture)
+            : string.Empty;
 
     /// <summary>Показывать сторону получения (в передаче её нет).</summary>
     public bool ShowReceiveSide => !_oneWay;
@@ -553,6 +330,12 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
     partial void OnActiveOpTabChanged(int value)
     {
+        if (ReturnOnly && value != 0)
+        {
+            ActiveOpTab = 0;   // ярлык один
+            return;
+        }
+
         if (ShowReceiveSide)
         {
             ActiveTab = value;
@@ -561,54 +344,50 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
     /// <summary>
     /// ГЛАВА ПОМОЩИ (решение пользователя, 19.09.2026, тест 66): окно перекрывает шапку главного
-    /// окна вместе с её значком, поэтому значок у него свой. Рассмотрение документа – «Принять
-    /// решение», прочее – глава своего действия.
+    /// окна вместе с её значком, поэтому значок у него свой. Глава – своего действия.
     /// </summary>
-    public string HelpTopic => _review is not null ? "Одобрить/Отклонить"
-        : _lend || _borrow ? "Одолжить"
-        : _receive && DeferWrite ? "Обменять"
-        : _receive || _transfer || (_oneWay && !_offer) ? "Передать/Получить"
-        : "Обменять";
+    public string HelpTopic => AddsObjects ? "Добавить" : _lend || _borrow || _receive && DeferWrite ? "Обмен"
+        : _receive ? "Принять"
+        : _transfer || _oneWay ? "Отправить"
+        : "Обмен";
 
-    public string HeaderText => _review is not null ? ReviewHeader
-        : _lend && _offer
-        ? AL.Services.Lang.F("2. Предложить в долг контрагенту ({0}) – вписать объект", _counterpartyName)
+    public bool FromNotice { get; init; }
+
+    public string HeaderText => AddsObjects ? "2. Добавить объекты" : CorrectionOperationId.HasValue ? "2. Исправить" : ReturnOnly
+        ? AL.Services.Lang.T("3. Взять в долг – срок возврата")
         : _lend
-        ? AL.Services.Lang.F("2. Одолжить контрагенту ({0}) – вписать объект", _counterpartyName)
-        : _borrow && _offer
-        ? AL.Services.Lang.F("2. Попросить в долг у контрагента ({0}) – вписать объект", _counterpartyName)
+        ? AL.Services.Lang.T("2. Одолжить – вписать объект")
         : _borrow
-        ? AL.Services.Lang.F("2. Взять в долг у контрагента ({0}) – вписать объект", _counterpartyName)
-        : _receive && _offer
-        ? AL.Services.Lang.F("2. Попросить передать контрагента ({0}) – вписать объект", _counterpartyName)
+        ? AL.Services.Lang.T("2. Взять в долг – вписать объект")
         // ТРЕТЬЕ ОКНО ОБМЕНА (без синхронизации: выбор → наша половина → получение) — номер 3;
         // само «Получить» из «Передать/Получить» — второе окно (замечено пользователем).
         : _receive && DeferWrite
-        ? AL.Services.Lang.F("3. Получить от контрагента ({0}) – вписать объект", _counterpartyName)
+        ? AL.Services.Lang.T("3. Получить (в рамках обмена)")
+        : _receive && ReceiveMenu && Next == ReceiveNext.Exchange
+        ? AL.Services.Lang.T("2. Получить (в рамках обмена)")
+        : _receive && FromNotice
+        ? AL.Services.Lang.T("2. Получить – вписать объект")
         : _receive
-        ? AL.Services.Lang.F("2. Получить от контрагента ({0}) – вписать объект", _counterpartyName)
-        : _offer && _transfer
-        ? AL.Services.Lang.F("2. Предложить к передаче контрагенту ({0}) – вписать объект", _counterpartyName)
-        : _offer
-        ? AL.Services.Lang.F("2. Предложить обмен контрагенту ({0}) – вписать объект", _counterpartyName)
+        ? AL.Services.Lang.T("2. Получить")
         : _oneWay
-            ? AL.Services.Lang.F("2. Передать контрагенту ({0}) – вписать объект", _counterpartyName)
-            : AL.Services.Lang.F("3. Обменяться с контрагентом ({0}) – вписать объекты", _counterpartyName);
+            ? AL.Services.Lang.T("2. Передать")
+            : AL.Services.Lang.T("3. Обменяться – вписать объекты");
+
+    private string ReceiveCounterpartyName => _allowCounterpartyChange
+        ? _receivedCounterpartyName
+        : _counterpartyName;
 
     public string CommitText
         // ⚠️ ОБМЕН БЕЗ СИНХРОНИЗАЦИИ ЗАВЕРШАЕТСЯ ЗДЕСЬ (решение пользователя): предыдущее окно
         // только собрало отданное, а записывается всё разом отсюда — и кнопка называет то, что
         // и вправду произойдёт.
-        => _reviewDoc is not null
-            ? (_reviewDoc.Kind == AL.Services.Exchange.DealKind.Approved ? "Выполнить" : "Одобрить")
+        => AddsObjects ? "Добавить" : CorrectionOperationId.HasValue ? "Исправить" : FinalCommit ? "Выполнить"
+        : TransferMenu || ReceiveMenu ? ActionChoices.First(c => c.Kind == Next).Text
+        : ContinueExchange ? "Дальше"
         : DeferWrite ? "Обменять"
-        // ЧУЖОМУ — ПРЕДЛОЖЕНИЕ ЛИБО ПРОСЬБА (документ): вещь никуда не уходит, пока он не ответит.
-        : _lend ? (_offer ? "Предложить в долг" : "Одолжить")
-        : _borrow ? (_offer ? "Попросить в долг" : "Взять в долг")
-        : _receive ? (_offer ? "Попросить передать" : "Получить")
-        // Чужому передача по названиям тоже предлагается, а не совершается — как в окне
-        // «Передать» с выбранными объектами (там та же надпись).
-        : _offer ? (_transfer ? "Предложить к передаче" : "Предложить для обмена")
+        : _lend ? "Одолжить"
+        : _borrow ? "Взять в долг"
+        : _receive ? "Получить"
         : _oneWay ? "Передать" : "Обменяться";
 
     /// <summary>
@@ -619,7 +398,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     public string GiveObjectHeader => ShowEmptyBefore ? "Станет" : "Было";
 
     /// <summary>Заголовки нижних таблиц свойств (по операции на сторону).</summary>
-    public string GiveOpHeader => _borrow ? "Получение" : _lend ? "Передача"
+    public string GiveOpHeader => ReturnOnly ? "Передача" : _borrow ? "Получение" : _lend ? "Передача"
         : _oneWay ? "Свойства операции" : "Отдаём";
 
     /// <summary>
@@ -634,7 +413,36 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// взятия в долг и одалживания верхняя одна (возвращают то же, что взяли), а нижних две:
     /// у передачи и у возврата свои моменты.
     /// </summary>
-    public bool ShowSecondOpSide => ShowReceiveSide || _borrow || _lend;
+    public bool ShowSecondOpSide => !ReturnOnly && (ShowReceiveSide || _borrow || _lend);
+
+    /// <summary>
+    /// ВЗЯТЬ В ДОЛГ ПОСЛЕ ОКНА ПОЛУЧЕНИЯ (решение пользователя, 27.10.2026): получение оформлено в предыдущем окне (его свойства –
+    /// <see cref="ReceivedSide"/>, «Работа выполнена» – <see cref="ReceivedWork"/>), здесь одна нижняя таблица – «Передача» (срок
+    /// возврата), как в окне обмена.
+    /// </summary>
+    public ExchangeSideInput? ReceivedSide
+    {
+        get => _receivedSide;
+        init
+        {
+            _receivedSide = value;
+            _activeOpTab = 0;
+        }
+    }
+
+    private readonly ExchangeSideInput? _receivedSide;
+
+    public double ReceivedWork { get; init; }
+
+    internal int? ReceivedToolId { get; init; }
+
+    private bool ReturnOnly => _borrow && _receivedSide is not null;
+
+    /// <summary>Таблица единственного (первого) ярлыка: при <see cref="ReturnOnly"/> – «Передача».</summary>
+    public ObservableCollection<FieldEntry> FirstOpFields => ReturnOnly ? ReceiveOpFields : GiveOpFields;
+
+    /// <summary>Итоговое окно цепочки «Добавить» – кнопка «Выполнить».</summary>
+    public bool FinalCommit { get; init; }
 
     /// <summary>
     /// ОКНО ТОЛЬКО СОБИРАЕТ, НО НЕ ПИШЕТ. Так работает второе окно обмена без синхронизации:
@@ -643,6 +451,104 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// вправе до самого конца — до тех пор в базе не появляется ничего.
     /// </summary>
     public bool DeferWrite { get; init; }
+    public bool ContinueExchange { get; init; }
+
+    public string TemplateName { get; set; } = string.Empty;
+    internal TemplateSaving.Pending DeferredTemplate { get; set; } = TemplateSaving.Pending.None;
+
+    /// <summary>
+    /// ПОЛУЧЕНИЕ ИЗ «ДОБАВИТЬ» С СУБЪЕКТОМ (задание пользователя, 27.10.2026): кнопка выполнения – кнопка-список «Получить»,
+    /// «Обменять», «Взять в долг» (<see cref="Next"/>). «Получить» пишет, как прежде; «Обменять» и «Взять в долг» только собирают
+    /// вписанное (<see cref="CollectedItems"/>, <see cref="CollectedSamples"/>) – дальше ведёт зовущий (ReceiveFlow).
+    /// </summary>
+    private bool _receiveMenu;
+    public bool ReceiveMenu
+    {
+        get => _receiveMenu;
+        init
+        {
+            _receiveMenu = value;
+            if (value) _next = UserSettings.Current.GetViewMode("Execution.ReceiveChoice", 0) == (int)ReceiveNext.Exchange
+                ? ReceiveNext.Exchange : ReceiveNext.Receive;
+        }
+    }
+
+    public bool AddsObjects => ReceiveMenu && _allowCounterpartyChange && !DeferWrite
+        && !CorrectionOperationId.HasValue && _receivedCounterpartyName.Length == 0;
+
+    private bool _transferMenu;
+    public bool TransferMenu
+    {
+        get => _transferMenu;
+        init
+        {
+            _transferMenu = value;
+            if (value) Next = UserSettings.Current.GetViewMode("Execution.TransferChoice", 0) == (int)GiveKind.Exchange
+                ? ReceiveNext.Exchange : ReceiveNext.Receive;
+        }
+    }
+    public bool ShowsReceiveMenu => TransferMenu || (ReceiveMenu && !AddsObjects);
+    public IReadOnlyList<(ReceiveNext Kind, string Text)> ActionChoices => TransferMenu
+        ? new[] { (ReceiveNext.Receive, "Передать"), (ReceiveNext.Exchange, "Обменять") } : NextChoices;
+
+    partial void OnNextChanged(ReceiveNext value)
+    {
+        if (ReceiveMenu && value is ReceiveNext.Receive or ReceiveNext.Exchange)
+        {
+            UserSettings.Current.SetViewMode("Execution.ReceiveChoice", (int)value);
+            UserSettings.Current.Save();
+        }
+        if (!TransferMenu) return;
+        UserSettings.Current.SetViewMode("Execution.TransferChoice", (int)(value == ReceiveNext.Exchange ? GiveKind.Exchange : GiveKind.Transfer));
+        UserSettings.Current.Save();
+        _oneWay = value != ReceiveNext.Exchange;
+        _transfer = _oneWay;
+        _labourHost?.Remove(Labour.Field);
+        _labourHost = _oneWay ? GiveOpFields : ReceiveOpFields;
+        Labour.AddTo(_labourHost, _oneWay ? 11 : 12);
+        ObjectTabIndex = 1;
+        // Не перепривязывать таблицы объектов и их столбцы при смене варианта кнопки.
+        OnPropertyChanged(nameof(ShowReceiveSide));
+        OnPropertyChanged(nameof(ShowEmptyBefore));
+        OnPropertyChanged(nameof(ShowEmptyAfter));
+        OnPropertyChanged(nameof(ShowObjectTabs));
+        OnPropertyChanged(nameof(GiveObjectHeader));
+        OnPropertyChanged(nameof(GiveOpHeader));
+        OnPropertyChanged(nameof(ShowSecondOpSide));
+        OnPropertyChanged(nameof(HelpTopic));
+    }
+
+    /// <summary>Что делать с вписанным (выбор кнопки-списка при <see cref="ReceiveMenu"/>).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CommitText), nameof(HeaderText))]
+    private ReceiveNext _next = ReceiveNext.Receive;
+
+    /// <summary>Пункты кнопки-списка.</summary>
+    public static IReadOnlyList<(ReceiveNext Kind, string Text)> NextChoices { get; } = new[]
+    {
+        (ReceiveNext.Receive, "Получить"),
+        (ReceiveNext.Exchange, "Обменять"),
+        // «Взять в долг» снят (решение пользователя, 28.10.2026): то же – через «Обменять», да ещё с процентами. Ветка Borrow в коде осталась.
+    };
+
+    /// <summary>Вписанное как образцы следующего окна («Взять в долг»): названия, числа, свойства названия.</summary>
+    public IReadOnlyList<Sample>? CollectedSamples { get; private set; }
+
+    /// <summary>Собрать образцы следующего окна из вписанного.</summary>
+    private IReadOnlyList<Sample> SamplesOf(IReadOnlyList<PlannedExchangeItem> items)
+    {
+        var result = new List<Sample>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var props = i < _giveRecords.Count
+                ? PropertyFields(_giveRecords[i]).Where(f => !string.IsNullOrWhiteSpace(f.Value))
+                    .GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.First().Value)
+                : new Dictionary<string, string>();
+            result.Add(Sample.Of(items[i].Name, items[i].Amounts) with { Traits = items[i].Traits, Properties = props });
+        }
+
+        return result;
+    }
 
     // ==================== ВИД: ТАБЛИЦА / ФОРМА ====================
     //
@@ -657,9 +563,11 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     // стрелками стоит всегда, а на единственном объекте её кнопки притухают. Прежде панель
     // появлялась лишь после плюса, и окно с несколькими объектами выглядело иначе, чем с одним.
 
+    private const string ViewModeKey = "op:exchange:manual";
+
     /// <summary>Вид: форма (по умолчанию) либо таблица.</summary>
     [ObservableProperty]
-    private bool _isFormMode = true;
+    private bool _isFormMode;
 
     public bool ShowsForm => IsFormMode;
 
@@ -667,6 +575,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
     partial void OnIsFormModeChanged(bool value)
     {
+        UserSettings.Current.SetFormMode(ViewModeKey, value);
         OnPropertyChanged(nameof(ShowsForm));
         OnPropertyChanged(nameof(ShowsTable));
         OnPropertyChanged(nameof(HighlightObjectCount));
@@ -683,6 +592,9 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
     /// <summary>Свойства операции, собранные окном при <see cref="DeferWrite"/>.</summary>
     public ExchangeSideInput? CollectedSide { get; private set; }
+
+    /// <summary>Контрагент, выбранный для получения в этом окне (null — сохранён выбор первого окна).</summary>
+    public int? CollectedCounterpartyId { get; private set; }
 
     // ==================== НЕСКОЛЬКО ОБЪЕКТОВ В ОДНОМ ОКНЕ ====================
     //
@@ -705,6 +617,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     {
         OnPropertyChanged(nameof(GiveFields));
         OnPropertyChanged(nameof(ReceiveFields));
+        OnPropertyChanged(nameof(ShownGiveFields));
+        OnPropertyChanged(nameof(ShownReceiveFields));
         RefreshRecordState();
     }
 
@@ -723,6 +637,29 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     public ObservableCollection<FieldEntry> ReceiveFields
         => _takeRecords[Math.Clamp(CurrentIndex, 0, _takeRecords.Count - 1)];
 
+    /// <summary>
+    /// Показываемые поля отдаваемого и получаемого объекта: в новом интерфейсе величин (05.10.2026) вместо полей измерителей –
+    /// «Число» и «Единица измерения» (данные – прежние записи), иначе сами записи.
+    /// </summary>
+    public IList<FieldEntry> ShownGiveFields => Shown(GiveFields);
+
+    public IList<FieldEntry> ShownReceiveFields => Shown(ReceiveFields);
+
+    private bool _unitInput;
+    private readonly Dictionary<ObservableCollection<FieldEntry>, UnitFieldSet> _unitSets = new();
+
+    /// <summary>Связь «Фт» ↔ «Единица измерения» записей получаемого (новый интерфейс величин, 06.10.2026).</summary>
+    private readonly Dictionary<ObservableCollection<FieldEntry>, FormatUnitLink> _unitLinks = new();
+
+    private IList<FieldEntry> Shown(ObservableCollection<FieldEntry> record)
+        => _unitSets.TryGetValue(record, out var set) ? set.Display : record;
+
+    /// <summary>Строка таблицы использует тот же набор отображаемых полей, что и форма.</summary>
+    private FieldTableRow TableRow(ObservableCollection<FieldEntry> record)
+        => _unitSets.TryGetValue(record, out var set)
+            ? new FieldTableRow(set.Display)
+            : new FieldTableRow(record);
+
     /// <summary>Сколько объектов описано (не меньше одного).</summary>
     public int RecordCount => _giveRecords.Count;
 
@@ -734,6 +671,15 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
     /// <summary>Последний объект не выбрасывают: без него операции не станет (для отказа есть «Назад»).</summary>
     public bool CanDropRecord => HasManyObjects;
+
+    internal System.Collections.IList[] RestoreLists => new System.Collections.IList[] { _giveRecords, _takeRecords };
+
+    internal void RefreshRestoredRows()
+    {
+        CurrentIndex = Math.Min(CurrentIndex, RecordCount - 1);
+        OnCurrentIndexChanged(CurrentIndex);
+        RefreshRecordState();
+    }
 
     private void RefreshRecordState()
     {
@@ -752,8 +698,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         LastRecordCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>Объекты добавляют и выбрасывают, пока списки не заперты (см. IsLocked).</summary>
-    private bool CanEditRecords() => !IsLocked;
+    /// <summary>Объекты добавляют и выбрасывают всегда.</summary>
+    private bool CanEditRecords() => true;
 
     /// <summary>Добавить ещё один объект и встать на него: вписывать будут его.</summary>
     [RelayCommand(CanExecute = nameof(CanEditRecords))]
@@ -761,8 +707,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     {
         _giveRecords.Add(NewRecord(giving: true));
         _takeRecords.Add(NewRecord(giving: false));
-        GiveRows.Add(new FieldTableRow(_giveRecords[^1]));
-        ReceiveRows.Add(new FieldTableRow(_takeRecords[^1]));
+        GiveRows.Add(TableRow(_giveRecords[^1]));
+        ReceiveRows.Add(TableRow(_takeRecords[^1]));
         CurrentIndex = _giveRecords.Count - 1;
         RefreshRecordState();
 
@@ -789,6 +735,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         CurrentIndex = Math.Min(at, _giveRecords.Count - 1);
         OnPropertyChanged(nameof(GiveFields));
         OnPropertyChanged(nameof(ReceiveFields));
+        OnPropertyChanged(nameof(ShownGiveFields));
+        OnPropertyChanged(nameof(ShownReceiveFields));
         RefreshRecordState();
     }
 
@@ -903,6 +851,16 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             // Выбранный формат запирает числа — так же, как формат известного названия.
             traits.FormatChanged += () => LockMeasure(fields, Field(fields, FName)?.Value);
         }
+        else
+        {
+            // ПЕРЕДАВАЕМЫЙ (И ОТДАВАЕМЫЙ В ОБМЕНЕ) – ТЕ ЖЕ СТОЛБЦЫ ЗНАЧКОВ, ЧТО ВЕЗДЕ (просьба пользователя, 06.10.2026): «Фт», «Сч»,
+            // «Вщ» по эталону названия, только показ (свойства задаёт тот, кто объект заводил).
+            var shown = new ObjectTraitFields { Editable = false };
+            foreach (var t in shown.All)
+            {
+                fields.Add(t);
+            }
+        }
 
         fields.Add(new FieldEntry { Name = FName, Suggestions = _catalogNames });
 
@@ -913,9 +871,11 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             fields.Add(f);
         }
 
-        fields.Add(new FieldEntry { Name = FQty });
-        fields.Add(new FieldEntry { Name = FMass });
-        fields.Add(new FieldEntry { Name = FSum });
+        // Числовые поля — по одному на измеритель, в порядке перечня (К, М, Н, О, Д, П).
+        foreach (var m in _shownMeasures)
+        {
+            fields.Add(new FieldEntry { Name = m.Field });
+        }
 
         // ⚠️ У ПОЛУЧЕНИЯ ТРУД ИЗВЕСТЕН: он равен нулю. Вложенный труд с вещью не переходит
         // (правило «в») — он остался у того, кто его вложил. Знак вопроса тут был бы неправдой:
@@ -929,9 +889,119 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             AddWorkField(fields);
         }
 
+        var counterpartyField = new FieldEntry
+        {
+            Name = "Контрагент", Value = PlannedParty(giving),
+            IsReadOnly = true, IsObjectLevel = true
+        };
+
+        fields.Add(counterpartyField);
+
         // Измеритель задаёт название — следим за ним с самого начала (см. LockMeasure).
         TrackMeasure(fields);
+        if (_unitInput)
+        {
+            // «ФТ» ↔ «ЕДИНИЦА ИЗМЕРЕНИЯ» (решение пользователя, 06.10.2026; общий механизм) – у получаемого объекта (у него
+            // есть «Фт»): новое название – «???», единица ставит «Фт», «Фт» – единицу; «???» при записи – окно единиц.
+            var traits = ObjectTraitFields.Of(fields);
+            var set = new UnitFieldSet(fields, () => Field(fields, FName)?.Value, withNew: traits is { Editable: true });
+            _unitSets[fields] = set;
+            if (FormatUnitLink.Attach(traits is { Editable: true } ? traits : null, set.Unit, () => Field(fields, FName)?.Value, set.RebuildItems) is { } link)
+            {
+                _unitLinks[fields] = link;
+            }
+        }
+
+        if (giving && _receive && !_borrow) ActionPriceFields.Attach(fields, _repo, _unitSets.TryGetValue(fields, out var priceUnits) ? priceUnits.Unit : null);
         return fields;
+    }
+
+    private string PlannedParty(bool giving)
+    {
+        // Отдаваемое показано на «Было»: будущий срок не добавляет ему контрагента.
+        if (giving && !_receive) return string.Empty;
+        var fields = giving ? GiveOpFields : ReceiveOpFields;
+        return TryParseDate(Field(fields, FOpTime)?.Value ?? "", out var op)
+            && TryParseDate(Field(fields, FRegTime)?.Value ?? "", out var reg) && op > reg
+            ? giving && _receive ? _receivedCounterpartyName : _counterpartyName : string.Empty;
+    }
+
+    private void UpdatePlannedParties()
+    {
+        foreach (var record in _giveRecords)
+            if (Field(record, "Контрагент") is { } field) field.Value = PlannedParty(true);
+        foreach (var record in _takeRecords)
+            if (Field(record, "Контрагент") is { } field) field.Value = PlannedParty(false);
+    }
+
+    private IReadOnlyList<string> CounterpartySuggestions()
+        => _counterpartySuggestions ??= ObjectCounterpartyField.Suggestions(_repo);
+
+    private void OnReceivedCounterpartyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_syncingCounterparty || e.PropertyName != nameof(FieldEntry.Value)
+            || sender is not FieldEntry changed)
+        {
+            return;
+        }
+
+        var wasAdding = AddsObjects;
+        _receivedCounterpartyName = ObjectCounterpartyField.ReadName(changed.Value);
+        _syncingCounterparty = true;
+        try
+        {
+            foreach (var record in _giveRecords)
+            {
+                var field = Field(record, "Контрагент");
+                if (field is not null && !ReferenceEquals(field, changed))
+                {
+                    field.Value = PlannedParty(true);
+                }
+            }
+        }
+        finally
+        {
+            _syncingCounterparty = false;
+        }
+
+        OnPropertyChanged(nameof(HeaderText));
+        if (wasAdding != AddsObjects)
+        {
+            if (AddsObjects)
+                Next = ReceiveNext.Receive;
+
+            ObjectCounterpartyField.UpdateReceiptDefaults(GiveOpFields, receiving: !AddsObjects);
+
+            OnPropertyChanged(nameof(AddsObjects));
+            OnPropertyChanged(nameof(ShowsReceiveMenu));
+            OnPropertyChanged(nameof(CommitText));
+            OnPropertyChanged(nameof(HelpTopic));
+        }
+    }
+
+    private bool TryGetReceiveCounterpartyId(int subjectId, out int counterpartyId)
+    {
+        counterpartyId = _counterpartyId;
+        if (!_allowCounterpartyChange)
+        {
+            return true;
+        }
+
+        var field = Field(GiveOpFields, "Отправитель");
+        var name = ObjectCounterpartyField.ReadName(_receivedCounterpartyName);
+        var found = name.Length == 0 ? null : _repo.FindId("Справочник субъектов", "Имя", name);
+        if (found is null or DBNull)
+        {
+            return Fail("Выберите контрагента из списка.", field);
+        }
+
+        counterpartyId = Convert.ToInt32(found);
+        if (counterpartyId == subjectId || _repo.IsOwnSubject(counterpartyId))
+        {
+            return Fail("Получить объекты можно только от «чужого» контрагента или работника.", field);
+        }
+
+        return true;
     }
 
     private void Build()
@@ -943,12 +1013,13 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         // бывает. Выделили в первом окне несколько строк — все они и загружаются, как в
         // «Изменить» и «Передать» (решение пользователя).
         var count = Math.Max(1, _samples.Count);
+        _isFormMode = count == 1 || UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
         for (var i = 0; i < count; i++)
         {
             _giveRecords.Add(NewRecord(giving: true));
             _takeRecords.Add(NewRecord(giving: false));
-            GiveRows.Add(new FieldTableRow(_giveRecords[i]));
-            ReceiveRows.Add(new FieldTableRow(_takeRecords[i]));
+            GiveRows.Add(TableRow(_giveRecords[i]));
+            ReceiveRows.Add(TableRow(_takeRecords[i]));
         }
 
         // ОБРАЗЦЫ: название и числа списаны с выбранных объектов (решение пользователя).
@@ -958,12 +1029,43 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         {
             var sm = _samples[i];
             SetValue(_giveRecords[i], FName, sm.Name);
-            SetNumber(_giveRecords[i], i, 0, FQty, sm.Qty is { } q && q != 0
-                ? q.ToString(CultureInfo.CurrentCulture) : string.Empty, sm.Name);
-            SetNumber(_giveRecords[i], i, 0, FMass, sm.Mass is { } m && m != 0d
-                ? m.ToString("0.####", CultureInfo.CurrentCulture) : string.Empty, sm.Name);
-            SetNumber(_giveRecords[i], i, 0, FSum, sm.Sum is { } s && s != 0m
-                ? s.ToString("0.##", CultureInfo.CurrentCulture) : string.Empty, sm.Name);
+
+            // ИЗ ПОЛУЧЕННОГО ИЗВЕЩЕНИЯ (12.10.2026): свойства названия и пользовательские свойства – в открытые поля (у
+            // нового названия); известное название их запирает своими.
+            if (ObjectTraitFields.Of(_giveRecords[i]) is { Editable: true } traits)
+            {
+                if (sm.Traits.Format != ObjectTraits.Unknown && !traits.Format.IsReadOnly)
+                {
+                    traits.Format.IconValue = sm.Traits.Format;
+                }
+
+                if (sm.Traits.Structure != ObjectTraits.Unknown && !traits.Structure.IsReadOnly)
+                {
+                    traits.Structure.IconValue = sm.Traits.Structure;
+                }
+
+                if (sm.Traits.Matter != ObjectTraits.Unknown && !traits.Matter.IsReadOnly)
+                {
+                    traits.Matter.IconValue = sm.Traits.Matter;
+                }
+            }
+
+            if (sm.Properties is { Count: > 0 } props)
+            {
+                foreach (var pf in PropertyFields(_giveRecords[i]))
+                {
+                    if (!pf.IsReadOnly && props.TryGetValue(pf.Name, out var value))
+                    {
+                        pf.Value = value;
+                    }
+                }
+            }
+
+            var amounts = sm.Amounts;
+            foreach (var m in Measures.All)
+            {
+                SetNumber(_giveRecords[i], i, 0, m.Field, NumberText(amounts[m], m), sm.Name);
+            }
         }
 
         var now = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
@@ -976,6 +1078,36 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         AddOpFields(GiveOpFields, now, opNumber);
         AddOpFields(ReceiveOpFields, now, opNumber);
 
+        // СВОЙСТВА ОПЕРАЦИИ И СВОЕЙ ФАЗЫ (ошибка пользователя, 20.10.2026: их не было вовсе) – как в окне сделки по объектам:
+        // у каждой таблицы своя операция; фаза – своя (у получения и взятия в долг первая таблица – приход, вторая – расход;
+        // у передачи, обмена и одалживания – наоборот). Умолчания – по действию.
+        var action = _borrow ? 25 : _receive ? 22 : _lend ? 13 : _oneWay ? 11 : 12;
+        AddPropertyFields(GiveOpFields, action, isExpense: !_receive);
+        AddPropertyFields(ReceiveOpFields, action, isExpense: _receive);
+
+        if (!_borrow && !_lend)
+        {
+            var party = new FieldEntry
+            {
+                Name = _receive ? "Отправитель" : "Получатель",
+                IsCounterpartyChoice = true,
+                Value = _receive ? _receivedCounterpartyName : _counterpartyName,
+                Suggestions = CounterpartySuggestions(),
+                FieldGroup = _receive ? "phaseIncome" : "phaseExpense"
+            };
+            party.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(FieldEntry.Value)) return;
+                if (_receive) OnReceivedCounterpartyChanged(party, e);
+                else _counterpartyName = ObjectCounterpartyField.ReadName(party.Value);
+                UpdatePlannedParties();
+            };
+            GiveOpFields.Add(party);
+        }
+        foreach (var field in GiveOpFields.Concat(ReceiveOpFields).Where(f => f.IsDate || f.Name == FRegTime))
+            field.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(FieldEntry.Value)) UpdatePlannedParties(); };
+        UpdatePlannedParties();
+
         // ВОЗВРАТ — СЛУЖЕБНАЯ ЗАПИСЬ, и комментарий у неё служебный: человек её не заказывал,
         // она следует из самого одалживания. Тот же текст, что у «Дать в долг» (операция 21).
         if (_borrow || _lend)
@@ -984,7 +1116,39 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                 AL.Services.OperationDefaults.ForService(21, "Авто-возврат",
                     "[Авто. Возврат одолженных объектов]"));
         }
+
+        // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 04.10.2026) – в таблице стороны ПОЛУЧЕНИЯ: получение и взятие в
+        // долг – их единственная операция, обмен и одалживание – «Получаем»/«Получение». У передачи и документов
+        // (предложение, рассмотрение) строки нет.
+        _labourHost = _receive || _borrow ? GiveOpFields
+            : _lend || !_oneWay ? ReceiveOpFields
+            // Передача (решение пользователя, 04.10.2026) – Рв на передаваемое.
+            : _transfer ? GiveOpFields
+            : null;
+        if (_labourHost is not null)
+        {
+            Labour.AddTo(_labourHost, action);
+        }
     }
+
+    /// <summary>«Работа выполнена» – строка нижней таблицы стороны получения (см. выше).</summary>
+    public LabourField Labour { get; } = new();
+
+    /// <summary>Таблица, куда поставлена строка «Работа выполнена» (null – строки нет).</summary>
+    private ObservableCollection<FieldEntry>? _labourHost;
+
+    /// <summary>Прочитанное при записи Рв (для обмена без синхронизации его пишет зовущий – см. CollectedWork).</summary>
+    private double _addedWork;
+
+    /// <summary>Рв полученного, собранное при DeferWrite: зовущий пишет его после своей записи.</summary>
+    public double CollectedWork => _addedWork;
+
+    /// <summary>
+    /// Вписанное Рв – на полученное сделкой: ОТКЛАДЫВАЕТСЯ ДО ЗАПИСИ и пишется в её транзакции (решение пользователя,
+    /// 08.10.2026: все записи действия – одной транзакцией; прежде – отдельно после сделки). Звать перед записью сделки.
+    /// </summary>
+    private void StageReceivedWork(int subjectId)
+        => _repo.StageReceivedWork(subjectId, _addedWork, ReturnOnly ? ReceivedToolId : LabourTool.EffectiveObjectId);
 
     // ==================== ОШИБКА → КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ ====================
     //
@@ -994,7 +1158,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     // (FieldFocusBehavior) — по всем таблицам на экране.
 
     /// <summary>Показать сообщение и попросить курсор в неладное поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле набора по имени (null — нет такого).</summary>
     private static FieldEntry? Field(ObservableCollection<FieldEntry> fields, string name)
@@ -1006,8 +1170,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// </summary>
     private static FieldEntry? NumberField(ObservableCollection<FieldEntry> fields)
     {
-        var numeric = new[] { FQty, FMass, FSum }
-            .Select(n => Field(fields, n))
+        var numeric = Measures.All
+            .Select(m => Field(fields, m.Field))
             .Where(f => f is not null && !f.IsReadOnly)
             .Select(f => f!)
             .ToList();
@@ -1036,6 +1200,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     public void RefreshWorkTime()
     {
         var show = UserSettings.Current.ShowWorkTime;
+        Labour.SetVisible(show);
 
         // ПО ВСЕМ ОБЪЕКТАМ ОКНА, а не только по показанному: настройку переключают при
         // открытом окне, и остальные наборы полей остались бы без строки «Рв».
@@ -1063,12 +1228,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             return;
         }
 
-        target.Add(new FieldEntry
-        {
-            Name = AL.Data.WorkTimeRule.Column,
-            Value = string.Empty,
-            IsReadOnly = true
-        });
+        WorkRow.Add(target, string.Empty);   // Пв и Ов вместо Труда (18.10.2026)
     }
 
     /// <summary>
@@ -1089,19 +1249,22 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         try { measure = _repo.MeasureOfObjectName(name ?? string.Empty); }
         catch { measure = null; }
 
-        // Формат, выбранный в строке «Фт» у нового названия, запирает числа так же (см. NewRecord).
-        measure ??= ObjectTraitFields.Of(fields)?.Measure;
-
-        for (var i = 0; i < 3; i++)
+        // Формат, выбранный в строке «Фт» у нового названия, запирает числа так же (см. NewRecord). В НОВОМ ИНТЕРФЕЙСЕ
+        // ВЕЛИЧИН – нет: единица другого формата его и меняет (FormatUnitLink, 06.10.2026), число одно.
+        if (!_unitSets.ContainsKey(fields))
         {
-            var field = fields.FirstOrDefault(f => string.Equals(
-                f.Name, i switch { 0 => FQty, 1 => FMass, _ => FSum }, StringComparison.OrdinalIgnoreCase));
+            measure ??= ObjectTraitFields.Of(fields)?.Measure;
+        }
+
+        foreach (var mm in Measures.All)
+        {
+            var field = fields.FirstOrDefault(f => string.Equals(f.Name, mm.Field, StringComparison.OrdinalIgnoreCase));
             if (field is null)
             {
                 continue;
             }
 
-            var locked = measure is int m && m != i;
+            var locked = measure is int m && m != mm.Code;
             if (locked && field.Value.Length > 0)
             {
                 // Вписанное в чужое поле стираем: иначе оно осталось бы в запертой ячейке и
@@ -1174,7 +1337,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось завести название в Справочнике объектов.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось завести название в «Свойствах объектов». {ex.Message}");
             return false;
         }
     }
@@ -1189,12 +1352,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             return;
         }
 
-        target.Add(new FieldEntry
-        {
-            Name = AL.Data.WorkTimeRule.Column,
-            Value = AL.Data.WorkTimeRule.Unknown,
-            IsReadOnly = true
-        });
+        WorkRow.Add(target, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
     }
 
     private static void AddOpFields(ObservableCollection<FieldEntry> target, string now, int opNumber)
@@ -1204,19 +1362,57 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         target.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(opNumber, FComment) });
     }
 
+    /// <summary>Свойства операции и своей фазы – строками нижней таблицы стороны (20.10.2026).</summary>
+    private void AddPropertyFields(ObservableCollection<FieldEntry> target, int action, bool isExpense)
+    {
+        foreach (var of in _repo.GetOperationFields())
+        {
+            target.Add(new FieldEntry
+            {
+                Name = of.Name, Value = OperationDefaults.For(action, of.Name), SourceFieldId = of.Id, FieldGroup = "operation",
+                Suggestions = _repo.GetFieldSuggestions(of.Name, null)
+            });
+        }
+
+        foreach (var pf in _repo.GetPhaseFields(isExpense))
+        {
+            target.Add(new FieldEntry
+            {
+                Name = AL.Data.PhaseFieldRule.Named(pf.Name, isExpense), Value = OperationDefaults.For(action, pf.Name),
+                SourceFieldId = pf.Id, FieldGroup = isExpense ? "phaseExpense" : "phaseIncome",
+                Suggestions = _repo.GetFieldSuggestions(pf.Name, isExpense)
+            });
+        }
+    }
+
     /// <summary>Выполнить операцию. true — окно можно закрыть.</summary>
     public bool TryCommit()
     {
+        if (!TextLengthRule.Validate(_dialog, _giveRecords.SelectMany(fields => fields),
+                ShowReceiveSide ? _takeRecords.SelectMany(fields => fields) : Array.Empty<FieldEntry>(),
+                GiveOpFields, ShowReceiveSide ? ReceiveOpFields : Array.Empty<FieldEntry>())) return false;
+        using var tool = Labour.UseTool();
+        // «???» – сперва единица (окно «Единицы измерения»); выбрана – запись идёт дальше (15.10.2026), «Назад» – остаёмся в окне.
+        foreach (var (record, link) in _unitLinks)
+        {
+            if (_giveRecords.Contains(record) && link.ResolveNewUnit(_repo, _shell, _dialog))
+            {
+                return false;
+            }
+        }
+
         string Get(ObservableCollection<FieldEntry> src, string n) => src
             .FirstOrDefault(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase))?.Value ?? string.Empty;
 
         // ЧИСЛО — ТОЛЬКО ИЗ ОТКРЫТОГО ПОЛЯ: запертое поле принадлежит чужому измерителю
         // (см. LockMeasure), и что бы в нём ни лежало, в запись оно идти не должно.
-        // В ЗАПЕРТОМ ЦЕЛИКОМ ОКНЕ (исполнение согласованного, см. IsLocked) заперты все поля,
-        // и там числа читаются как есть: чужого измерителя в них нет (см. SetNumber).
         string Num(ObservableCollection<FieldEntry> src, string n) => src
             .FirstOrDefault(f => string.Equals(f.Name, n, StringComparison.OrdinalIgnoreCase)) is { } f
-            && (!f.IsReadOnly || IsLocked) ? f.Value : string.Empty;
+            && !f.IsReadOnly ? f.Value : string.Empty;
+
+        // Числа по всем измерителям в порядке перечня (см. TryReadNumbers).
+        List<string?> Numbers(ObservableCollection<FieldEntry> src)
+            => Measures.All.Select(m => (string?)Num(src, m.Field)).ToList();
 
         // ⚠️ ОБЪЕКТОВ БЫВАЕТ НЕСКОЛЬКО (решение пользователя): одолжить или получить две вещи
         // разом — обычное дело. Разбираем ВСЕ описанные, и на первом же неладном встаём, назвав
@@ -1243,45 +1439,44 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                     ? "Впишите название объекта, взятого в долг."
                     : _receive
                     ? "Впишите название полученного объекта."
-                    : _offer && !_transfer
-                    ? "Впишите название объекта, предлагаемого к обмену."
                     : _oneWay
                         ? "Впишите название передаваемого объекта."
                         : "Впишите название и отдаваемого («Было»), и получаемого («Станет») объекта.") + at,
                     Field(giveName.Length == 0 ? _giveRecords[i] : _takeRecords[i], FName));
             }
 
-            if (!TryReadNumbers(Num(_giveRecords[i], FQty), Num(_giveRecords[i], FMass),
-                    Num(_giveRecords[i], FSum), out var giveType, out var giveMag, out var giveErr))
+            if (!TryReadMagnitude(Numbers(_giveRecords[i]), out var giveType, out var giveMag, out var giveErr))
             {
                 CurrentIndex = i;
                 ActiveTab = 0;
-                return Fail((_lend ? $"Одалживаемый объект: {giveErr}"
-                    : _receive ? $"Полученный объект: {giveErr}" : _oneWay
-                    ? $"Передаваемый объект: {giveErr}"
-                    : $"«Было» (отдаём): {giveErr}") + at, NumberField(_giveRecords[i]));
+                return Fail(giveErr!, NumberField(_giveRecords[i]));
             }
 
             giveItems.Add(new PlannedExchangeItem(giveName, giveType, giveMag,
-                ObjectTraitFields.Of(_giveRecords[i])?.Values ?? default));
+                ObjectTraitFields.Of(_giveRecords[i]) is { Editable: true } chosen ? chosen.Values : default));
 
             if (_oneWay)
             {
                 continue;
             }
 
-            if (!TryReadNumbers(Num(_takeRecords[i], FQty), Num(_takeRecords[i], FMass),
-                    Num(_takeRecords[i], FSum), out var takeType, out var takeMag, out var takeErr))
+            if (!TryReadMagnitude(Numbers(_takeRecords[i]), out var takeType, out var takeMag, out var takeErr))
             {
                 CurrentIndex = i;
                 ActiveTab = 1;
-                return Fail($"«Станет» (получаем): {takeErr}" + at, NumberField(_takeRecords[i]));
+                return Fail(takeErr!, NumberField(_takeRecords[i]));
             }
 
             takeItems.Add(new PlannedExchangeItem(takeName, takeType, takeMag));
         }
 
-        if (!TryReadSide(GiveOpFields, _lend ? "Передача" : _oneWay ? "Свойства операции" : "Отдаём", out var giveSide))
+        // Взять в долг после окна получения: получение уже оформлено – его свойства из того окна.
+        ExchangeSideInput giveSide;
+        if (ReturnOnly)
+        {
+            giveSide = _receivedSide!;
+        }
+        else if (!TryReadSide(GiveOpFields, _lend ? "Передача" : _oneWay ? "Свойства операции" : "Отдаём", out giveSide))
         {
             return false;
         }
@@ -1309,6 +1504,14 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             return false;
         }
 
+        // «Работа выполнена» (04.10.2026): строка есть – читаем; ошибка – на её ярлык.
+        _addedWork = ReturnOnly ? ReceivedWork : 0d;
+        if (!ReturnOnly && _labourHost is not null && !Labour.TryRead(out _addedWork, out var workError))
+        {
+            ActiveOpTab = ReferenceEquals(_labourHost, ReceiveOpFields) ? 1 : 0;
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
+        }
+
         // Обмен несуществующими объектами — плановый: нужна БУДУЩАЯ дата. Достаточно указать её
         // на ОДНОЙ стороне — вторая наследует (если у неё дата не в будущем). Заданные обе
         // будущие — оставляем как есть (стороны могут иметь разный срок).
@@ -1329,7 +1532,39 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         }
 
         var subjectId = Convert.ToInt32(subjectObj);
-        if (subjectId == _counterpartyId)
+        if (!Labour.ToolChanged && !DeferWrite && CorrectionOperationId is int original && ReceiptInputsUnchanged(giveSide, _addedWork)
+            && (_originalSecondSide is null || _originalSecondSide.Value.Moment == takeSide.OperationTime))
+        {
+            if (_originalSecondSide is { } sides)
+            {
+                return TrySaveTwoSideText(sides.FirstId, sides.SecondId, giveSide, takeSide, subjectId);
+            }
+
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original, giveSide.Comment ?? string.Empty,
+                GiveOpFields, group => group switch
+                {
+                    "phaseExpense" => giveSide.ExpensePhaseValues,
+                    "phaseIncome" => giveSide.IncomePhaseValues,
+                    _ => giveSide.OperationValues
+                }, subjectId);
+        }
+
+        if (AddsObjects)
+            return CommitAsAdd(subjectId, giveItems, giveSide);
+
+        if (!_receive && !_borrow && !_lend)
+        {
+            var foundParty = _repo.FindId("Справочник субъектов", "Имя", _counterpartyName);
+            if (foundParty is null or DBNull) return Fail("Выберите получателя из списка.", Field(GiveOpFields, "Получатель"));
+            _counterpartyId = Convert.ToInt32(foundParty);
+        }
+        var receiveCounterpartyId = _counterpartyId;
+        if (_receive && !TryGetReceiveCounterpartyId(subjectId, out receiveCounterpartyId))
+        {
+            return false;
+        }
+
+        if (subjectId == (_receive ? receiveCounterpartyId : _counterpartyId))
         {
             _dialog.ShowMessage("Контрагент и субъект не могут быть одним лицом.");
             return false;
@@ -1347,12 +1582,6 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                 Field(ReceiveOpFields, FOpTime));
         }
 
-        // РАССМОТРЕНИЕ: ответ документом (и исполнение согласованного) — отдельный путь.
-        if (_review is not null)
-        {
-            return CommitReview(giveItems, giveSide, takeItems, takeSide, subjectId);
-        }
-
         // ⚠️ ПОЛУЧЕНИЕ БУДУЩЕЙ ДАТЫ НЕ ТРЕБУЕТ. Вещь могла УЖЕ прийти — тогда это обычное
         // фактическое поступление; будущая дата означает ожидание получить.
         //
@@ -1362,7 +1591,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         // просим будущий момент (плановая); есть, но меньше вписанного — просим уменьшить
         // величину либо указать будущий момент (см. CommitActualByNames). Прежде окно требовало
         // будущей даты всегда, хотя вещь могла лежать в наличии.
-        if (!_offer && !_receive && !giveFuture && !takeFuture)
+        if (!_receive && !giveFuture && !takeFuture)
         {
             return CommitActualByNames(giveItems, takeItems, giveSide, takeSide, subjectId);
         }
@@ -1376,7 +1605,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         // В ПРЕДЛОЖЕНИИ ДАТЫ НЕ НАСЛЕДУЮТСЯ (замечено пользователем): передача может быть
         // фактической, а получение — плановым; у контрагента обе даты становились плановыми.
         // Наследование нужно лишь плановому обмену по названиям у себя.
-        if (!_receive && !_lend && !_offer)
+        if (!_receive && !_lend)
         {
             if (!giveFuture)
             {
@@ -1389,18 +1618,21 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             }
         }
 
+        if (_receive && !_borrow && !ActionPriceFields.Stage(_giveRecords, _repo, _dialog,
+                giveSide.OperationTime > giveSide.RegistrationDate ? giveSide.RegistrationDate : giveSide.OperationTime))
+        {
+            var invalid = _giveRecords.FindIndex(r => r.Any(f => f.FieldGroup == ActionPriceFields.Group && f.Invalid));
+            if (invalid >= 0) CurrentIndex = invalid;
+            ActiveTab = 0;
+            return false;
+        }
+
         var give = giveItems;
         var take = takeItems;
 
-        // ПРЕДЛОЖЕНИЕ ЧУЖОМУ — ТОЛЬКО ДОКУМЕНТ (решение пользователя, «Протокол обмена
-        // документами.md»): в учёт не пишется ничего, названия в справочник не заводятся —
-        // всё это случится при исполнении, когда стороны договорятся.
-        if (_offer)
-        {
-            return SendOffer(give, giveSide, take, takeSide);
-        }
-
         // Новые названия — в справочник, со свойствами, ДО записи (см. EnsureCatalogRecords).
+        var deferred = false;   // DeferWrite: запись – у зовущего окна
+
         if (!EnsureCatalogRecords(give, take))
         {
             return false;
@@ -1413,7 +1645,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             // блоке (см. LendObjectsByNames). Возвращают то же, что одолжили: список один.
             if (_lend)
             {
-                _repo.LendObjectsByNames(subjectId, _counterpartyId, give, giveSide, give, takeSide);
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
+                _repo.LendObjectsByNames(subjectId, _counterpartyId, give, giveSide, give, takeSide, CorrectionOperationId);
                 return true;
             }
 
@@ -1425,7 +1658,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                 // ВОЗВРАЩАЮТ ТО ЖЕ, ЧТО ВЗЯЛИ: верхняя таблица одна, и список для обязательства
                 // тот же самый. Различает записи только СРОК — «Момент операции» ярлыка
                 // «Возврат» (см. BorrowObjects).
-                _repo.BorrowObjects(subjectId, _counterpartyId, give, giveSide, give, takeSide);
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
+                _repo.BorrowObjects(subjectId, _counterpartyId, give, giveSide, give, takeSide, CorrectionOperationId);
                 return true;
             }
 
@@ -1437,130 +1671,137 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                 {
                     CollectedItems = give;
                     CollectedSide = giveSide;
+                    CollectedCounterpartyId = receiveCounterpartyId;
+                    deferred = true;   // названия с их свойствами запишет транзакция зовущего (ExchangeWithoutSync)
                     return true;
                 }
 
-                _repo.ReceiveObjects(subjectId, _counterpartyId, give, giveSide);
+                // «Обменять» – собрали, дальше выбор отдаваемого и окно обмена (названия запишет транзакция обмена); «Взять в долг» –
+                // вписанное уходит образцами в окно долга, оно и заведёт названия.
+                if (ReceiveMenu && Next != ReceiveNext.Receive)
+                {
+                    CollectedItems = give;
+                    CollectedSide = giveSide;
+                    CollectedCounterpartyId = receiveCounterpartyId;
+                    CollectedSamples = SamplesOf(give);
+                    deferred = Next == ReceiveNext.Exchange;
+                    return true;
+                }
+
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
+                _repo.ReceiveObjects(subjectId, receiveCounterpartyId, give, giveSide, CorrectionOperationId);
+                ActionPriceFields.Saved(_repo);
                 return true;
             }
 
             // 11 — «Передать» (односторонняя), 12 — «Обменять».
             // Основная валюта — для цены покупки за деньги (как у фактического обмена).
+            // Плановая передача: Рв – на вещь, зарезервированную под обязательство; на отрицательный объект не
+            // пишется, зарезервированной нет – отказ (решение пользователя, 04.10.2026).
+            if (!_transfer)
+            {
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
+            }
+
             _repo.ExchangePlannedByNames(subjectId, _counterpartyId, give, take, giveSide, takeSide,
-                _oneWay ? 11 : 12, mainCurrency: UserSettings.Current.MainCurrency);
+                _oneWay ? 11 : 12, mainCurrency: UserSettings.Current.MainCurrency,
+                givenWork: _transfer ? _addedWork : 0d, replacesOperationId: CorrectionOperationId);
+
             return true;
+        }
+        catch (NoReserveForWorkException ex)
+        {
+            ActiveOpTab = 0;
+            Labour.Field.Invalid = true;
+            _dialog.ShowMessage(ex.Message);
+            return false;
         }
         catch (Exception ex)
         {
             _dialog.ShowError(_lend
-                ? $"Не удалось выполнить одалживание.\n{ex.Message}"
+                ? $"Не удалось выполнить одалживание. {ex.Message}"
                 : _borrow
-                ? $"Не удалось записать взятие в долг.\n{ex.Message}"
+                ? $"Не удалось записать взятие в долг. {ex.Message}"
                 : _receive
-                ? $"Не удалось записать получение.\n{ex.Message}"
+                ? $"Не удалось записать получение. {ex.Message}"
                 : _oneWay
-                ? $"Не удалось выполнить передачу.\n{ex.Message}"
-                : $"Не удалось выполнить обмен.\n{ex.Message}");
+                ? $"Не удалось выполнить передачу. {ex.Message}"
+                : $"Не удалось выполнить обмен. {ex.Message}");
             return false;
         }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            if (!deferred)
+            {
+                _repo.DiscardStaged();
+            }
+        }
     }
 
-    // ==================== ПРЕДЛОЖЕНИЕ — ДОКУМЕНТ СДЕЛКИ ====================
-    //
-    // Списки документа пишутся ОТ ЛИЦА ПРЕДЛАГАЮЩЕГО (нас): «Предлагаю» — что даём, «Хочу
-    // взамен» — что получаем. Раскладка по режимам окна:
-    //   • передача — «Предлагаю» = объекты окна с моментом передачи;
-    //   • получить (просьба передать нам) — «Хочу взамен» = объекты окна;
-    //   • обмен — «Предлагаю» = «Было», «Хочу взамен» = «Станет», у каждого свой момент;
-    //   • одолжить — «Предлагаю» = объекты с моментом передачи, «Хочу взамен» = те же с
-    //     моментом возврата, одалживает — мы;
-    //   • попросить в долг — «Хочу взамен» = объекты с моментом получения, «Предлагаю» = те же
-    //     с моментом возврата, одалживает — контрагент.
-
-    /// <summary>Собрать документ «Предложение» из полей окна и выгрузить его в исходящие.</summary>
-    private bool SendOffer(IReadOnlyList<PlannedExchangeItem> give, ExchangeSideInput giveSide,
-        IReadOnlyList<PlannedExchangeItem> take, ExchangeSideInput takeSide)
+    private bool CommitAsAdd(int subjectId, IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput side)
     {
-        var us = Us;
-        var (ourGive, ourWant) = SidesFromWindow(give, giveSide, take, takeSide);
-        var doc = new AL.Services.Exchange.DealDocument
+        const string catalog = "Справочник объектов";
+        var names = items.Select(item => TextNorm.Normalize(item.Name)).ToArray();
+        var newRows = new List<IReadOnlyDictionary<string, object?>>();
+        var newRefs = new Dictionary<string, NewCatalogRef>(StringComparer.CurrentCultureIgnoreCase);
+        var objects = new List<ObjectAddData>();
+        var units = new List<(string Name, int UnitId)>();
+        var currencies = new List<(string Name, string Currency)>();
+        var shares = AddOperationViewModel.WorkShares(_addedWork, _giveRecords
+            .Select(record => (IReadOnlyList<FieldEntry>)record).ToArray());
+        try
         {
-            Kind = AL.Services.Exchange.DealKind.Offer,
-            Sender = us,
-            Receiver = _counterpartyName,
-            Proposer = us,
-            Action = _lend || _borrow ? AL.Services.Exchange.DealAction.Lending
-                : _oneWay ? AL.Services.Exchange.DealAction.Transfer
-                : AL.Services.Exchange.DealAction.Exchange,
-            Lender = _lend ? us : _borrow ? _counterpartyName : string.Empty,
-            Give = ourGive,
-            Want = ourWant
-        };
+            var refs = _repo.FindIds(catalog, FName, names);
+            for (var i = 0; i < items.Count; i++)
+            {
+                var name = names[i];
+                var record = _giveRecords[i];
+                object reference;
+                if (refs.TryGetValue(name, out var existing))
+                    reference = existing;
+                else
+                {
+                    if (!newRefs.TryGetValue(name, out var pending))
+                    {
+                        pending = new NewCatalogRef(newRows.Count);
+                        newRefs.Add(name, pending);
+                        var values = _catalog.CollectValues(PropertyFields(record));
+                        values[FName] = name;
+                        newRows.Add(values);
+                    }
+                    reference = pending;
+                }
+                _catalog.StageRecordLinks(name, PropertyFields(record));
+                if (record.FirstOrDefault(field => field.IsUnitPicker) is { SelectedUnit: { Unit: { } unit } choice } picker)
+                {
+                    if (unit.Id > 0) units.Add((name, unit.Id));
+                    if (picker.UnitCurrency is null && choice is { Measure.IsMoney: true, Currency.Length: > 0 })
+                        currencies.Add((name, choice.Currency));
+                }
 
-        return AL.Services.Exchange.DealFlow.Send(_repo, _dialog, doc) is not null;
+                var item = items[i];
+                objects.Add(new ObjectAddData(reference, side.OperationTime, null, null, null,
+                    shares[i], item.Traits, item.Amounts));
+            }
+
+            _repo.AddObjectsWithMerge(subjectId, side.Comment, side.RegistrationDate, objects,
+                side.IncomePhaseValues, side.OperationValues,
+                new CatalogNames(newRows, Array.Empty<(object, IReadOnlyDictionary<string, object?>)>()),
+                new AddObjectsExtras(currencies, units));
+            ActionPriceFields.Saved(_repo);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _dialog.ShowError($"Не удалось добавить объекты. {ex.Message}");
+            return false;
+        }
+        finally
+        {
+            _repo.DiscardStaged();
+        }
     }
-
-    /// <summary>Стороны сделки С НАШЕЙ ТОЧКИ ЗРЕНИЯ из полей окна (раскладка по режимам — выше).</summary>
-    private (AL.Services.Exchange.DealSide OurGive, AL.Services.Exchange.DealSide OurWant) SidesFromWindow(
-        IReadOnlyList<PlannedExchangeItem> give, ExchangeSideInput giveSide,
-        IReadOnlyList<PlannedExchangeItem> take, ExchangeSideInput takeSide)
-    {
-        var items = give.Select((it, i) => ToDealItem(it, _giveRecords[i])).ToList();
-        var counter = take.Select((it, i) => ToDealItem(it, _takeRecords[i])).ToList();
-        static AL.Services.Exchange.DealSide Side(DateTime moment, List<AL.Services.Exchange.DealItem> list)
-            => new() { Moment = moment, Items = list };
-
-        if (_lend)
-        {
-            return (Side(giveSide.OperationTime, items), Side(takeSide.OperationTime, Copy(items)));
-        }
-
-        if (_borrow)
-        {
-            return (Side(takeSide.OperationTime, Copy(items)), Side(giveSide.OperationTime, items));
-        }
-
-        if (_receive)
-        {
-            return (new AL.Services.Exchange.DealSide(), Side(giveSide.OperationTime, items));
-        }
-
-        if (_oneWay)
-        {
-            return (Side(giveSide.OperationTime, items), new AL.Services.Exchange.DealSide());
-        }
-
-        return (Side(giveSide.OperationTime, items), Side(takeSide.OperationTime, counter));
-    }
-    /// <summary>Объект документа из строки окна: название, одно число и свойства справочника.</summary>
-    private AL.Services.Exchange.DealItem ToDealItem(PlannedExchangeItem item, ObservableCollection<FieldEntry> record)
-    {
-        // СВОЙСТВА НАЗВАНИЯ ПО НАШЕМУ ЭТАЛОНУ – по ним получатель сверяет присланное со своим
-        // (правила приёма, см. IncomingRules). Названия у нас нет – «не известен».
-        var traits = _repo.GetObjectTraitsByName(item.Name.Trim()) ?? default;
-        return new()
-        {
-            Name = item.Name,
-            Structure = traits.Structure,
-            Matter = traits.Matter,
-            Composite = traits.Structure == 2,
-            Complex = traits.Matter == 2,
-            Quantity = item.TypeField == 0 ? decimal.ToInt32(item.Magnitude) : null,
-            Mass = item.TypeField == 1 ? (double)item.Magnitude : null,
-            Sum = item.TypeField == 2 ? item.Magnitude : null,
-            Fields = PropertyFields(record)
-                .Where(f => !string.IsNullOrWhiteSpace(f.Value))
-                .Select(f => new AL.Services.Exchange.PacketField { Name = f.Name, Value = f.Value.Trim() })
-                .ToList()
-        };
-    }
-
-    private static List<AL.Services.Exchange.DealItem> Copy(IEnumerable<AL.Services.Exchange.DealItem> items)
-        => items.Select(i => new AL.Services.Exchange.DealItem
-        {
-            Name = i.Name, Quantity = i.Quantity, Mass = i.Mass, Sum = i.Sum, Composite = i.Composite,
-            Complex = i.Complex, Structure = i.Structure, Matter = i.Matter, Fields = i.Fields.Select(f => new AL.Services.Exchange.PacketField { Name = f.Name, Value = f.Value }).ToList()
-        }).ToList();
 
     // ==================== ФАКТИЧЕСКАЯ ОПЕРАЦИЯ ПО НАЗВАНИЯМ ====================
     //
@@ -1621,8 +1862,9 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             {
                 // Как в окне «Одолжить»: передача фактическая, возврат по названиям (тем же
                 // списком — возвращают то же, что взяли).
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
                 _repo.LendObjects(subjectId, _counterpartyId, given, give, giveSide, takeSide,
-                    transferPlanned: false, currency);
+                    transferPlanned: false, currency, CorrectionOperationId);
                 return true;
             }
 
@@ -1631,29 +1873,36 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
                 // Как в окне «Передать»: своему — переход, чужому — один расход
                 // (см. ExchangeObjectsCore).
                 _repo.ExchangeObjects(subjectId, _counterpartyId, given, none, giveSide, giveSide,
-                    11, currency);
+                    11, currency, givenWork: _addedWork, replacesOperationId: CorrectionOperationId);
                 return true;
             }
 
             if (ownCounterparty)
             {
+                StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
                 _repo.ExchangeObjects(subjectId, _counterpartyId, given, taken, giveSide, takeSide, 12, currency);
                 return true;
             }
 
-            // Обмен с чужим: наше уходит, названное приходит — одним блоком. Чужой с
-            // синхронизацией сюда не приходит — ему уходит документ (см. _offer).
+            // Обмен с чужим: наше уходит, названное приходит — одним блоком
+            // (обмен извещениями – после записи, см. DealFlow.SendNew).
+            StageReceivedWork(subjectId);   // Рв на полученное – в транзакции сделки (08.10.2026)
             _repo.ExchangeWithoutSync(subjectId, _counterpartyId, given, giveSide, take, takeSide, currency);
             return true;
         }
         catch (Exception ex)
         {
             _dialog.ShowError(_lend
-                ? $"Не удалось выполнить одалживание.\n{ex.Message}"
+                ? $"Не удалось выполнить одалживание. {ex.Message}"
                 : _transfer
-                ? $"Не удалось выполнить передачу.\n{ex.Message}"
-                : $"Не удалось выполнить обмен.\n{ex.Message}");
+                ? $"Не удалось выполнить передачу. {ex.Message}"
+                : $"Не удалось выполнить обмен. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
     }
 
@@ -1698,9 +1947,8 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
         if (!enough)
         {
-            problem = AL.Services.Lang.F("Объект «{0}» имеется {1} лишь в величине {2} из вписанных {3}: "
-                + "уменьшите величину либо укажите будущий «Момент операции»{4} – операция будет плановой.",
-                name, where, Fmt(total, item.TypeField), Fmt(item.Magnitude, item.TypeField), whereDate);
+            problem = AL.Services.Lang.F("Обнаружен недостаток запрошенного объекта. Уменьшите его величину до {0} либо укажите будущий момент операции.",
+                Fmt(total, item.TypeField));
             field = NumberField(record);
             return false;
         }
@@ -1735,79 +1983,92 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         }
 
         var comment = Get(FComment).Trim();
-        var empty = new List<PhaseValueData>();
-        side = new ExchangeSideInput(regDate, opTime, comment.Length == 0 ? null : comment, empty, empty, empty);
+        List<PhaseValueData> Values(string group) => fields
+            .Where(f => f.FieldGroup == group && f.SourceFieldId is int && !string.IsNullOrWhiteSpace(f.Value))
+            .Select(f => new PhaseValueData(f.SourceFieldId!.Value, f.Value!.Trim()))
+            .ToList();
+        side = new ExchangeSideInput(regDate, opTime, comment.Length == 0 ? null : comment,
+            Values("phaseExpense"), Values("phaseIncome"), Values("operation"));
         return true;
     }
 
-    /// <summary>Прочитать числовые поля: должно быть заполнено РОВНО одно (>0). Оно задаёт тип.</summary>
-    private static bool TryReadNumbers(string qtyText, string massText, string sumText,
+    /// <summary>
+    /// Прочитать числовые поля (в порядке перечня измерителей): должно быть заполнено РОВНО одно
+    /// (>0). Оно задаёт тип — код измерителя 0…5.
+    /// </summary>
+    private static bool TryReadMagnitude(IReadOnlyList<string?> values,
         out int typeField, out decimal magnitude, out string? error)
     {
-        typeField = 0;
+        var ok = TryReadNumbers(values, out var measure, out magnitude, out error);
+        typeField = measure?.Code ?? 0;
+        return ok;
+    }
+
+    /// <summary>То же по перечню измерителей: значения в порядке <see cref="Measures.All"/>.</summary>
+    internal static bool TryReadNumbers(IReadOnlyList<string?> values, out Measure? measure, out decimal magnitude,
+        out string? error)
+    {
+        measure = null;
         magnitude = 0m;
         error = null;
 
-        var haveQty = TryPos(qtyText, out var q);
-        var haveMass = TryPos(massText, out var m);
-        var haveSum = TryPos(sumText, out var s);
-
-        if (IsBad(qtyText) || IsBad(massText) || IsBad(sumText))
+        if (Measures.All.Any(m => !string.IsNullOrWhiteSpace(At(values, m))
+            && !double.TryParse(At(values, m)!.Trim().Replace(',', '.'), NumberStyles.Any,
+                CultureInfo.InvariantCulture, out _)))
         {
-            error = "числовое значение должно быть положительным числом.";
+            error = NumericField.InvalidFormatMessage;
             return false;
         }
 
-        var count = (haveQty ? 1 : 0) + (haveMass ? 1 : 0) + (haveSum ? 1 : 0);
-        if (count == 0)
+        if (Measures.All.Any(m => IsBad(At(values, m))))
         {
-            error = "впишите одно числовое значение (количество, массу или номинал).";
+            error = NumericField.PositiveMessage;
             return false;
         }
 
-        if (count > 1)
+        var have = Measures.All.Where(m => TryPos(At(values, m), out _)).ToList();
+        if (have.Count == 0)
         {
-            error = "заполните РОВНО одно числовое поле – оно задаёт тип объекта.";
+            error = $"впишите одно числовое значение ({ObjectNumericRule.FieldListAccusative()}).";
             return false;
         }
 
-        if (haveQty)
+        if (have.Count > 1)
         {
-            if (Math.Abs(q - Math.Round(q)) > 1e-9)
+            error = "заполните ровно одно числовое поле – оно задаёт тип объекта.";
+            return false;
+        }
+
+        measure = have[0];
+        TryPos(At(values, measure), out var v);
+        if (measure.IsInteger)
+        {
+            if (Math.Abs(v - Math.Round(v)) > 1e-9)
             {
-                error = "«Количество» должно быть целым числом.";
+                error = NumericField.IntegerMessage;
                 return false;
             }
 
-            typeField = 0;
-            magnitude = (decimal)q;
+            magnitude = (decimal)v;
+            return true;
         }
-        else if (haveMass)
+
+        // ДО ХРАНИМОЙ ТОЧНОСТИ (4 знака у массы, 2 у номинала). Величина меньше наименьшей доли иначе
+        // округлялась бы в базе до нуля, и в плановых повисал бы объект БЕЗ ВЕЛИЧИНЫ: ни
+        // актуализировать, ни отменить его нельзя — обе операции требуют отрицательного числа, а там ноль.
+        magnitude = measure.Round((decimal)v);
+        if (magnitude <= 0m)
         {
-            // ДО ХРАНИМОЙ ТОЧНОСТИ (4 знака). Масса меньше наименьшей доли иначе округлялась бы
-            // в базе до нуля, и в плановых повисал бы объект БЕЗ ВЕЛИЧИНЫ: ни актуализировать,
-            // ни отменить его нельзя — обе операции требуют отрицательного числа, а там ноль.
-            typeField = 1;
-            magnitude = decimal.Round((decimal)m, 4, MidpointRounding.AwayFromZero);
-            if (magnitude <= 0m)
-            {
-                error = "«Масса» меньше наименьшей хранимой доли (0,0001).";
-                return false;
-            }
-        }
-        else
-        {
-            typeField = 2;
-            magnitude = decimal.Round((decimal)s, 2, MidpointRounding.AwayFromZero);
-            if (magnitude <= 0m)
-            {
-                error = "«Номинал» меньше копейки.";
-                return false;
-            }
+            error = measure.IsMoney
+                ? NumericField.TwoDecimalsMessage
+                : NumericField.RoundingMessage;
+            return false;
         }
 
         return true;
     }
+
+    private static string? At(IReadOnlyList<string?> values, Measure m) => m.Code < values.Count ? values[m.Code] : null;
 
     private static bool IsBad(string? text)
     {
@@ -1841,4 +2102,12 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
 
         return DateTime.TryParse(s, CultureInfo.CurrentCulture, DateTimeStyles.None, out value);
     }
+}
+
+/// <summary>Продолжение получения из «Добавить» с субъектом (задание пользователя, 27.10.2026).</summary>
+public enum ReceiveNext
+{
+    Receive,
+    Exchange,
+    Borrow,
 }

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -13,28 +10,11 @@ using AL.ViewModels;
 namespace AL.Views;
 
 /// <summary>Первая страница справочника: дерево связанных таблиц.</summary>
-public partial class ReferenceNavView : UserControl
+public partial class ReferenceNavView : UserControl, IPageShownAgain
 {
     public ReferenceNavView()
     {
         InitializeComponent();
-
-        // ПОЛЕ «ОСНОВНАЯ ВАЛЮТА» НЕ ТЕРЯЕТ ТЕКСТ ПРИ ПРОГУЛКЕ ПО ДЕРЕВУ (найдено пользователем,
-        // 22.09.2026; тест 78). Уход с ветки «Валюта» опустошает список выбора, а редактируемый
-        // ComboBox, потеряв выбранный элемент, стирает и текст – по возврату поле пусто, и пустота
-        // ушла бы в параметр по потере фокуса. Выбранным элемент становится, когда список стои́т
-        // раньше текста (представление создано с уже выбранной веткой – возврат на страницу).
-        // Поэтому при всякой смене списка и при появлении поля текст перечитывается из параметра.
-        MainCurrencyBox.IsVisibleChanged += (_, e) =>
-        {
-            if (e.NewValue is true)
-            {
-                RestoreMainCurrencyText();
-            }
-        };
-        System.ComponentModel.DependencyPropertyDescriptor
-            .FromProperty(ItemsControl.ItemsSourceProperty, typeof(ComboBox))
-            .AddValueChanged(MainCurrencyBox, (_, _) => RestoreMainCurrencyText());
 
         // Ввод имени прямо в строке дерева: события поля ввода всплывают к дереву, здесь их и ловим.
         NavTree.AddHandler(TextBox.LostFocusEvent, new RoutedEventHandler(OnInlineLostFocus), true);
@@ -46,9 +26,9 @@ public partial class ReferenceNavView : UserControl
         // Переподписываемся при каждой смене DataContext, чтобы фокус работал во всех справочниках.
         DataContextChanged += OnNavDataContextChanged;
 
-        // На вкладках фаз (приход/расход) представление пересоздаётся при переключении вкладок:
-        // при выгрузке отписываемся от модели, иначе на ней копились бы подписки старых
-        // (уже мёртвых) представлений — лишние вызовы EditRequested и утечка.
+        // Представление пересоздаётся при каждом заходе на страницу: при выгрузке отписываемся от модели, иначе на ней
+        // копились бы подписки старых (уже мёртвых) представлений — лишние вызовы EditRequested и утечка. В общем дереве
+        // «Свойства» (07.10.2026) представление одно на все разделы: модель меняется с выбором ветви.
         Unloaded += OnNavUnloaded;
     }
 
@@ -106,6 +86,64 @@ public partial class ReferenceNavView : UserControl
             newVm.EditRequested -= OnEditRequested; // без дублей, если OnLoaded уже подписал
             newVm.EditRequested += OnEditRequested;
         }
+
+        RestorePanelWidths();
+    }
+
+    // ==================== Ширины дерева, словаря и синонимов (решение пользователя, 07.10.2026) ====================
+    // Общие для всех деревьев «Настройки»; у справочника без синонимов («Свойства субъектов») – свой набор: там панелей две.
+
+    /// <summary>Ключ хранения ширин панелей дерева справочников.</summary>
+    public const string PanelWidthsKey = "ReferenceNavPanels";
+
+    private bool HasSynonyms => DataContext is ReferenceNavViewModel { ShowSynonyms: true };
+
+    private string WidthsKeyNow => HasSynonyms ? PanelWidthsKey : PanelWidthsKey + ": без синонимов";
+
+    private void RestorePanelWidths()
+    {
+        // Без синонимов ширину их столбца решает стиль (0) – своё значение, оставшееся от другого дерева или от
+        // перетаскивания, стиль перебило бы, и справа висела бы пустая панель.
+        if (!HasSynonyms)
+        {
+            SynonymsCol.ClearValue(ColumnDefinition.WidthProperty);
+            SynonymsCol.ClearValue(ColumnDefinition.MinWidthProperty);
+        }
+
+        var s = UserSettings.Current;
+        var key = WidthsKeyNow;
+        if (s.GetColumnWidth(key, "tree") is not double t || t <= 0 || s.GetColumnWidth(key, "dictionary") is not double d || d <= 0)
+        {
+            return;
+        }
+
+        // Звёздными долями – панели и дальше тянутся вместе с окном.
+        TreeCol.Width = new GridLength(t, GridUnitType.Star);
+        DictionaryCol.Width = new GridLength(d, GridUnitType.Star);
+        if (HasSynonyms && s.GetColumnWidth(key, "synonyms") is double syn && syn > 0)
+        {
+            SynonymsCol.Width = new GridLength(syn, GridUnitType.Star);
+        }
+    }
+
+    /// <summary>Разделитель отпущен – запомнить ширины панелей.</summary>
+    private void OnPanelSplitterDragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        if (TreeCol.ActualWidth <= 0 || DictionaryCol.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        var s = UserSettings.Current;
+        var key = WidthsKeyNow;
+        s.SetColumnWidth(key, "tree", TreeCol.ActualWidth);
+        s.SetColumnWidth(key, "dictionary", DictionaryCol.ActualWidth);
+        if (HasSynonyms && SynonymsCol.ActualWidth > 0)
+        {
+            s.SetColumnWidth(key, "synonyms", SynonymsCol.ActualWidth);
+        }
+
+        s.Save();
     }
 
     /// <summary>Enter — подтвердить имя, Esc — отменить. Действуют только в поле ввода строки.</summary>
@@ -250,7 +288,7 @@ public partial class ReferenceNavView : UserControl
                 return;
             }
 
-            if (vm.OpenCommand.CanExecute(null))
+            if (vm.Combined is not { TopSelected: true } && vm.OpenCommand.CanExecute(null))
             {
                 vm.OpenCommand.Execute(null);
                 e.Handled = true;
@@ -266,13 +304,14 @@ public partial class ReferenceNavView : UserControl
 
         // Плоский список ВИДИМЫХ ветвей (свёрнутые узлы детей не показывают).
         var visible = new List<ObjectHistoryNode>();
-        Flatten(vm.Roots, visible);
+        Flatten(vm.TreeRoots, visible);
         if (visible.Count == 0)
         {
             return;
         }
 
-        var index = vm.Selected is null ? -1 : visible.IndexOf(vm.Selected);
+        var current = vm.Combined?.SelectedNode ?? vm.Selected;
+        var index = current is null ? -1 : visible.IndexOf(current);
         var next = index < 0
             ? 0
             : e.Key == Key.Down
@@ -284,7 +323,7 @@ public partial class ReferenceNavView : UserControl
         // Выбор ветви: тот же путь, что при щелчке (IsSelectedNode ведёт выделение в дереве,
         // Selected — подсветку и «хлебные крошки»).
         target.IsSelectedNode = true;
-        vm.Selected = target;
+        SelectNode(vm, target);
 
         // Прокрутить к ветви и отдать ей фокус — чтобы рамка шла вместе с выбором.
         Dispatcher.BeginInvoke(new Action(() =>
@@ -343,6 +382,9 @@ public partial class ReferenceNavView : UserControl
     /// первое нажатие стрелки лишь переводило фокус в дерево (на выделенную ветвь), а
     /// выбор двигался только со второго нажатия.
     /// </summary>
+    /// <summary>Окно «Свойства» показано снова (спрятано, а не снято, 09.10.2026) – то же, что при Loaded: в список живых, фокус на ветвь.</summary>
+    public void OnShownAgain() => OnLoaded(this, new RoutedEventArgs());
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         // Показанное последним — в конец списка (см. LiveViews).
@@ -355,6 +397,7 @@ public partial class ReferenceNavView : UserControl
             vm.EditRequested += OnEditRequested;
         }
 
+        RestorePanelWidths();
         FocusSelectedWhenReady();
     }
 
@@ -536,11 +579,27 @@ public partial class ReferenceNavView : UserControl
         // иначе пришлось бы держать вторую копию геометрии строки.
         if (DataContext is ReferenceNavViewModel vm && e.NewValue is ObjectHistoryNode node)
         {
-            vm.Selected = node;
+            SelectNode(vm, node);
             if (ValueSearchBox is not null)
             {
                 ValueSearchBox.Text = string.Empty; // новая ветвь — словарь показываем полностью
             }
+        }
+    }
+
+    /// <summary>
+    /// Выбрать ветвь. В общем дереве «Свойства» – через контейнер: ветвь другого раздела делает его активным (окно
+    /// переходит на его модель – панели и значки его), корень «Свойства» ничей (07.10.2026).
+    /// </summary>
+    private static void SelectNode(ReferenceNavViewModel vm, ObjectHistoryNode node)
+    {
+        if (vm.Combined is { } combined)
+        {
+            combined.Select(node);
+        }
+        else
+        {
+            vm.Selected = node;
         }
     }
 
@@ -581,82 +640,9 @@ public partial class ReferenceNavView : UserControl
             return;
         }
 
-        if (DataContext is ReferenceNavViewModel vm && vm.OpenCommand.CanExecute(null))
+        if (DataContext is ReferenceNavViewModel vm && vm.Combined is not { TopSelected: true } && vm.OpenCommand.CanExecute(null))
         {
             vm.OpenCommand.Execute(null);
-        }
-    }
-
-    /// <summary>
-    /// ЗАКРЫЛСЯ СПИСОК ОСНОВНОЙ ВАЛЮТЫ — отдаём выбранное модели немедленно, не дожидаясь
-    /// ухода фокуса.
-    ///
-    /// Связывание поля намеренно берёт текст по LostFocus: поле редактируемое, и при обычной
-    /// правке модель не должна дёргаться на каждую букву. Но выбор из выпадающего списка —
-    /// это уже законченное действие, а следом за ним Система задаёт вопрос о пересчёте цен;
-    /// спрашивать о нём при переходе в другое окно поздно и странно.
-    ///
-    /// ИМЕННО ЗАКРЫТИЕ СПИСКА, А НЕ СМЕНА ВЫБОРА: у редактируемого поля выбор меняется и при
-    /// наборе (автоподстановка ищет совпадение с каждой буквой), и вопрос о пересчёте цен
-    /// выскакивал бы посреди ввода.
-    ///
-    /// ОТЛОЖЕННО: к моменту события список ещё разбирается, а Text проставляется самим
-    /// ComboBox по выбору — снимать его надо ПОСЛЕ, а не в середине.
-    /// </summary>
-    /// <summary>
-    /// Перечитать текст поля «Основная валюта» из параметра – ОТЛОЖЕННО: список ComboBox ещё
-    /// разбирается, и снятие выбора (со стиранием текста) случится после смены списка, а не в ней.
-    /// </summary>
-    private void RestoreMainCurrencyText()
-        => Dispatcher.BeginInvoke(
-            new Action(() => MainCurrencyBox.GetBindingExpression(ComboBox.TextProperty)?.UpdateTarget()),
-            DispatcherPriority.Background);
-
-    private void OnMainCurrencyDropDownClosed(object? sender, EventArgs e)
-    {
-        if (sender is not ComboBox box)
-        {
-            return;
-        }
-
-        Dispatcher.BeginInvoke(
-            new Action(() => box.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource()),
-            System.Windows.Threading.DispatcherPriority.Background);
-    }
-
-    /// <summary>
-    /// Двойной щелчок или Enter по ОСНОВНОЙ ВАЛЮТЕ в словаре — курсор в поле «Основная
-    /// валюта» внизу панели: там она теперь и задаётся (прежде отсюда уходили в «Параметры
-    /// системы»). По прочим значениям словаря не делаем ничего: словарь смотровой.
-    /// </summary>
-    private void OnValueActivated(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not ReferenceNavViewModel { IsCurrencyDictionary: true })
-        {
-            return;
-        }
-
-        var main = AL.Data.TextNorm.Normalize(UserSettings.Current.MainCurrency);
-        if (main.Length == 0)
-        {
-            return;
-        }
-
-        var value = AL.Data.TextNorm.Normalize(ValueList.SelectedItem?.ToString());
-        if (!string.Equals(value, main, StringComparison.CurrentCultureIgnoreCase))
-        {
-            return;
-        }
-
-        MainCurrencyBox.Focus();
-    }
-
-    /// <summary>Enter в словаре — то же, что двойной щелчок.</summary>
-    private void OnValueKeyDown(object sender, KeyEventArgs e)
-    {
-        if (e.Key == Key.Enter)
-        {
-            OnValueActivated(sender, e);
         }
     }
 
@@ -666,6 +652,15 @@ public partial class ReferenceNavView : UserControl
         if (DataContext is ReferenceNavViewModel vm)
         {
             vm.OpenPriceArchive();
+        }
+    }
+
+    /// <summary>Кнопка «Умолчания» под деревом «Свойства» (28.10.2026).</summary>
+    private void OnDefaults(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ReferenceNavViewModel vm)
+        {
+            vm.OpenDefaults();
         }
     }
 
@@ -689,4 +684,57 @@ public partial class ReferenceNavView : UserControl
 
         return false;
     }
+
+    /// <summary>
+    /// «+» (решение пользователя, 10.10.2026): курсор в дереве – список видов поля (текстовое, числовое, ссылка на субъект; ссылка
+    /// – только в разделе «Объекты»); у словаря и синонимов – добавление сразу.
+    /// </summary>
+    private void OnAddHereClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ReferenceNavViewModel vm)
+        {
+            return;
+        }
+
+        if (!vm.IsTreePanel)
+        {
+            if (vm.AddHereCommand.CanExecute(null))
+            {
+                vm.AddHereCommand.Execute(null);
+            }
+
+            return;
+        }
+
+        var menu = new ContextMenu { PlacementTarget = AddHereButton, Placement = PlacementMode.Bottom };
+        if (Application.Current?.TryFindResource("PlainContextMenu") is Style menuStyle)
+        {
+            menu.Style = menuStyle;
+        }
+
+        var itemStyle = Application.Current?.TryFindResource("PlainMenuItem") as Style;
+        void Item(string text, System.Windows.Input.ICommand command, bool enabled)
+        {
+            var item = new MenuItem { Header = Lang.T(text), IsEnabled = enabled };
+            if (itemStyle is not null)
+            {
+                item.Style = itemStyle;
+            }
+
+            item.Click += (_, _) => command.Execute(null);
+            menu.Items.Add(item);
+        }
+
+        Item(TextFieldItem, vm.AddBranchCommand, vm.CanAddBranch);
+        Item(NumericFieldItem, vm.AddNumericBranchCommand, vm.CanAddNumericBranch);
+        Item(LinkFieldItem, vm.AddLinkBranchCommand, vm.CanAddLinkBranch);
+        menu.IsOpen = true;
+    }
+
+    /// <summary>Пункты списка кнопки «+» у дерева.</summary>
+    public const string TextFieldItem = "Текстовое поле";
+
+    public const string NumericFieldItem = "Числовое поле";
+
+    public const string LinkFieldItem = "Ссылка на субъекта";
 }

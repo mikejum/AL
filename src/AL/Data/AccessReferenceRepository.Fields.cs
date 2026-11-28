@@ -1,11 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
-using System.Data.OleDb;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
-using AL.Services;
+﻿using System.Data.OleDb;
 
 namespace AL.Data;
 
@@ -19,6 +12,9 @@ namespace AL.Data;
 public sealed partial class AccessReferenceRepository
 {
     public IReadOnlyList<PhaseFieldInfo> GetOperationFields(bool includeHidden = false)
+        => Memo("opfields:" + includeHidden, () => GetOperationFieldsCore(includeHidden));
+
+    private IReadOnlyList<PhaseFieldInfo> GetOperationFieldsCore(bool includeHidden)
     {
         var result = new List<PhaseFieldInfo>();
         try
@@ -92,7 +88,7 @@ public sealed partial class AccessReferenceRepository
         var fid = Convert.ToInt32(fieldId);
 
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
             using (var cmd = new OleDbCommand("DELETE FROM [Значения операции] WHERE [Поле] = ?", conn, tx))
@@ -107,7 +103,7 @@ public sealed partial class AccessReferenceRepository
                 cmd.ExecuteNonQuery();
             }
 
-            tx.Commit();
+            CommitTx(conn, tx);
         }
         catch
         {
@@ -118,9 +114,16 @@ public sealed partial class AccessReferenceRepository
 
     private void ExecuteDdl(string sql)
     {
-        using var conn = OpenConnection();
-        using var cmd = new OleDbCommand(sql, conn);
-        cmd.ExecuteNonQuery();
+        try
+        {
+            using var conn = OpenConnection();
+            using var cmd = new OleDbCommand(sql, conn);
+            cmd.ExecuteNonQuery();
+        }
+        finally
+        {
+            SchemaChanged();   // память схемы (см. SchemaCache) – и при сбое: часть изменения могла пройти
+        }
     }
 
     /// <summary>
@@ -153,7 +156,9 @@ public sealed partial class AccessReferenceRepository
             var wanted = new (string Name, bool IsExpense)[]
             {
                 (PhaseCatalog.ServiceName(false), false), (PhaseCatalog.ServiceName(true), true),
-                (DealParty.Name(false), false), (DealParty.Name(true), true)
+                (DealParty.Name(false), false), (DealParty.Name(true), true),
+                // «Потребители» – расходная фаза «Потребить» (05.10.2026).
+                (DealParty.Consumers, true)
             };
             foreach (var (name, isExpense) in wanted)
             {
@@ -199,33 +204,6 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    public IReadOnlyList<string> GetObjectCounterpartyNames()
-    {
-        var list = new List<string>();
-        try
-        {
-            using var conn = OpenConnection();
-            using var cmd = new OleDbCommand(
-                "SELECT DISTINCT s.[Имя] FROM [Объекты] AS o INNER JOIN [Справочник субъектов] AS s "
-                + "ON o.[Контрагент] = s.[ID] ORDER BY s.[Имя]", conn);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                var n = r[0]?.ToString()?.Trim();
-                if (!string.IsNullOrEmpty(n))
-                {
-                    list.Add(n);
-                }
-            }
-        }
-        catch
-        {
-            // таблиц ещё нет — словарь пуст
-        }
-
-        return list;
-    }
-
     public (int Senders, int Receivers) GetDealPartyFieldIds()
     {
         var senders = GetPhaseFields(isExpense: false, includeHidden: true)
@@ -235,7 +213,15 @@ public sealed partial class AccessReferenceRepository
         return (senders, receivers);
     }
 
+    /// <inheritdoc />
+    public int GetConsumerFieldId()
+        => GetPhaseFields(isExpense: true, includeHidden: true)
+            .FirstOrDefault(f => DealParty.IsConsumer(f.Name))?.Id ?? 0;
+
     public IReadOnlyList<PhaseFieldInfo> GetPhaseFields(bool isExpense, bool includeHidden = false)
+        => Memo("phasefields:" + isExpense + ":" + includeHidden, () => GetPhaseFieldsCore(isExpense, includeHidden));
+
+    private IReadOnlyList<PhaseFieldInfo> GetPhaseFieldsCore(bool isExpense, bool includeHidden)
     {
         EnsurePhaseServiceFields();
 
@@ -286,23 +272,6 @@ public sealed partial class AccessReferenceRepository
 
     private const string TblHiddenFields = "Скрытые поля";
 
-    public void EnsureHiddenFieldsTable()
-    {
-        try
-        {
-            var tables = GetTableNames();
-            if (!tables.Any(t => string.Equals(t, TblHiddenFields, StringComparison.OrdinalIgnoreCase)))
-            {
-                ExecuteDdl($"CREATE TABLE {Q(TblHiddenFields)} " +
-                           "([ID] AUTOINCREMENT PRIMARY KEY, [Таблица] TEXT(255), [Поле] TEXT(255))");
-            }
-        }
-        catch
-        {
-            // не удалось создать — видимостью просто нельзя будет управлять; не критично
-        }
-    }
-
     // ==================== Порядок полей (реестр «Порядок полей») ====================
     //
     // Дерево структуры позволяет менять поля местами. У полей фаз/операций порядок хранит
@@ -313,28 +282,14 @@ public sealed partial class AccessReferenceRepository
 
     private const string TblFieldOrder = "Порядок полей";
 
-    public void EnsureFieldOrderTable()
-    {
-        try
-        {
-            var tables = GetTableNames();
-            if (!tables.Any(t => string.Equals(t, TblFieldOrder, StringComparison.OrdinalIgnoreCase)))
-            {
-                ExecuteDdl($"CREATE TABLE {Q(TblFieldOrder)} " +
-                           "([ID] AUTOINCREMENT PRIMARY KEY, [Таблица] TEXT(255), [Поле] TEXT(255), [Порядок] LONG)");
-            }
-        }
-        catch
-        {
-            // не удалось создать — порядок столбцовых полей просто не будет храниться
-        }
-    }
-
     // ⚠️ RenameFieldOrder УДАЛЁН: переименование поля переносит его порядок само
     // (см. SetFieldPositions — оно перезаписывает реестр целиком), и отдельного переноса
     // никто не звал.
 
     public IReadOnlyDictionary<string, int> GetFieldOrder(string table)
+        => Memo("fieldorder:" + (table ?? string.Empty).Trim(), () => GetFieldOrderCore(table));   // в области чтения – раз (09.10.2026)
+
+    private IReadOnlyDictionary<string, int> GetFieldOrderCore(string table)
     {
         var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var t = (table ?? string.Empty).Trim();
@@ -384,7 +339,6 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        EnsureFieldOrderTable();
 
         using (var conn = OpenConnection())
         {
@@ -443,6 +397,10 @@ public sealed partial class AccessReferenceRepository
     }
 
     public System.Collections.Generic.ISet<string> GetHiddenFieldNames()
+        // Копия: набор вызывающие вправе менять, а в памяти области чтения он общий.
+        => new HashSet<string>(Memo("hidden", GetHiddenFieldNamesCore), StringComparer.OrdinalIgnoreCase);
+
+    private System.Collections.Generic.ISet<string> GetHiddenFieldNamesCore()
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
@@ -503,7 +461,6 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        EnsureHiddenFieldsTable();
 
         // Уже в нужном состоянии — ничего не делаем (иначе плодятся дубли строк).
         var already = IsFieldHidden(t, f);
@@ -593,35 +550,27 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    /// <summary>То же внутри уже открытого соединения/транзакции.</summary>
+    /// <summary>
+    /// То же внутри уже открытого соединения/транзакции. СВОЙ — ГРУППА 0 (см. SubjectSide):
+    /// работник, как и чужой, своим не считается — операции с ним идут путями чужого.
+    /// Столбца нет либо пусто — свой (прежнее поведение).
+    /// </summary>
     private bool IsOwnSubjectTx(OleDbConnection conn, OleDbTransaction? tx, int subjectId)
+        => SubjectGroupTx(conn, tx, subjectId) == SubjectSide.OwnTab;
+
+    /// <summary>
+    /// Страховка записи: обмен либо одалживание (<paramref name="swap"/>) между двумя своими – отказ
+    /// (<see cref="SubjectSide.OwnSwapRefusal"/>; окна проверяют то же при нажатии).
+    /// </summary>
+    private void ForbidOwnSwapTx(OleDbConnection conn, OleDbTransaction? tx, int subjectId, int counterpartyId, bool swap)
     {
-        if (subjectId == 0)
+        if (swap && IsOwnSubjectTx(conn, tx, subjectId) && IsOwnSubjectTx(conn, tx, counterpartyId))
         {
-            return true;
-        }
-
-        // СТОЛБЕЦ ПРОВЕРЯЕМ ПОПЫТКОЙ, А НЕ ЗАПРОСОМ СХЕМЫ. Этот метод зовётся ВНУТРИ уже
-        // начатой транзакции, а чтение схемы (GetColumnNames) открывает СВОЁ соединение —
-        // второе соединение к той же базе посреди записи ACE переносит плохо. Нет столбца —
-        // запрос отвалится, и мы разберём это как «деления на половины в базе ещё нет».
-        try
-        {
-            using var cmd = new OleDbCommand(
-                $"SELECT {Q(SubjectSide.Column)} FROM {Q(SubjectSide.Table)} WHERE [ID] = ?", conn, tx);
-            cmd.Parameters.Add("?", OleDbType.Integer).Value = subjectId;
-            var v = cmd.ExecuteScalar();
-
-            // Пусто — субъект заведён до деления на половины: считаем своим.
-            return v is null or DBNull || Convert.ToBoolean(v);
-        }
-        catch
-        {
-            return true;
+            throw new InvalidOperationException(SubjectSide.OwnSwapRefusal);
         }
     }
 
-    public IReadOnlyList<string> GetSubjectNames(bool own)
+    public IReadOnlyList<string> GetSubjectNames(int group)
     {
         var list = new List<string>();
         try
@@ -630,7 +579,7 @@ public sealed partial class AccessReferenceRepository
                 .Any(c => string.Equals(c, SubjectSide.Column, StringComparison.OrdinalIgnoreCase));
 
             const string NameColumn = "Имя";
-            var half = divided ? $"AND {Q(SubjectSide.Column)} = {(own ? "True" : "False")} " : string.Empty;
+            var half = divided ? $"AND {SubjectSide.Where(group)} " : string.Empty;
 
             using var conn = OpenConnection();
             using var cmd = new OleDbCommand(

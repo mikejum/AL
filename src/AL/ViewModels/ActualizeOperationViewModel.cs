@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
+﻿using System.Globalization;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -18,6 +15,7 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed partial class ActualizeOperationViewModel : ObservableObject, IWorkTimeAware
 {
+    private readonly OperationInputFeedback _signFeedback = new();
     /// <summary>Формат отображения даты-времени (как в окне добавления).</summary>
     public const string DateFormat = "dd-MM-yyyy HH:mm";
 
@@ -54,17 +52,19 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     /// часть не больше целого, пропорциональный пересчёт при первой правке, нулевые
     /// ячейки заблокированы. Не тронули числа — объект актуализируется целиком.
     /// </summary>
+    /// <param name="FactNumbers">Числа стороны «Стало» по перечню измерителей (этап 3, 27.09.2026).</param>
     private sealed record Item(
         ActualizationSource Src,
         MergePartRowViewModel Part,
         List<FieldEntry> PlanFields,
         List<FieldEntry> PlanBottom,
         List<FieldEntry> FactFields,
-        FieldEntry? FactQty,
-        FieldEntry? FactMass,
-        FieldEntry? FactSum);
+        IReadOnlyList<FieldEntry?> FactNumbers);
 
     private readonly List<Item> _items = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. MeasureDisplay).</summary>
+    private IReadOnlyList<Measure> _shownMeasures = Measures.All;
     private int _currentIndex;
 
     public ActualizeOperationViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
@@ -77,7 +77,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         _objectIds = objectIds;
 
         // РЕЖИМ — ПОСЛЕДНИЙ, С КОТОРОГО ВЫШЛИ (тест пользователя № 33, 15.09.2026).
-        _isFormMode = AL.Services.UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
+        _isFormMode = objectIds.Count == 1 || AL.Services.UserSettings.Current.GetFormMode(ViewModeKey, fallback: true);
     }
 
     private const string ViewModeKey = "op:actualize";
@@ -96,7 +96,36 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     /// Заголовок окна. Считается по загруженным объектам, а не по выбранным: часть
     /// могла не найтись, да и выбранный объект мог смениться на своих потомков.
     /// </summary>
-    public string HeaderText => "2. Актуализировать плановый приход";
+    public string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : "2. Актуализировать плановый приход";
+
+    public string CommitText => CorrectionOperationId.HasValue ? "Исправить" : "Актуализировать";
+
+    internal int? CorrectionOperationId { get; init; }
+    private (DateTime? Moment, double Work, MergePartInput[] Parts)? _originalCorrection;
+
+    internal void FillCorrection(TemplateSample sample, DateTime moment)
+    {
+        var time = BottomField(FOpTime)!;
+        time.Value = moment.ToString(DateFormat, CultureInfo.CurrentCulture);
+        TemplateReplay.FillProperties(_incomeSide.BottomFields, sample, sample.Main with { FutureOffset = null }, Labour,
+            FOpTime, DateFormat);
+        foreach (var field in _incomeSide.BottomFields.Where(f => f.FieldGroup == "phase" && f.SourceFieldId.HasValue))
+        {
+            field.Value = sample.Main.IncomeValues.GetValueOrDefault(field.SourceFieldId!.Value, string.Empty);
+        }
+
+        var sources = sample.Sources.ToDictionary(s => s.Origin.Id);
+        foreach (var item in _items)
+        {
+            TemplateReplay.SetTaken(item.Part, sources[item.Part.ObjectId].Taken);
+        }
+
+        Labour.TryRead(out var work, out _);
+        _originalCorrection = (time.DateValue, work, _items.Select(i => CorrectionPart(i.Part)).ToArray());
+    }
+
+    private static MergePartInput CorrectionPart(MergePartRowViewModel part)
+        => MergePartInput.Of(part.ObjectId, part.IsWhole, part.Taken);
 
     /// <summary>Положение в списке объектов для панели навигации: «2 / 5».</summary>
     public string RowPosition => _items.Count == 0 ? "0 / 0" : $"{_currentIndex + 1} / {_items.Count}";
@@ -127,6 +156,15 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     [RelayCommand(CanExecute = nameof(CanGoBack))] private void PrevRow() => MoveCurrent(_currentIndex - 1);
     [RelayCommand(CanExecute = nameof(CanGoForward))] private void NextRow() => MoveCurrent(_currentIndex + 1);
     [RelayCommand(CanExecute = nameof(CanGoForward))] private void LastRow() => MoveCurrent(_items.Count - 1);
+
+    internal System.Collections.IList[] RestoreLists => new System.Collections.IList[] { _items };
+
+    internal void RefreshRestoredRows()
+    {
+        SyncTableRows();
+        MoveCurrent(_currentIndex);
+        OnPropertyChanged(nameof(HasManyObjects));
+    }
 
     /// <summary>
     /// Выбросить текущий объект из актуализации — корзина в панели навигации, та же, что в
@@ -267,7 +305,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Ошибка при считывании информации.\n{ex.Message}");
+            _dialog.ShowError($"Ошибка при считывании информации. {ex.Message}");
             return false;
         }
 
@@ -277,6 +315,17 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             return false;
         }
 
+        // О, Д, П – по правилу показа: включены либо есть у актуализируемых (MeasureDisplay).
+        _shownMeasures = MeasureDisplay.Shown(sources.Select(s => s.Amounts));
+        // Новый интерфейс величин (05.10.2026): поля – все форматы, показ – «Число» и «Ед.» (AttachUnits).
+        var unitInput = NumberUnitPreview.Enabled;
+        if (unitInput)
+        {
+            _shownMeasures = Measures.All;
+            UnitShow.Refresh();
+        }
+
+        _places = null;   // места – заново при каждом чтении окна
         _items.Clear();
         foreach (var src in sources)
         {
@@ -291,18 +340,20 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
 
             Item item = null!;
             var part = new MergePartRowViewModel(
-                src.ObjectId, src.Name, src.Quantity, src.Mass, src.Sum,
+                src.ObjectId, src.Name, src.Amounts,
                 onChanged: () => SyncFactNumbers(item),
                 onInvalid: (field, revert, message) => ShowInvalid(item, field, revert, message), currencyNames: CurrencyNames);
 
             // Составной плановый объект при изъятии части не режется (решение пользователя,
             // 11.09.2026): часть — только по количеству, иначе это авто-разрезание, теряющее структуру.
             part.SetFlags(src.Composite, src.Complex);
+            part.Actualizing = true;
+            part.ValidNumber = _signFeedback.Reset;
             part.ForbidCutIfComposite();
 
-            var factFields = BuildObjectFields(src, 0, null);
+            var factFields = BuildObjectFields(src, 0, null, _shownMeasures);
 
-            var planFields = BuildObjectFields(src, planStatus, part);
+            var planFields = BuildObjectFields(src, planStatus, part, _shownMeasures);
 
             item = new Item(
                 src,
@@ -310,9 +361,12 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
                 planFields,
                 BuildBottomFields(src, isIncome: false),
                 factFields,
-                factFields.FirstOrDefault(f => f.Name == "Количество"),
-                factFields.FirstOrDefault(f => f.Name == "Масса"),
-                factFields.FirstOrDefault(f => f.Name == "Номинал"));
+                Measures.All.Select(m => factFields.FirstOrDefault(f => f.Name == m.Field)).ToList());
+
+            if (unitInput)
+            {
+                AttachUnits(item);
+            }
 
             _items.Add(item);
         }
@@ -328,8 +382,12 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
 
         // Нижняя таблица стороны «Стало» одна на всю операцию: время, комментарий и
         // свойства пишутся к операции, а не к каждому объекту.
+        // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на создаваемые фактические
+        // объекты, поровну.
+        var incomeBottom = BuildBottomFields(first.Src, isIncome: true);
+        Labour.AddTo(incomeBottom, 10);
         _incomeSide = new ActualizeSideViewModel(
-            "Станет", isEditable: true, first.FactFields, BuildBottomFields(first.Src, isIncome: true));
+            "Станет", isEditable: true, first.FactFields, incomeBottom);
 
         Sides = new[] { _planSide, _incomeSide };
 
@@ -358,7 +416,8 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         {
             // «ПО ПЛАНУ» — вложенный труд планового объекта, «ПО ФАКТУ» — знак вопроса
             // (сколько его окажется, решает сама запись операции; см. BuildObjectFields).
-            WorkRow.Toggle(item.PlanFields, show, AL.Data.WorkTimeRule.EditText(item.Src.WorkTime));
+            var labor = _repo.GetLabors(new[] { item.Src.ObjectId }).GetValueOrDefault(item.Src.ObjectId);   // Пв и Ов вместо Труда (18.10.2026)
+            WorkRow.Toggle(item.PlanFields, show, AL.Data.WorkTimeRule.EditText(labor.Consumed), AL.Data.WorkTimeRule.EditText(labor.Spent));
             WorkRow.Toggle(item.FactFields, show, AL.Data.WorkTimeRule.Unknown);
         }
 
@@ -380,8 +439,28 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     /// (<see cref="ComplectRow.PlannedCode"/>): 0 — фактический, 1/2 — обязательство в
     /// срок/просроченное, 3/4 — плановый не обязательство в срок/просроченный.
     /// </summary>
-    private static List<FieldEntry> BuildObjectFields(ActualizationSource src, int plannedStatus,
-        MergePartRowViewModel? part)
+    private IReadOnlyDictionary<int, string>? _places;
+
+    /// <summary>Строка «Место хранения» объекта (пусто – основное место); места читаются раз на окно. null – прочитать не удалось.</summary>
+    private FieldEntry? PlaceOf(int objectId)
+    {
+        try
+        {
+            _places ??= _repo.GetObjectPlaces(_objectIds.ToList());
+            var place = AL.Data.ObjectStorage.Norm(_places.TryGetValue(objectId, out var p) ? p : null);
+            return new FieldEntry
+            {
+                Name = _repo.StorageColumn, Value = place.Length > 0 ? place : _repo.MainStorageName, IsReadOnly = true, IsObjectLevel = true,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private List<FieldEntry> BuildObjectFields(ActualizationSource src, int plannedStatus,
+        MergePartRowViewModel? part, IReadOnlyList<Measure> shown)
     {
         // Порядок значков: Тип, Сч, Вщ, Пл — как в списках объектов. Все четыре —
         // только просмотр. Свойства справочника (Название, Сорт, Артикул…) тоже не правятся:
@@ -395,7 +474,8 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             new FieldEntry
             {
                 Name = "Фт", IconKind = "ObjectType", IsReadOnly = true,
-                IconValue = (src.Quantity ?? 0) != 0 ? 0 : ((src.Mass ?? 0d) != 0d ? 1 : ((src.Sum ?? 0m) != 0m ? 2 : 0))
+                // Измеритель — первый ненулевой показатель в порядке перечня (этап 3, 27.09.2026).
+                IconValue = (src.Amounts.FirstNonZero() ?? Measures.Qty).Code
             },
             new FieldEntry { Name = "Сч", IconKind = "Composite", IconValue = src.Composite, IsReadOnly = true },
             new FieldEntry { Name = "Вщ", IconKind = "Complex", IconValue = src.Complex, IsReadOnly = true },
@@ -408,6 +488,9 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             },
         };
 
+        list.Add(plannedStatus == 0 ? new FieldEntry { Name = "Контрагент", IsReadOnly = true, IsObjectLevel = true }
+            : ObjectCounterpartyField.Read(_repo, src.ObjectId));
+
         // Резервирование выключено в «Параметрах системы» – строки «Рз» нет (17.09.2026).
         if (!CurrentObjectsViewModel.ReserveEnabled)
         {
@@ -415,12 +498,12 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         }
 
         // СЛУЖЕБНЫЕ ПОЛЯ СПРАВОЧНИКА В ОПЕРАЦИЯХ НЕ ПОКАЗЫВАЮТСЯ — ни «Цена», ни коэффициенты
-        // перевода «К→М»/«М→К» (см. PriceCatalog: правило общее, и «Добавить» его соблюдает
+        // перевода «К↔М» и прочие (см. PriceCatalog: правило общее, и «Добавить» его соблюдает
         // через ObjectCatalogFields.PropertyColumns). Задают и правят их только в самом
         // справочнике объектов; операция ими не распоряжается, и место им не здесь.
         foreach (var kv in src.CatalogFields)
         {
-            if (AL.Data.PriceCatalog.IsService(kv.Key))
+            if (AL.Data.PriceCatalog.IsHiddenInOperations(kv.Key))
             {
                 continue;
             }
@@ -428,18 +511,21 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             list.Add(new FieldEntry { Name = kv.Key, Value = kv.Value, IsReadOnly = true });
         }
 
-        if (part is not null)
+        // МЕСТО ХРАНЕНИЯ – после «Названия», как в прочих окнах действий (решение пользователя, 21.10.2026; прежде здесь его не было).
+        // Только просмотр: фактический объект наследует место планового (общий шаг фиксации, ResolvePlacesTx).
+        if (PlaceOf(src.ObjectId) is { } place)
         {
-            // Те же поля, что и в «Было» остальных операций: с проверкой и пересчётом.
-            list.Add(part.QtyField);
-            list.Add(part.MassField);
-            list.Add(part.SumField);
+            var at = list.FindIndex(f => f.Name == "Название");
+            list.Insert(at < 0 ? list.Count : at + 1, place);
         }
-        else
+
+        // Числа — по перечню измерителей (этап 3, 27.09.2026): К, М, Н, О, Д, П.
+        foreach (var m in shown)
         {
-            list.Add(new FieldEntry { Name = "Количество", Value = NumberText(src.Quantity), IsReadOnly = true });
-            list.Add(new FieldEntry { Name = "Масса", Value = NumberText(src.Mass), IsReadOnly = true });
-            list.Add(new FieldEntry { Name = "Номинал", Value = NumberText(src.Sum), IsReadOnly = true });
+            list.Add(part is not null
+                // Те же поля, что и в «Было» остальных операций: с проверкой и пересчётом.
+                ? part.FieldOf(m)
+                : new FieldEntry { Name = m.Field, Value = NumberText(m, src.Amounts[m]), IsReadOnly = true });
         }
 
         // РАБОЧЕЕ ВРЕМЯ — СПРАВОЧНО, при включённом показе.
@@ -450,12 +536,18 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         // мигу заполнения окна этого не знает никто. Пустая ячейка означала бы НОЛЬ — неправду.
         if (AL.Services.UserSettings.Current.ShowWorkTime)
         {
+            // Пв и Ов вместо Труда (решение пользователя, 16.10.2026: Труд – расчётный).
+            var labor = part is not null ? _repo.GetLabors(new[] { src.ObjectId }).GetValueOrDefault(src.ObjectId) : (AL.Data.Labor?)null;
             list.Add(new FieldEntry
             {
-                Name = AL.Data.WorkTimeRule.Column,
-                Value = part is not null
-                    ? AL.Data.WorkTimeRule.EditText(src.WorkTime)
-                    : AL.Data.WorkTimeRule.Unknown,
+                Name = AL.Data.Labor.ConsumedShort,
+                Value = labor is { } lc ? AL.Data.WorkTimeRule.EditText(lc.Consumed) : AL.Data.WorkTimeRule.Unknown,
+                IsReadOnly = true
+            });
+            list.Add(new FieldEntry
+            {
+                Name = AL.Data.Labor.SpentShort,
+                Value = labor is { } ls ? AL.Data.WorkTimeRule.EditText(ls.Spent) : AL.Data.WorkTimeRule.Unknown,
                 IsReadOnly = true
             });
         }
@@ -484,7 +576,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         // это историческая дата планового объекта — её трогать нельзя.
         var regField = new FieldEntry { Name = FRegTime, Value = regTime , IsReadOnly = true };
         list.Add(isIncome ? RegistrationClock.Track(regField) : regField);
-        list.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = opTime });
+        list.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = opTime, AllowsFutureMoment = () => false });
         // На стороне «Было» — комментарий операции, которой объект был запланирован
         // (справочно). На стороне «Стало» чужой текст вроде «[Объект добавлен]» не годится:
         // берём УМОЛЧАНИЕ актуализации («Настройка → Умолчания», 10 · Комментарий), а если
@@ -510,6 +602,23 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             }
 
             list.Add(new FieldEntry { Name = of.Name, Value = val, SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
+        }
+
+        // СВОЙСТВА РАСХОДА (решение пользователя, 20.10.2026): в актуализации выбывает план – фаза расхода есть, и её свойства
+        // вписываются на стороне «Станет» (умолчания актуализации). «Было» – история плана, у неё расхода не было.
+        if (isIncome)
+        {
+            foreach (var pf in _repo.GetPhaseFields(isExpense: true))
+            {
+                list.Add(new FieldEntry
+                {
+                    Name = AL.Data.PhaseFieldRule.Named(pf.Name, true),
+                    Value = OperationDefaults.For(10, pf.Name),
+                    SourceFieldId = pf.Id,
+                    FieldGroup = "phaseExpense",
+                    Suggestions = _repo.GetFieldSuggestions(pf.Name, true)
+                });
+            }
         }
 
         foreach (var pf in _repo.GetPhaseFields(isExpense: false))
@@ -541,7 +650,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     // (ActiveSide) и нужный объект (MoveCurrent), а поле называет окну.
 
     /// <summary>Показать сообщение и попросить курсор в неладное поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы стороны «Станет» по имени (null — нет такого).</summary>
     private FieldEntry? BottomField(string name) => _incomeSide.BottomFields
@@ -549,14 +658,20 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
 
     /// <summary>Первое правимое число части (актуализируемая часть объекта на стороне «Было»).</summary>
     private static FieldEntry? NumberField(MergePartRowViewModel part)
-        => new[] { part.QtyField, part.MassField, part.SumField }.FirstOrDefault(f => !f.IsReadOnly);
+        => Measures.All.Select(part.FieldOf).FirstOrDefault(f => !f.IsReadOnly);
 
     /// <summary>
     /// Проверить введённое и выполнить актуализацию по данным ярлыка «По приходу».
     /// Возвращает true при успехе (окно можно закрыть).
     /// </summary>
+    /// <summary>«Работа выполнена» – на создаваемые фактические объекты (решение пользователя, 18.10.2026).</summary>
+    public LabourField Labour { get; } = new();
+
     public bool TryCommit()
     {
+        if (!_signFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, _items.SelectMany(item => item.FactFields), _sides.SelectMany(side => side.BottomFields))) return false;
+        using var tool = Labour.UseTool();
         string Get(string n) => BottomField(n)?.Value ?? string.Empty;
 
         var now = AppClock.Now;
@@ -578,30 +693,11 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             return Fail("Момент регистрации не может быть позже текущего момента.", BottomField(FRegTime));
         }
 
-        // ГРАНИЦА ПРОВЕРЯЕТСЯ ПО КАЖДОМУ ОБЪЕКТУ. Актуализировать объект раньше, чем он был
-        // зарегистрирован как будущий, нельзя, а моментов у операции один на всех — значит,
-        // подходит он только тогда, когда не раньше НИ ОДНОЙ из регистраций. Объектов может
-        // быть несколько, и сказать «раньше регистрации планового объекта» без имени — значит
-        // не сказать ничего: показываем тот объект, из-за которого отказ (сравнение с точностью
-        // до минуты — поля даты-времени в минутах).
-        for (var i = 0; i < _items.Count; i++)
+        if (!OperationTimeRule.ValidateRegistration(_repo, _items.Select(i => i.Src.ObjectId).ToArray(),
+                regDate, _dialog, BottomField(FRegTime)))
         {
-            var src = _items[i].Src;
-            var lower = src.RegistrationDate.AddTicks(-(src.RegistrationDate.Ticks % TimeSpan.TicksPerMinute));
-            if (regDate >= lower)
-            {
-                continue;
-            }
-
-            MoveCurrent(i); // показать объект, из-за которого отказ
             ActiveSide = _incomeSide;
-            var when = src.RegistrationDate.ToString(DateFormat, CultureInfo.CurrentCulture);
-            return Fail(_items.Count > 1
-                ? $"Момент регистрации не может быть раньше момента регистрации планового объекта "
-                    + $"«{src.Name}» ({when}) – объект {i + 1} из {_items.Count}. "
-                    + "Либо сдвиньте момент, либо выбросьте этот объект из операции."
-                : $"Момент регистрации не может быть раньше момента регистрации планового объекта ({when}).",
-                BottomField(FRegTime));
+            return false;
         }
 
         if (!TryParseDate(opStr, out var opTime))
@@ -623,10 +719,21 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             .Select(f => new PhaseValueData(f.SourceFieldId!.Value, f.Value.Trim()))
             .ToList();
 
+        var expenseValues = _incomeSide.BottomFields
+            .Where(f => f.FieldGroup == "phaseExpense" && f.SourceFieldId is int && !string.IsNullOrWhiteSpace(f.Value))
+            .Select(f => new PhaseValueData(f.SourceFieldId!.Value, f.Value.Trim()))
+            .ToList();
+
         var operationValues = _incomeSide.BottomFields
             .Where(f => f.FieldGroup == "operation" && f.SourceFieldId is int && !string.IsNullOrWhiteSpace(f.Value))
             .Select(f => new PhaseValueData(f.SourceFieldId!.Value, f.Value.Trim()))
             .ToList();
+
+        if (!Labour.TryRead(out var addedWork, out var workError))
+        {
+            ActiveSide = _incomeSide;
+            return Fail(workError ?? "Ошибочное значение трудового времени.", Labour.Field);
+        }
 
         // Если числа в «Было» не трогали — объект актуализируется целиком; иначе
         // репозиторий сначала отделит указанную часть, а остаток оставит плановым.
@@ -644,17 +751,29 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
                     NumberField(part));
             }
 
-            parts.Add(new MergePartInput(part.ObjectId, part.IsWhole,
-                part.TakenQty, part.TakenMass, part.TakenSum, NewName: null));
+            // Взятая часть — по всем измерителям (этап 3, 27.09.2026).
+            parts.Add(CorrectionPart(part));
         }
 
         try
         {
+            if (CorrectionOperationId is int original && _originalCorrection is { } initial
+                && initial.Moment == opTime && initial.Work == addedWork && initial.Parts.SequenceEqual(parts))
+            {
+                return LatestOperationEdit.TrySaveText(_repo, _dialog, original, comment, _incomeSide.BottomFields,
+                    group => group switch
+                    {
+                        "phaseExpense" => expenseValues,
+                        "phase" => phaseValues,
+                        _ => operationValues
+                    }, _appState.CurrentSubjectId, incomeGroup: "phase");
+            }
+
             // Инициатор нужен, чтобы отличить свою операцию от записи в чужой учёт:
             // актуализируемый объект мог уйти к другому субъекту.
             var result = _repo.ActualizeObjectsEdited(parts, regDate, opTime,
                 comment.Length == 0 ? null : comment, phaseValues, operationValues,
-                _appState.CurrentSubjectId ?? 0);
+                _appState.CurrentSubjectId ?? 0, addedWork, expenseValues, CorrectionOperationId);
 
             if (result.PairMissing)
             {
@@ -667,12 +786,32 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось актуализировать объекты.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось актуализировать объекты. {ex.Message}");
             return false;
         }
     }
 
     /// <summary>Перенести взятые значения в ярлык «Стало»: актуализируется именно эта часть.</summary>
+    /// <summary>
+    /// НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (решение пользователя, 05.10.2026): в показанных полях обеих сторон вместо полей измерителей –
+    /// «Число» и «Ед.»: «Было» – посредник части (правка – какую часть актуализировать), «Станет» – показ. Поля
+    /// измерителей остаются данными окна (Part, FactNumbers).
+    /// </summary>
+    private static void AttachUnits(Item item)
+    {
+        if (item.Part.AttachDefaultUnit())
+        {
+            var at = item.PlanFields.FindIndex(f => Measures.All.Any(m => ReferenceEquals(f, item.Part.FieldOf(m))));
+            item.PlanFields.RemoveAll(f => Measures.All.Any(m => ReferenceEquals(f, item.Part.FieldOf(m))));
+            at = at < 0 ? item.PlanFields.Count : at;
+            item.PlanFields.Insert(at, item.Part.UnitNumberField!);
+            item.PlanFields.Insert(at + 1, item.Part.UnitField!);
+        }
+
+        var own = item.Part.ObjectMeasure;
+        UnitProxy.Attach(item.Src.Name, own, m => item.FactNumbers[m.Code] ?? new FieldEntry { Name = m.Field }, item.FactFields);
+    }
+
     private static void SyncFactNumbers(Item item)
     {
         if (item is null)
@@ -680,9 +819,13 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             return;
         }
 
-        if (item.FactQty is not null) item.FactQty.Value = item.Part.QtyField.Value;
-        if (item.FactMass is not null) item.FactMass.Value = item.Part.MassField.Value;
-        if (item.FactSum is not null) item.FactSum.Value = item.Part.SumField.Value;
+        foreach (var m in Measures.All)
+        {
+            if (m.Code < item.FactNumbers.Count && item.FactNumbers[m.Code] is { } fact)
+            {
+                fact.Value = item.Part.FieldOf(m).Value;
+            }
+        }
     }
 
     /// <summary>
@@ -693,29 +836,20 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
     /// </summary>
     private void ShowInvalid(Item item, FieldEntry field, Action revert, string message)
     {
-        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
-        {
-            revert();
-            SyncFactNumbers(item);
-            _dialog.ShowMessage(message);
-            FieldFocus.Request(field);
-        }), System.Windows.Threading.DispatcherPriority.Background);
+        _signFeedback.RejectLater(_dialog, field, message);
     }
 
-    private static string NumberText(object? v)
+    /// <summary>Показ величины (пусто/ноль — пусто): целое — как есть, дробное — как число базы.</summary>
+    private static string NumberText(Measure m, decimal? v)
     {
-        if (v is null)
+        if (v is null || v.Value == 0m)
         {
             return string.Empty;
         }
 
-        return v switch
-        {
-            double d => d == 0 ? string.Empty : d.ToString(CultureInfo.CurrentCulture),
-            decimal m => m == 0 ? string.Empty : m.ToString(CultureInfo.CurrentCulture),
-            int i => i == 0 ? string.Empty : i.ToString(CultureInfo.CurrentCulture),
-            _ => v.ToString() ?? string.Empty
-        };
+        return m.IsInteger
+            ? decimal.ToInt32(m.Round(v.Value)).ToString(CultureInfo.CurrentCulture)
+            : v.Value.ToString(CultureInfo.CurrentCulture);
     }
 
     private static bool TryParseDate(string? s, out DateTime value)

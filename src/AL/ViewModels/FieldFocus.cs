@@ -1,4 +1,3 @@
-using System;
 using AL.Services;
 
 namespace AL.ViewModels;
@@ -26,7 +25,7 @@ namespace AL.ViewModels;
 public static class FieldFocus
 {
     /// <summary>Что показать: поле либо строка со столбцом (см. FieldFocus).</summary>
-    public sealed record Target(FieldEntry? Field, object? Row, string? Column);
+    public sealed record Target(FieldEntry? Field, object? Row, string? Column, bool Flash = false, bool Error = false);
 
     /// <summary>Просьба окну поставить курсор. Слушает главное окно программы.</summary>
     public static event Action<Target>? Requested;
@@ -43,9 +42,25 @@ public static class FieldFocus
     /// <summary>Исполнитель отчитался: просьбы больше нет.</summary>
     public static void Done() => Pending = false;
 
+    /// <summary>
+    /// ПОКАЗАННОЕ ВМЕСТО СКРЫТОГО (новый интерфейс величин, 05.10.2026): поля измерителей скрыты за «Числом» – просьба о
+    /// скрытом поле ставит курсор в «Число». Ссылки слабые: поле живёт, пока живо окно.
+    /// </summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<FieldEntry, FieldEntry> Aliases = new();
+
+    /// <summary>Курсор, просимый для hidden, ставить в shown.</summary>
+    public static void Alias(FieldEntry hidden, FieldEntry shown) => Aliases.AddOrUpdate(hidden, shown);
+    internal static FieldEntry VisibleField(FieldEntry field)
+        => Aliases.TryGetValue(field, out var shown) ? shown : field;
+
     /// <summary>Курсор в это поле (форма либо ячейка строки-IFieldRow).</summary>
     public static void Request(FieldEntry? field)
     {
+        if (field is not null && Aliases.TryGetValue(field, out var shown))
+        {
+            field = shown;
+        }
+
         if (field is not null)
         {
             Pending = Requested is not null;
@@ -53,13 +68,21 @@ public static class FieldFocus
         }
     }
 
-    /// <summary>Курсор в ячейку строки: столбец — по заголовку, как видит пользователь (null — первый правимый).</summary>
-    public static void Request(object? row, string? column)
+    /// <summary>
+    /// Курсор в поле и мигнуть им зелёным – без сообщения (окно «Переместить» после перетаскивания на ярлык при «Принудительном
+    /// расчёте себестоимости»: впишите «Работу выполнена»; решение пользователя, 11.10.2026).
+    /// </summary>
+    public static void RequestWithFlash(FieldEntry? field, bool error = false)
     {
-        if (row is not null)
+        if (field is not null && Aliases.TryGetValue(field, out var shown))
+        {
+            field = shown;
+        }
+
+        if (field is not null)
         {
             Pending = Requested is not null;
-            Requested?.Invoke(new Target(null, row, column));
+            Requested?.Invoke(new Target(field, null, null, Flash: true, Error: error));
         }
     }
 
@@ -70,15 +93,8 @@ public static class FieldFocus
     public static bool Fail(IDialogService dialog, string message, FieldEntry? field)
     {
         dialog.ShowMessage(message);
-        Request(field);
-        return false;
-    }
-
-    /// <summary>То же для строки таблицы со столбцом.</summary>
-    public static bool Fail(IDialogService dialog, string message, object? row, string? column)
-    {
-        dialog.ShowMessage(message);
-        Request(row, column);
+        RequestWithFlash(field, error: true);
+        AL.Views.UiFlash.Error();
         return false;
     }
 }

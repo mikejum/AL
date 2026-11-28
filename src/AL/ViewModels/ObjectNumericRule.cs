@@ -1,6 +1,5 @@
-using System;
 using System.Globalization;
-using System.Linq;
+using AL.Data;
 
 namespace AL.ViewModels;
 
@@ -34,8 +33,8 @@ public static class ObjectNumericRule
     /// СООБЩЕНИЕ О НЕДОПУСТИМОМ ФОРМАТЕ ЧИСЛА (тесты пользователя № 16–17, 14.09.2026): одно на
     /// все окна действий. <paramref name="fieldName"/> — имя поля без кавычек.
     /// </summary>
-    public static string FormatMessage(string fieldName)
-        => $"«{fieldName}»: недопустимый формат для числового поля.";
+    public static string FormatMessage(string fieldName, string? value = null)
+        => NumericField.InvalidFormatMessage;
 
     /// <summary>
     /// Первое «испорченное» (не число) поле среди данных; null — все в порядке. Запертые поля не
@@ -44,48 +43,69 @@ public static class ObjectNumericRule
     public static FieldEntry? FirstBad(params FieldEntry?[] fields)
         => fields.FirstOrDefault(f => f is { IsReadOnly: false } && IsBad(f.Value));
 
-    /// <summary>Первое «испорченное» поле: 0 — количество, 1 — масса, 2 — номинал, -1 — нет.</summary>
-    public static int BadField(string? qty, string? mass, string? nominal)
-        => IsBad(qty) ? 0 : IsBad(mass) ? 1 : IsBad(nominal) ? 2 : -1;
+    /// <summary>Первое «испорченное» поле по перечню измерителей (значения в порядке <see cref="Measures.All"/>); null — нет.</summary>
+    public static Measure? BadMeasure(IReadOnlyList<string?> values)
+        => Measures.All.FirstOrDefault(m => IsBad(At(values, m)));
 
-    /// <summary>
-    /// Проверить набор из трёх строковых значений «как ввёл пользователь». Возвращает текст
-    /// ошибки для показа либо <c>null</c>, если всё верно. <paramref name="suffix"/> —
-    /// необязательное уточнение в конце сообщения, например «(вкладка 2)».
-    /// </summary>
-    public static string? Validate(string? qty, string? mass, string? nominal, string suffix = "")
+    private static string? At(IReadOnlyList<string?> values, Measure m) => m.Code < values.Count ? values[m.Code] : null;
+
+    /// <summary>То же по перечню измерителей: значения в порядке <see cref="Measures.All"/>.</summary>
+    public static string? Validate(IReadOnlyList<string?> values, string suffix = "")
     {
         var tail = string.IsNullOrEmpty(suffix) ? "." : $" {suffix}.";
 
         // Непустое, но некорректное значение — ошибка (иначе оно молча отбрасывалось бы, а
         // второе поле записывалось). Проверяем ДО подсчёта «сколько полей задано».
-        var bad = BadField(qty, mass, nominal);
-        if (bad >= 0)
+        if (BadMeasure(values) is { } bad)
         {
-            var name = bad switch { 0 => "«Количество»", 1 => "«Масса»", _ => "«Номинал»" };
-            return $"{name}: введите число или оставьте поле пустым" + tail;
+            return TryNum(At(values, bad), out _)
+                ? NumericField.NonNegativeMessage
+                : NumericField.InvalidFormatMessage;
         }
 
-        var count = (IsSet(qty) ? 1 : 0) + (IsSet(mass) ? 1 : 0) + (IsSet(nominal) ? 1 : 0);
+        var set = Measures.All.Where(m => IsSet(At(values, m))).ToList();
 
-        if (count == 0)
+        if (set.Count == 0)
         {
-            return "Укажите одно числовое поле со значением больше нуля: количество, массу или номинал" + tail;
+            return NumericField.GreaterThanZeroMessage;
         }
 
-        if (count > 1)
+        if (set.Count > 1)
         {
-            return "Заполняйте только одно числовое поле: количество, массу или номинал" + tail;
+            return $"Заполняйте только одно числовое поле: {FieldListAccusative()}" + tail;
         }
 
-        // Ровно одно поле > 0 — для количества дополнительно требуем целое.
-        if (IsSet(qty) && !IsInteger(qty!))
+        // Ровно одно поле > 0 — для целочисленного (количество) дополнительно требуем целое.
+        if (set[0].IsInteger && !IsInteger(At(values, set[0])!))
         {
-            return "«Количество» должно быть целым числом больше нуля" + tail;
+            return NumericField.PositiveIntegerMessage;
         }
 
         return null;
     }
+
+    /// <summary>
+    /// Перечень полей в винительном падеже для сообщений: «количество, массу или номинал». Слова
+    /// склоняются здесь: у перечня измерителей падежей нет.
+    /// </summary>
+    public static string FieldListAccusative()
+    {
+        var words = Measures.All.Select(m => Accusative(m.Field)).ToList();
+        return words.Count <= 1
+            ? string.Join(string.Empty, words)
+            : string.Join(", ", words.Take(words.Count - 1)) + " или " + words[^1];
+    }
+
+    private static string Accusative(string field) => field switch
+    {
+        "Количество" => "количество",
+        "Масса" => "массу",
+        "Номинал" => "номинал",
+        "Объём" => "объём",
+        "Длина" => "длину",
+        "Площадь" => "площадь",
+        _ => field.ToLowerInvariant()
+    };
 
     /// <summary>
     /// ВАЛЮТА УЧИТЫВАЕТСЯ ТОЛЬКО НОМИНАЛОМ. Объект, помеченный в допсправочнике «Валюта»,
@@ -148,15 +168,18 @@ public static class ObjectNumericRule
     }
 
     /// <summary>
-    /// ДЕНЕЖНАЯ ЛИ СТРОКА — по числовым полям, как они показаны в окне. От <see cref="SetField"/>
-    /// отличается двумя вещами, и обе нужны именно для правила валюты:
-    ///   • ЗНАК НЕ ВАЖЕН: плановое выбытие записывается минусом, но деньгами быть не перестаёт,
-    ///     а <see cref="IsSet"/> считает заданным только значение больше нуля;
-    ///   • РАЗБОР ТЕРПИТ РАЗДЕЛИТЕЛИ ГРУПП: окна показывают номинал форматом «N2» («1 000,00»),
-    ///     и «сырой» разбор на таком значении спотыкается.
+    /// ДЕНЕЖНЫЙ ЛИ ОБЪЕКТ ПО ВЕЛИЧИНАМ: номинал не ноль (знак не важен – у обязательства он минус), все
+    /// натуральные показатели пусты – по ВСЕМУ перечню (этап 6 «новых измерителей», 02.10.2026: прежде
+    /// в окнах сверяли только количество и массу, и объект объёма с номиналом сходил за денежный).
     /// </summary>
-    public static bool IsMoneyRow(string? qty, string? mass, string? nominal)
-        => NumOrZero(nominal) != 0d && NumOrZero(qty) == 0d && NumOrZero(mass) == 0d;
+    public static bool IsMoneyAmounts(Amounts a)
+        => a.Value(Measures.Sum) != 0m
+           && Measures.All.Where(m => !m.IsMoney).All(m => Math.Abs(a.Value(m)) < 0.000000001m);
+
+    /// <summary>Денежная ли строка по перечню измерителей: номинал не ноль, прочие показатели нули.</summary>
+    public static bool IsMoneyRow(IReadOnlyList<string?> values)
+        => NumOrZero(At(values, Measures.Sum)) != 0d
+           && Measures.All.Where(m => !m.IsMoney).All(m => NumOrZero(At(values, m)) == 0d);
 
     /// <summary>Число из показанного значения; не число — ноль. Пробелы и разделители групп
     /// (в том числе неразрывные) убираются, разделитель дробной части — любой.</summary>
@@ -188,9 +211,9 @@ public static class ObjectNumericRule
             ? v : 0d;
     }
 
-    /// <summary>Какое числовое поле задаёт тип: 0 — количество, 1 — масса, 2 — номинал, -1 — ни одно.</summary>
-    public static int SetField(string? qty, string? mass, string? nominal)
-        => IsSet(qty) ? 0 : IsSet(mass) ? 1 : IsSet(nominal) ? 2 : -1;
+    /// <summary>Измеритель, заданный значениями (первый больше нуля в порядке перечня); null — ни один.</summary>
+    public static Measure? SetMeasure(IReadOnlyList<string?> values)
+        => Measures.All.FirstOrDefault(m => IsSet(At(values, m)));
 
     private static bool IsInteger(string s)
         => TryNum(s, out var v) && Math.Abs(v - Math.Round(v)) <= 1e-9;

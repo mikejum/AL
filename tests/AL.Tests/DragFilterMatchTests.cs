@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -22,7 +19,7 @@ namespace AL.Tests;
 /// можно — загружается операция, которой объект создан.
 ///
 /// Решение о приёме принимает MainWindow.DropTarget, а правила ему дают свойства самого окна
-/// (AcceptsDrop, AcceptsRow, OpensObjectViewer, MaxChosen) — они здесь и проверяются: строка берётся
+/// (AcceptsDrop, AcceptsRow, MaxChosen) — они здесь и проверяются: строка берётся
 /// из списка «Все объекты», ровно так её и тащат.
 /// </summary>
 public sealed class DragFilterMatchTests : IDisposable
@@ -87,10 +84,6 @@ public sealed class DragFilterMatchTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -190,11 +183,6 @@ public sealed class DragFilterMatchTests : IDisposable
         "12. Обменять" => new ExchangeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "13. Одолжить" => new LendObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "14. Удалить" => new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "15. Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Составные части" => new ComplectObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Вещественный состав" => new MaterialObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "История объекта" => new ObjectHistoryViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Поставщики объекта" => new SupplierObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         _ => throw new ArgumentOutOfRangeException(nameof(name))
     };
 
@@ -202,8 +190,7 @@ public sealed class DragFilterMatchTests : IDisposable
     {
         "2. Собрать", "3. Разрезать", "4. Разделить", "5. Разобрать", "6. Сплавить",
         "8. Разложить", "9. Изменить", "10. Актуализировать", "11. Передать", "12. Обменять",
-        "13. Одолжить", "14. Удалить", "15. Рабочее время",
-        "Составные части", "Вещественный состав", "История объекта", "Поставщики объекта"
+        "13. Одолжить", "14. Удалить"
     }.Select(w => new object[] { w });
 
     /// <summary>Ключи объектов, которые окно ПОКАЗЫВАЕТ (его собственный отбор).</summary>
@@ -236,7 +223,7 @@ public sealed class DragFilterMatchTests : IDisposable
         => vm.AcceptsDrop
            && (vm.MaxChosen <= 0 || vm.MaxChosen >= 1)
            && vm.AcceptsRow(row)
-           && (vm.OpensObjectViewer || !departed);
+           && !departed;
 
     /// <summary>Строка выбывшего объекта (столбец «Дата выбытия» есть в «Все объекты»).</summary>
     private static bool IsDeparted(DataRowView row)
@@ -251,7 +238,7 @@ public sealed class DragFilterMatchTests : IDisposable
         var probes = BuildProbes();
 
         // Строки берём из «Все объекты» — именно оттуда объект и тащат (там есть и выбывшие).
-        var all = new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+        var all = ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell);
         all.Activate();
         Assert.NotNull(all.View);
         var rows = all.View!.Cast<DataRowView>()
@@ -259,8 +246,6 @@ public sealed class DragFilterMatchTests : IDisposable
             .ToDictionary(r => Convert.ToInt32(r["ID"]));
 
         var vm = Window(window);
-        Assert.True(vm.AcceptsDroppedObjects,
-            $"«{window}»: экран не помечен приёмником объектов — ободка не будет вовсе");
 
         var shown = Shown(vm);
         var failures = new List<string>();
@@ -273,7 +258,7 @@ public sealed class DragFilterMatchTests : IDisposable
 
             // Смотровые экраны («История объекта», «Составные части», «Вещественный состав»,
             // «Поставщики») открываются и по ВЫБЫВШЕМУ объекту, которого в их списке нет.
-            var expected = shown.Contains(id) || (vm.OpensObjectViewer && departed && vm.AcceptsRow(row));
+            var expected = shown.Contains(id);
             var accepted = DragAccepted(vm, row, departed);
 
             _out.WriteLine($"«{window}» ← {label}: в списке={shown.Contains(id)}, принимается={accepted}");
@@ -294,7 +279,7 @@ public sealed class DragFilterMatchTests : IDisposable
     public void Тест40в_простые_списки_объектов_не_принимают()
     {
         var probes = BuildProbes();
-        var all = new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+        var all = ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell);
         all.Activate();
         var row = all.View!.Cast<DataRowView>()
             .First(r => Convert.ToInt32(r["ID"]) == probes["штучный (5 шт.)"]);
@@ -302,52 +287,16 @@ public sealed class DragFilterMatchTests : IDisposable
         foreach (var vm in new CurrentObjectsViewModel[]
                  {
                      new CurrentObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                     new FutureObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
+                     ObjectListTestFactory.Planned(_db.Repo, NewState(), _dialog, _shell),
                      all
                  })
         {
-            _out.WriteLine($"«{vm.Title}»: приёмник={vm.AcceptsDroppedObjects}, принимает бросок={vm.AcceptsDrop}");
+            _out.WriteLine($"«{vm.Title}»: принимает бросок={vm.AcceptsDrop}");
 
             // Ободка нет (не приёмник) и бросок не принимается — курсор покажет запрет.
-            Assert.False(vm.AcceptsDroppedObjects, $"«{vm.Title}»: список помечен приёмником");
             Assert.False(vm.AcceptsDrop, $"«{vm.Title}»: список принимает бросок");
             Assert.False(DragAccepted(vm, row, departed: false), $"«{vm.Title}»: бросок принят");
         }
-    }
-
-    // ================= косвенное перетаскивание: «Отменить» и «Текущие операции» =================
-
-    /// <summary>
-    /// ОБЪЕКТЫ НА «ОПЕРАЦИИ», «ОТМЕНИТЬ» И «ИСПРАВИТЬ» НЕ ПЕРЕТАСКИВАЮТСЯ (решение пользователя,
-    /// 22.09.2026): к операции объекта ведёт кнопка «Посмотреть операцию». Сама механика поиска
-    /// операции-создателя осталась – ею пользуется кнопка; она и проверяется ниже.
-    /// </summary>
-    [Fact]
-    public void Тест40_объект_на_Отменить_ведёт_к_операции_создателю()
-    {
-        var bolt = Add("Болт", qty: 5);
-
-        var undo = new UndoOperationsViewModel(_db.Repo, NewState(), _dialog, _shell);
-        Assert.False(undo.UndoesDroppedObject, "«Отменить» принимает объект");
-        Assert.False(undo.LocatesDroppedObject, "«Отменить» принимает объект");
-
-        undo.RequestActionByObject(bolt);
-        _out.WriteLine($"«Отменить» ← объект {bolt}: загружена операция {undo.PendingOperation}");
-        Assert.Empty(_dialog.Messages);
-
-        // Загружена ТА операция, которой объект создан: её номер — 1 («Добавить»).
-        Assert.NotNull(undo.PendingOperation);
-        Assert.Equal(1, OperationNumber(undo.PendingOperation!.Value));
-
-        // «Операции» объект тоже не принимают.
-        var current = new CurrentOperationsViewModel(_db.Repo, NewState(), _dialog, _shell);
-        Assert.False(current.LocatesDroppedObject);
-        Assert.False(current.UndoesDroppedObject);
-
-        // «Исправить» объектов не принимает вовсе — только операции.
-        var fix = new FixOperationsViewModel(_db.Repo, NewState(), _dialog, _shell);
-        Assert.False(fix.LocatesDroppedObject);
-        Assert.False(fix.UndoesDroppedObject);
     }
 
     /// <summary>Номер операции (а не её ключ): «Добавить» — 1.</summary>

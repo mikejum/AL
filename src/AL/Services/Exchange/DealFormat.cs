@@ -1,5 +1,4 @@
-﻿using System;
-using System.IO;
+﻿using System.IO;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -7,16 +6,22 @@ using System.Text.Json;
 namespace AL.Services.Exchange;
 
 /// <summary>
-/// ЧТЕНИЕ И ЗАПИСЬ ДОКУМЕНТА СДЕЛКИ (см. <see cref="DealDocument"/>): постоянные формата, имя
+/// ЧТЕНИЕ И ЗАПИСЬ ИЗВЕЩЕНИЯ (см. <see cref="DealDocument"/>): постоянные формата, имя
 /// файла и работа с диском. Расширение то же, что у прежних пакетов, — файл узнаётся по
 /// признаку формата внутри.
 /// </summary>
 public static class DealFormat
 {
-    /// <summary>Признак формата в файле — по нему документ отличают от чужого файла.</summary>
-    public const string Marker = "AL-документ";
+    /// <summary>Признак формата в файле — по нему извещение отличают от чужого файла. С 12.10.2026 – «AL-извещение»:
+    /// документы прежнего документооборота сделок («AL-документ») не принимаются.</summary>
+    public const string Marker = "AL-извещение";
 
-    public const int Version = 1;
+    // ВЕРСИЯ 2 (этап 3 «новых измерителей», 27.09.2026): у объекта могут стоять «объём», «длина»,
+    // «площадь». Документы версии 1 читаются как есть – отсутствующее поле значит «пусто».
+    // ВЕРСИЯ 3 (абстрактный формат, 04.10.2026): у объекта – «фт» эталона отправителя. Прежняя программа
+    // приняла бы абстрактный за штучный – поэтому версия поднята, и она попросит обновиться.
+    // ВЕРСИЯ 4 (12.10.2026): извещение вместо документа сделки – без тем, видов, действий, списков «предлагаю/хочу взамен».
+    public const int Version = 4;
 
     public const string Extension = ".alx";
 
@@ -29,16 +34,6 @@ public static class DealFormat
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
 
-    /// <summary>Название программы и версия — для строки «программа» в документе.</summary>
-    public static string ProgramName
-    {
-        get
-        {
-            var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-            return v is null ? "AL" : $"AL {v.Major}.{v.Minor}.{v.Build}";
-        }
-    }
-
     /// <summary>
     /// ИМЯ ФАЙЛА — по-русски и говорящее: дата и время, вид документа, вторая сторона и номер.
     /// Номер в имени нужен затем, чтобы два документа одной минуты не затирали друг друга.
@@ -46,7 +41,7 @@ public static class DealFormat
     public static string FileNameFor(DealDocument doc)
     {
         var other = doc.Receiver.Length > 0 ? doc.Receiver : doc.Sender;
-        var name = $"AL-{doc.Created:yyyy-MM-dd_HH-mm}-{doc.Kind}-{other}-№{doc.Number}{Extension}";
+        var name = $"AL-{doc.Created:yyyy-MM-dd_HH-mm}-Извещение-{other}-№{doc.Number}{Extension}";
         return Sanitize(name);
     }
 
@@ -89,11 +84,18 @@ public static class DealFormat
     public static string ToText(DealDocument doc) => JsonSerializer.Serialize(doc, Json);
 
     /// <summary>Прочитать документ из файла (null — не наш файл либо испорчен).</summary>
-    public static DealDocument? Load(string path)
+    public static DealDocument? Load(string path) => Load(path, out _);
+
+    /// <summary>
+    /// Прочитать документ из файла; <paramref name="error"/> — понятная причина отказа, если она
+    /// известна (документ более новой версии), иначе null.
+    /// </summary>
+    public static DealDocument? Load(string path, out string? error)
     {
+        error = null;
         try
         {
-            return Parse(File.ReadAllText(path));
+            return Parse(File.ReadAllText(path), out error);
         }
         catch
         {
@@ -101,9 +103,24 @@ public static class DealFormat
         }
     }
 
+    /// <summary>
+    /// ОТКАЗ ДОКУМЕНТУ БОЛЕЕ НОВОЙ ВЕРСИИ (этап 6 «новых измерителей», 02.10.2026): прежде версия
+    /// не проверялась, и документ с неизвестными этой программе полями (новым измерителем, например)
+    /// читался молча без них – сделка исполнилась бы не с теми величинами.
+    /// </summary>
+    public static string NewerVersionMessage(int version)
+        => Lang.F("Документ записан более новой версией программы (формат {0}) – обновите программу.", version);
+
     /// <summary>Разобрать документ из текста (null — это не документ сделки либо он испорчен).</summary>
-    public static DealDocument? Parse(string? text)
+    public static DealDocument? Parse(string? text) => Parse(text, out _);
+
+    /// <summary>
+    /// Разобрать документ из текста; <paramref name="error"/> — понятная причина отказа (документ
+    /// более новой версии), иначе null.
+    /// </summary>
+    public static DealDocument? Parse(string? text, out string? error)
     {
+        error = null;
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
@@ -117,10 +134,10 @@ public static class DealFormat
                 return null;
             }
 
-            // Файлы, выписанные до переименования вида (см. DealKind.OfferOld), читаются как есть.
-            if (string.Equals(doc.Kind, DealKind.OfferOld, StringComparison.Ordinal))
+            if (doc.Version > Version)
             {
-                doc.Kind = DealKind.Offer;
+                error = NewerVersionMessage(doc.Version);
+                return null;
             }
 
             return doc;

@@ -7,28 +7,29 @@
     <UserControl.Resources>
     </UserControl.Resources>
 
-    <Grid Margin="28,20,28,24">
+    <Grid x:Name="Root" Margin="28,20,28,24">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="{views:Loc Выбрать контрагента}"
+        <TextBlock x:Name="Header" Grid.Row="0" Text="{views:Loc Выбрать субъекта}"
                    FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14"
                    Foreground="{DynamicResource App.Foreground}" />
 
         <!-- Значок помощи ПОСЛЕ заголовка: они в одной ячейке, а TextBlock перехватывает
              мышь по всему своему прямоугольнику (не только по буквам), даже без фона.
              Объявленный раньше значок оказывался под ним, и щелчок по нему не проходил. -->
-        <views:HelpButton Grid.Row="0" HorizontalAlignment="Right" Topic="Выбор контрагента" />
+        <views:HelpButton x:Name="HelpIcon" Grid.Row="0" HorizontalAlignment="Right" Topic="Выбор контрагента" />
 
 
         <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
              Делает ровно то же, что кнопка «Назад» внизу, и тем же путём: своего ухода из окна
              значок не заводит. -->
-        <Button Grid.Row="0" Style="{StaticResource IconButton}"
+        <Button x:Name="BackIcon" Grid.Row="0" Style="{StaticResource IconButton}"
                 Width="28" Height="28" Padding="0"
                 HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
                 Click="OnCancel" ToolTip="{views:Loc Вернуться в предыдущее окно}">
@@ -46,17 +47,64 @@
         <!-- ЯРЛЫКИ ПОЛОВИН СПРАВОЧНИКА — те же, что в самом справочнике субъектов: контрагентом
              может быть и свой (имитация для проверки), и чужой (настоящий, со своей базой).
              Полоска ярлыков без содержимого: таблица под ними одна, меняется только отбор. -->
-        <TabControl x:Name="SideTabs" Grid.Row="1" Margin="0,0,0,8"
+        <TabControl x:Name="SideTabs" Grid.Row="2" Margin="0,0,0,8"
                     BorderThickness="0" Padding="0" Background="Transparent"
                     SelectionChanged="OnSideTabChanged">
             <TabItem Header="{views:Loc Свои}" />
             <TabItem Header="{views:Loc Чужие}" />
+            <TabItem Header="{views:Loc Работники}" />
         </TabControl>
 
-        <DataGrid x:Name="SubjectsGrid" Grid.Row="2"
+        <!-- КНОПКИ ПРАВКИ «СВОЙСТВ СУБЪЕКТОВ» (решение пользователя, 02.10.2026): недостающего субъекта
+             заводят прямо отсюда, на открытом ярлыке, – те же окна записи, что на странице справочника.
+             После правки список перечитывается; «Назад» по-прежнему возвращает в окно действия. -->
+        <!-- Кнопки правки – слева над ярлыками. -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,6">
+            <Button x:Name="AddSubjectButton" Style="{StaticResource IconButton}" Click="OnAddSubject"
+                    ToolTip="{views:Loc Добавить запись}">
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Data="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Click="OnEditSubject" ToolTip="{views:Loc Изменить запись}">
+                <Button.Style>
+                    <!-- Без выделенного субъекта – притушена (стандарт, решение пользователя, 13.10.2026). -->
+                    <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedItem, ElementName=SubjectsGrid}" Value="{x:Null}">
+                                <Setter Property="IsEnabled" Value="False" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M3,17.25 V21 h3.75 L17.81,9.94 l-3.75,-3.75 L3,17.25 Z M20.71,7.04 a1,1 0 0 0 0,-1.41 l-2.34,-2.34 a1,1 0 0 0 -1.41,0 l-1.83,1.83 3.75,3.75 1.83,-1.83 Z" />
+                </Canvas></Viewbox>
+            </Button>
+            <Button Click="OnDeleteSubject" ToolTip="{views:Loc Удалить запись}">
+                <Button.Style>
+                    <!-- Без выделенного субъекта – притушена (стандарт, решение пользователя, 13.10.2026). -->
+                    <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding SelectedItem, ElementName=SubjectsGrid}" Value="{x:Null}">
+                                <Setter Property="IsEnabled" Value="False" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M9,3 H15 L16.5,5 H20 V7 H4 V5 H7.5 Z M6.5,8.5 H17.5 L16.5,20.5 A1.5,1.5 0 0 1 15,22 H9 A1.5,1.5 0 0 1 7.5,20.5 Z" />
+                </Canvas></Viewbox>
+            </Button>
+        </StackPanel>
+
+        <DataGrid views:GridStatePersistence.Key="Выбор субъекта" x:Name="SubjectsGrid" Grid.Row="3"
                   AutoGenerateColumns="False" IsReadOnly="True"
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
-                  SelectionMode="Single" SelectionUnit="FullRow"
+                  SelectionMode="Extended" SelectionUnit="FullRow"
                   HeadersVisibility="Column" GridLinesVisibility="Horizontal"
                   FontSize="14" RowHeaderWidth="0"
                   ColumnHeaderStyle="{StaticResource GridHeader}"
@@ -76,13 +124,17 @@
         <!-- «Назад» – у ЛЕВОГО края, «Выбрать» – у правого: тот же порядок, что и во всех
              окнах операций («Назад» слева, действие справа). Рядом кнопки путались.
              Прежде кнопка звалась «Отмена» (решение пользователя, 19.09.2026). -->
-        <DockPanel Grid.Row="3" Margin="0,18,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+        <DockPanel Grid.Row="4" Margin="0,18,0,0" LastChildFill="False">
+            <Button ToolTip="Alt+←" x:Name="BackButton" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnCancel" />
-            <!-- Кнопка «Справочник субъектов» (правка справочника, не бросая операции) УДАЛЕНА
-                 решением пользователя 13.09.2026. -->
-            <Button DockPanel.Dock="Right" Content="{views:Loc Выбрать}" Width="120" Padding="0,7"
-                    HorizontalAlignment="Right" IsDefault="True" Click="OnChoose" />
+            <!-- ЗЕЛЁНАЯ РАМКА ВОКРУГ «ВЫБРАТЬ» (решение пользователя, 02.10.2026): мигает при открытии окна и при
+                 возвращении в него (после добавления субъекта) – как рамка окна выбора в списках объектов. -->
+            <Grid DockPanel.Dock="Right" HorizontalAlignment="Right">
+                <Button ToolTip="Ctrl+Enter" Content="{views:Loc Выбрать}" Width="120" Padding="0,7"
+                        IsDefault="True" Click="OnChoose" />
+                <Border x:Name="ChooseFlash" Margin="-5" CornerRadius="4" BorderBrush="#3FB950"
+                        BorderThickness="2" Opacity="0" IsHitTestVisible="False" />
+            </Grid>
         </DockPanel>
     </Grid>
 </UserControl>

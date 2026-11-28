@@ -20,18 +20,19 @@
                            VerticalAlignment="Center" HorizontalAlignment="Center"
                            Foreground="{DynamicResource App.Foreground}" />
             </DataTemplate>
-            <DataTemplate DataType="{x:Type vm:AddOperationViewModel}">
-                <views:AddOperationView />
-            </DataTemplate>
             <DataTemplate DataType="{x:Type vm:CurrentObjectsViewModel}">
-                <views:CurrentObjectsView />
-            </DataTemplate>
-            <!-- «Все объекты» — тот же вид, что и «Текущие объекты» (подкласс VM). -->
-            <DataTemplate DataType="{x:Type vm:AllObjectsViewModel}">
                 <views:CurrentObjectsView />
             </DataTemplate>
             <DataTemplate DataType="{x:Type vm:CurrentOperationsViewModel}">
                 <views:CurrentOperationsView />
+            </DataTemplate>
+            <!-- ОКНА ВЫБОРА ДЕЙСТВИЯ (07.10.2026): разметка одна на все действия окна, меняется только модель (Active) –
+                 смена действия не перестраивает таблицу (см. PageContentConverter). -->
+            <DataTemplate DataType="{x:Type vm:ObjectChooserViewModel}">
+                <views:CurrentObjectsView DataContext="{Binding Active}" />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:OperationChooserViewModel}">
+                <views:CurrentOperationsView DataContext="{Binding Active}" />
             </DataTemplate>
             <DataTemplate DataType="{x:Type vm:ReportsViewModel}">
                 <views:ReportsView />
@@ -45,6 +46,10 @@
             <DataTemplate DataType="{x:Type vm:SystemParametersViewModel}">
                 <views:SystemParametersView />
             </DataTemplate>
+            <!-- «Настройка → 6. Единицы измерения» (05.10.2026): окно единиц в режиме страницы. -->
+            <DataTemplate DataType="{x:Type vm:MeasureUnitsViewModel}">
+                <ContentControl Content="{Binding Panel}" Focusable="False" />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type vm:PhaseFieldsViewModel}">
                 <views:PhaseFieldsView />
             </DataTemplate>
@@ -52,15 +57,14 @@
             <DataTemplate DataType="{x:Type vm:ReferenceNavViewModel}">
                 <views:ReferenceNavView />
             </DataTemplate>
-            <!-- Первая страница «Справочника фаз»: две вкладки-дерева (приход/расход) -->
-            <DataTemplate DataType="{x:Type vm:PhaseStructureViewModel}">
-                <views:PhaseStructureView />
+            <!-- «1. Свойства» (07.10.2026): одно окно дерева, модель – раздел, чья ветвь выбрана. Окно ПЕРЕИСПОЛЬЗУЕТСЯ при
+                 смене раздела (тот же тип модели) – дерево (общий список ветвей) не перестраивается. -->
+            <DataTemplate DataType="{x:Type vm:PropertiesViewModel}">
+                <ContentControl Content="{Binding Active}" Focusable="False"
+                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
             </DataTemplate>
             <DataTemplate DataType="{x:Type vm:OperationFieldsViewModel}">
                 <views:OperationFieldsView />
-            </DataTemplate>
-            <DataTemplate DataType="{x:Type vm:FutureObjectsViewModel}">
-                <views:CurrentObjectsView />
             </DataTemplate>
             <!-- «Операции → Актуализировать»: тот же список объектов -->
             <DataTemplate DataType="{x:Type vm:ActualizeObjectsViewModel}">
@@ -122,35 +126,11 @@
             <DataTemplate DataType="{x:Type vm:UndoOperationViewModel}">
                 <views:UndoOperationView />
             </DataTemplate>
-            <!-- «История объекта»: экран выбора и окно с деревом происхождения -->
-            <DataTemplate DataType="{x:Type vm:ObjectHistoryViewModel}">
-                <views:CurrentObjectsView />
-            </DataTemplate>
-            <DataTemplate DataType="{x:Type vm:ObjectHistoryTreeViewModel}">
-                <views:ObjectHistoryTreeView />
-            </DataTemplate>
-            <!-- «Комплектность»: экран выбора и окно отчёта -->
-            <DataTemplate DataType="{x:Type vm:ComplectObjectsViewModel}">
-                <views:CurrentObjectsView />
-            </DataTemplate>
-            <!-- «Вещественный состав»: выбор объекта — тот же экран списка, что и везде -->
-            <DataTemplate DataType="{x:Type vm:MaterialObjectsViewModel}">
-                <views:CurrentObjectsView />
+            <!-- «Трассировка» → «Детализация» (13.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:TraceDetailViewModel}">
+                <views:TraceDetailView />
             </DataTemplate>
 
-            <!-- «Вещественный состав»: окно результата -->
-            <DataTemplate DataType="{x:Type vm:MaterialCompositionViewModel}">
-                <views:MaterialCompositionView />
-            </DataTemplate>
-
-            <!-- «Поставщики объекта»: окно результата (от кого объект получен) -->
-            <DataTemplate DataType="{x:Type vm:ObjectSuppliersViewModel}">
-                <views:ObjectSuppliersView />
-            </DataTemplate>
-
-            <DataTemplate DataType="{x:Type vm:ComplectViewModel}">
-                <views:ComplectView />
-            </DataTemplate>
             <!-- Встроенное окно «Соединить» -->
             <DataTemplate DataType="{x:Type vm:MergeOperationViewModel}">
                 <views:MergeOperationView />
@@ -191,9 +171,37 @@
             <DataTemplate DataType="{x:Type vm:SavedReportsViewModel}">
                 <views:SavedReportsView />
             </DataTemplate>
-            <!-- Окно выбора субъектов для отчёта -->
-            <DataTemplate DataType="{x:Type vm:SubjectPickViewModel}">
-                <views:SubjectPickView />
+            <!-- «4. Трассировка» – отчёты пользователя (13.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:TraceReportsViewModel}">
+                <views:TraceReportsView />
+            </DataTemplate>
+            <!-- «5. Формы» – список форм и лист формы (14.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:FormsViewModel}">
+                <views:FormsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:TemplatesViewModel}">
+                <views:TemplatesView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:FormEditorViewModel}">
+                <views:FormEditorView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:FormObjectPickViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- «Трассировка» – составной отчёт (14.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:TraceCompositeViewModel}">
+                <views:TraceCompositeView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:CompositeTemplateViewModel}">
+                <views:TraceCompositeView />
+            </DataTemplate>
+            <!-- «Трассировка» – окно итога «Сеть»: копия «Истории» (11.10.2026; копия «Составных частей» – «Дерево» – снята 14.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:TraceHistoryViewModel}">
+                <views:TraceHistoryView />
+            </DataTemplate>
+            <!-- «6. Трассировка» – окно настройки (макет, 11.10.2026) -->
+            <DataTemplate DataType="{x:Type vm:TraceSetupViewModel}">
+                <views:TraceSetupView />
             </DataTemplate>
             <!-- Окно отчёта «Остатки-обороты» -->
             <DataTemplate DataType="{x:Type vm:BalanceReportViewModel}">
@@ -236,17 +244,45 @@
             <DataTemplate DataType="{x:Type vm:ModifyOperationViewModel}">
                 <views:ModifyOperationView />
             </DataTemplate>
-            <!-- «Операции → Рабочее время»: тот же список объектов (с мультивыбором) -->
-            <DataTemplate DataType="{x:Type vm:WorkTimeObjectsViewModel}">
+            <!-- Окна «Выплатить зарплату» и «Начислить амортизацию» удалены (решение пользователя, 10.10.2026): их заменило «Выполнить работу». -->
+            <!-- «15. Выполнить работу» (08.10.2026): орудия, деньги, предметы – списки объектов; окно выполнения – своя разметка. -->
+            <DataTemplate DataType="{x:Type vm:WorkToolsViewModel}">
                 <views:CurrentObjectsView />
             </DataTemplate>
-            <!-- Встроенное окно «Рабочее время»: три ярлыка (Было / Работа выполнена / Станет) -->
-            <DataTemplate DataType="{x:Type vm:WorkTimeOperationViewModel}">
-                <views:WorkTimeOperationView />
+            <DataTemplate DataType="{x:Type vm:WorkTargetsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <!-- Выбор орудия для поля «Орудие:» «1. Объекты» (27.10.2026). -->
+            <DataTemplate DataType="{x:Type vm:ToolPickViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:DoWorkOperationViewModel}">
+                <views:DoWorkOperationView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:PeriodPicker}">
+                <views:PeriodBar />
             </DataTemplate>
             <!-- Встроенное окно «Удалить» -->
             <DataTemplate DataType="{x:Type vm:DeleteOperationViewModel}">
                 <views:DeleteOperationView />
+            </DataTemplate>
+            <!-- «17. Потребить» (05.10.2026): первое окно – список объектов, второе – разметка «Удалить». -->
+            <DataTemplate DataType="{x:Type vm:ConsumeObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:ConsumeOperationViewModel}">
+                <views:DeleteOperationView />
+            </DataTemplate>
+            <!-- «21. Выплатить зарплату» (26.10.2026): как «Потребить» – список денег и разметка «Удалить». -->
+            <DataTemplate DataType="{x:Type vm:SalaryObjectsViewModel}">
+                <views:CurrentObjectsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type vm:SalaryOperationViewModel}">
+                <views:DeleteOperationView />
+            </DataTemplate>
+            <!-- «18. Переместить» (11.10.2026): первое окно – список объектов, второе – окно «Изменить» в режиме перемещения. -->
+            <DataTemplate DataType="{x:Type vm:MoveObjectsViewModel}">
+                <views:CurrentObjectsView />
             </DataTemplate>
             <!-- Браузер объектов в «Расшифровке» использует тот же экран -->
             <DataTemplate DataType="{x:Type vm:BreakdownObjectsViewModel}">

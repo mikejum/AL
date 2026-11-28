@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -52,22 +49,36 @@ public sealed class MenuAvailabilityTests : IDisposable
         => UiThread.Run(() =>
         {
             var main = _host.Main;
-            var actions = main.Nodes[0].Children;
-            var reports = main.Nodes[1].Children;
+            var actionHost = (OperationsViewModel)main.Nodes[0];
+            var actions = actionHost.Objects.ExecutionActions
+                .Concat(actionHost.OperationsHost.Actions)
+                .Concat(actionHost.Children.OfType<DealListViewModel>())
+                .Distinct().ToList();
+            // «5. Выбрать документ» – только при синхронизации с «чужими» (07.10.2026); здесь она включена.
+            var syncWas = main.AppState.SyncWithCounterparties;
+            main.AppState.SyncWithCounterparties = true;
+            main.RefreshAvailability();   // заглушка состояния в тестах о смене не извещает
+            // ОТЧЁТЫ (с 09.10.2026 – в разделе «I. Действия»): «Текущие», «Плановые», «Все объекты», отчёты по объекту, «Детализация»,
+            // «Остатки и обороты», «Отчёты пользователя».
+            var reportsSection = main.Reports;
+            var reports = reportsSection.Children.Where(i => i is not FormsViewModel).Append(reportsSection.Operations).ToList();
+            // «Действия» без отчётов (окна выбора с 09.10.2026 содержат и их).
+            actions = actions.Except(reports).ToList();
             var settings = main.Nodes[2].Children;
-            var add = actions.Single(i => i.GetType() == typeof(AddOperationViewModel));
+            var add = actions.Single(i => i.GetType() == typeof(AddObjectsViewModel));   // с 09.10.2026 – действие «1. Выбрать объект»
             var delete = actions.Single(i => i.GetType() == typeof(DeleteObjectsViewModel));
             var actualize = actions.Single(i => i.GetType() == typeof(ActualizeObjectsViewModel));
-            var future = reports.Single(i => i.GetType() == typeof(FutureObjectsViewModel));
             var merge = actions.Single(i => i.GetType() == typeof(MergeObjectsViewModel));
-            var current = reports.Single(i => i.GetType() == typeof(CurrentObjectsViewModel));
             var deals = actions.OfType<DealListViewModel>().Single();
             var transfer = actions.OfType<TransferObjectsViewModel>().Single();
+            // «17. Потребить» (05.10.2026) – как прочие действия: на пустой базе притушен.
+            var consume = actions.Single(i => i.GetType() == typeof(ConsumeObjectsViewModel));
 
             // а) пустая база.
             Assert.False(add.IsDimmed);
             Assert.False(transfer.IsDimmed);
             Assert.False(delete.IsDimmed);
+            Assert.True(consume.IsDimmed);
             Assert.False(deals.IsDimmed);
             Assert.All(settings, s => Assert.False(s.IsDimmed, s.Title));
             Assert.All(actions.Where(i => i != add && i != delete && i != deals && i != transfer), i => Assert.True(i.IsDimmed, i.Title));
@@ -79,11 +90,10 @@ public sealed class MenuAvailabilityTests : IDisposable
             Add("Болт", planned: false);
             main.RefreshAvailability();
             Assert.False(merge.IsDimmed);
-            Assert.False(current.IsDimmed);
+            Assert.False(consume.IsDimmed);
             Assert.True(actualize.IsDimmed);
-            Assert.True(future.IsDimmed);
             Assert.All(actions.Where(i => i != actualize), i => Assert.False(i.IsDimmed, i.Title));
-            Assert.All(reports.Where(i => i != future), i => Assert.False(i.IsDimmed, i.Title));
+            Assert.All(reports, i => Assert.False(i.IsDimmed, i.Title));
             main.Navigate(merge);
             Assert.Same(merge, main.SelectedContent);
 
@@ -97,10 +107,19 @@ public sealed class MenuAvailabilityTests : IDisposable
             DataEvents.RaiseDatabaseCleared();
             Assert.True(merge.IsDimmed);
             Assert.True(actualize.IsDimmed);
-            Assert.True(current.IsDimmed);
             Assert.False(add.IsDimmed);
             Assert.False(delete.IsDimmed);
             Assert.False(deals.IsDimmed);
             Assert.False(transfer.IsDimmed);
+
+            // Синхронизацию сняли – «Выбрать документ» притушен, включили – ожил.
+            main.AppState.SyncWithCounterparties = false;
+            main.RefreshAvailability();   // заглушка состояния в тестах о смене не извещает
+            Assert.True(deals.IsDimmed);
+            main.AppState.SyncWithCounterparties = true;
+            main.RefreshAvailability();   // заглушка состояния в тестах о смене не извещает
+            Assert.False(deals.IsDimmed);
+            main.AppState.SyncWithCounterparties = syncWas;
+            main.RefreshAvailability();   // заглушка состояния в тестах о смене не извещает
         });
 }

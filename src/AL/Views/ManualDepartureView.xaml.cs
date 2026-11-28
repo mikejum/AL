@@ -30,7 +30,12 @@ public partial class ManualDepartureView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -38,9 +43,15 @@ public partial class ManualDepartureView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
         }
     }
 
     private void OnCancel(object sender, RoutedEventArgs e) => Vm?.Shell.CloseModal(false);
+
+    private void OnGiveList(object sender, RoutedEventArgs e)
+    {
+        if (Vm is { } vm) GiveMenu.Open(OkButton, GiveArrow, vm);
+    }
 }

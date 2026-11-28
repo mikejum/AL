@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -96,10 +92,6 @@ public sealed class NonObligationPlanTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -115,7 +107,7 @@ public sealed class NonObligationPlanTests : IDisposable
 
     private List<int> Ints(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -229,6 +221,7 @@ public sealed class NonObligationPlanTests : IDisposable
         var state = NewState();
         var arrival = plannedSources ? _term : (DateTime?)null;
         FieldEntry? opField = null;
+        Func<bool>? retry = null;
         int before;
         bool ok;
         switch (operation)
@@ -261,8 +254,16 @@ public sealed class NonObligationPlanTests : IDisposable
                 Named(w.Fields, "Название").Value = mix ? "Смесь" : "Набор";
                 Named(w.Fields, mix ? "Масса" : "Количество").Value = mix ? "15" : "1";
                 opField = Named(w.OperationFields.Concat(w.Fields), "Момент операции");
+                retry = w.TryCommit;
                 opField.Value = TermText;
                 before = LastObjectId();
+                if (!plannedSources)
+                {
+                    Assert.Equal(TermText, opField.Value);
+                    Assert.Empty(_dialog.Messages);
+                    ok = w.TryCommit();
+                    break;
+                }
                 ok = w.TryCommit();
                 break;
             }
@@ -275,7 +276,16 @@ public sealed class NonObligationPlanTests : IDisposable
                 var w = new SplitOperationViewModel(_db.Repo, state, _dialog, _shell, source, byCount);
                 Assert.True(w.Load());
                 opField = Named(w.Fields, "Момент операции");
+                retry = w.TryCommit;
                 opField.Value = TermText;
+                if (!plannedSources)
+                {
+                    Assert.Equal(TermText, opField.Value);
+                    Assert.Empty(_dialog.Messages);
+                    before = LastObjectId();
+                    ok = w.TryCommit();
+                    break;
+                }
                 w.BeginSaveCommit();
                 for (var i = 0; i < w.Parts.Count; i++)
                 {
@@ -296,10 +306,11 @@ public sealed class NonObligationPlanTests : IDisposable
             case "Разобрать":
             {
                 var node = Kit(arrival);
-                var root = _db.Repo.GetObjectHistory(node, false, 10, new[] { 3, 4, 6, 7, 8 })!;
+                var root = _db.Repo.GetComposition(node, 10)!;
                 var w = new DisassembleOperationViewModel(_db.Repo, _dialog, _shell, root,
                     new List<(ComplectRow, IReadOnlyList<int>)> { (new ComplectRow(root.Children[0]), new[] { 0 }) });
                 Assert.True(w.Load());
+                retry = w.TryCommit;
                 opField = Named(w.Fields, "Момент операции");
                 opField.Value = TermText;
                 before = LastObjectId();
@@ -314,6 +325,7 @@ public sealed class NonObligationPlanTests : IDisposable
                 var w = new RemeltOperationViewModel(_db.Repo, state, _dialog, _shell,
                     units ? Add("Болт", qty: 5, operation: arrival) : Kit(arrival), units);
                 Assert.True(w.Load());
+                retry = w.TryCommit;
                 w.AfterRows[0].NameField.Value = units ? "Болт плавленый" : "Сплав";
                 w.AfterRows[0].MassField.Value = "3";
                 opField = Named(w.Fields, "Момент операции");
@@ -336,6 +348,7 @@ public sealed class NonObligationPlanTests : IDisposable
                     Chosen: i == 0, Quantity: p.Quantity, SourceId: p.SourceId)).ToList();
                 var w = new DecomposeOperationViewModel(_db.Repo, state, _dialog, _shell, alloy, input);
                 Assert.True(w.Load());
+                retry = w.TryCommit;
                 opField = Named(w.Fields, "Момент операции");
                 opField.Value = TermText;
                 before = LastObjectId();
@@ -368,6 +381,9 @@ public sealed class NonObligationPlanTests : IDisposable
             }
 
             Assert.False(ok);
+            Assert.Equal(TermText, opField!.Value); // ошибочная дата остаётся до исправления
+            Assert.NotNull(retry);
+            Assert.False(retry());
             Assert.Contains(FactForbidden, _dialog.Messages);
             Assert.True(opField!.Invalid, "курсор на «Момент операции»");
             Assert.Equal(before, LastObjectId());

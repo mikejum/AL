@@ -1,0 +1,1834 @@
+{
+  "BalanceReports": [
+    {
+      "Name": "Текущие остатки",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Произвольный",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": true,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 98,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": false,
+      "UseClosing": true,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Фт",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Обороты за текущий месяц",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Произвольный",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": true,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 98,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Фт",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Отчет по денежным средствам",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Произвольный",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 2,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": false,
+      "UseClosing": true,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Раздел баланса",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Зачислено денег в текущем месяце",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Произвольный",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": true,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 2,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": false,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        },
+        {
+          "Category": "Отправитель",
+          "Name": "Имя",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        },
+        {
+          "Category": "Объект",
+          "Name": "Место хранения",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Перечислено денег в текущем месяце",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Произвольный",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": true,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 2,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": false,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        },
+        {
+          "Category": "Получатель",
+          "Name": "Имя",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        },
+        {
+          "Category": "Объект",
+          "Name": "Место хранения",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Передано товаров в текущем месяце",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Текущий месяц",
+      "DateFrom": "01-11-2026 00:00",
+      "DateTo": "30-11-2026 23:59",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 97,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": false,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Получатель",
+          "Name": "Имя",
+          "FilterValues": [
+            "[пусто]"
+          ],
+          "FilterNegated": true,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Получено товаров в текущем месяце",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Текущий месяц",
+      "DateFrom": "01-11-2026 00:00",
+      "DateTo": "30-11-2026 23:59",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 94,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": false,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Отправитель",
+          "Name": "Имя",
+          "FilterValues": [
+            "[пусто]"
+          ],
+          "FilterNegated": true,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Обязательства",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "По умолчанию",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": true,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": false,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": true,
+      "FilterPlannedKind": 1,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": null,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": false,
+      "UseClosing": true,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Раздел баланса",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Контрагент",
+          "Name": "Имя",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 1
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": false,
+      "SearchText": ""
+    },
+    {
+      "Name": "Зарплата работникам за текущий год",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Текущий год",
+      "DateFrom": "01-01-2026 00:00",
+      "DateTo": "31-12-2026 23:59",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": true,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 2,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": false,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Получатель",
+          "Name": "Типаж",
+          "FilterValues": [
+            "Работники"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Получатель",
+          "Name": "Имя",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": false,
+      "SearchText": ""
+    },
+    {
+      "Name": "Потребление в текущем месяце",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Текущий месяц",
+      "DateFrom": "01-11-2026 00:00",
+      "DateTo": "30-11-2026 23:59",
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": true,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": true,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": null,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": true,
+      "UseClosing": false,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": false,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Потребитель",
+          "Name": "Имя",
+          "FilterValues": [
+            "[пусто]"
+          ],
+          "FilterNegated": true,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": true,
+      "SearchText": ""
+    },
+    {
+      "Name": "Бухгалтерский (естественный) баланс",
+      "Id": "1992f5aaaa014f9bbd788b99feaca399",
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "По умолчанию",
+      "DateFrom": "01-01-0001 00:00",
+      "DateTo": "",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseWorkTime": false,
+      "UseConsumed": false,
+      "UseSpent": false,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": null,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": false,
+      "UseClosing": true,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": true,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Субъект",
+          "Name": "Имя",
+          "FilterValues": [
+            "[Текущий субъект]"
+          ],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Раздел баланса",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        },
+        {
+          "Category": "Объект",
+          "Name": "Статья баланса",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": false,
+      "SearchText": ""
+    },
+    {
+      "Name": "Трудовой результат за месяц",
+      "Id": null,
+      "SubjectIds": [],
+      "SubjectNames": [],
+      "PeriodPreset": "Текущий месяц",
+      "DateFrom": "01-11-2026 00:00",
+      "DateTo": "30-11-2026 23:59",
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseWorkTime": true,
+      "UseConsumed": true,
+      "UseSpent": true,
+      "UseWear": false,
+      "UseCostWear": false,
+      "UseProfit": false,
+      "UseNameCount": false,
+      "WorkInMoney": false,
+      "UseWorkCost": false,
+      "HideZeroValues": true,
+      "HideEmptyBranches": true,
+      "PriceAtPeriodEnd": false,
+      "UseFactors": false,
+      "FactorAtPeriodEnd": false,
+      "FilterPlanned": null,
+      "FilterPlannedKind": null,
+      "FilterComposite": null,
+      "FilterComplex": null,
+      "FilterObjectType": 7,
+      "FilterReserveCode": null,
+      "FilterQuantity": null,
+      "ExcludeOverdue": false,
+      "PlannedByArrival": false,
+      "UseRegistrationMoment": false,
+      "ReportStandard": "",
+      "UseOpening": false,
+      "UseTurnover": false,
+      "UseClosing": true,
+      "TurnoverCumulative": false,
+      "HideEmpty": true,
+      "HideZeroRows": false,
+      "TurnoverExpanded": true,
+      "TurnoverIncome": true,
+      "TurnoverExpense": true,
+      "Hierarchy": [
+        {
+          "Category": "Объект",
+          "Name": "Название",
+          "FilterValues": [],
+          "FilterNegated": false,
+          "LinkedExpenseName": null,
+          "LinkedExpenseCategory": null,
+          "GroupId": 0
+        }
+      ],
+      "ColumnHierarchy": [],
+      "SubjectAuto": false,
+      "SearchText": ""
+    }
+  ],
+  "TraceReports": [
+    {
+      "Name": "Составные части",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Элементарный"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Служебные",
+              "Field": "Сч"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Вещественный состав",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Простой"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Служебные",
+              "Field": "Вщ"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": false,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "История",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Разделить нулевой"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "Преобразование"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": true,
+      "UseVolume": true,
+      "UseLength": true,
+      "UseArea": true,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Орудие: на какие предметы воздействовало",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "34. Начислить труд"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "№"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Предметы (труд)",
+              "Field": "Типаж"
+            },
+            {
+              "Section": "Предметы (труд)",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": true,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": false,
+      "StopAfterTake": false,
+      "DetailFields": [
+        {
+          "Section": "Предметы (труд)",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 1,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Предмет: какие орудия на него воздействовали",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "34. Начислить труд"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "№"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Орудия (труд)",
+              "Field": "Типаж"
+            },
+            {
+              "Section": "Орудия (труд)",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": true,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": false,
+      "StopAfterTake": false,
+      "DetailFields": [
+        {
+          "Section": "Орудия (труд)",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 1,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Предмет: какие субъекты вложили в него труд",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Работники"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Орудия (труд)",
+              "Field": "Типаж"
+            },
+            {
+              "Values": [
+                "34. Начислить труд"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "№"
+            },
+            {
+              "Values": [
+                "Свои"
+              ],
+              "Group": 1,
+              "Negated": false,
+              "Section": "Орудия (труд)",
+              "Field": "Типаж"
+            },
+            {
+              "Values": [
+                "34. Начислить труд"
+              ],
+              "Group": 1,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "№"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Орудия (труд)",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": true,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": false,
+      "StopAfterTake": false,
+      "DetailFields": [
+        {
+          "Section": "Орудия (труд)",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 2,
+      "SpentMode": 1,
+      "ConsumedMode": 1,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Субъект: какие предметы потребил",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "33. Потребить"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции (расход)",
+              "Field": "№"
+            },
+            {
+              "Values": [
+                "[Выбранный субъект]"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Потребители (расход)",
+              "Field": "Имя"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Потребители (расход)",
+              "Field": "Типаж"
+            },
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": true,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": true,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Потребители (расход)",
+          "Field": "Типаж"
+        },
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 3,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Работник: сколько зарплаты получил",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Работники"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Получатели (расход)",
+              "Field": "Типаж"
+            },
+            {
+              "Values": [
+                "Денежный"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Служебные",
+              "Field": "Фт"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 0,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": true,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 1,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": false,
+      "DetailFields": [
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 3,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Поступление: источники",
+      "Id": "11d32809d2d24042a7c3a1554f929400",
+      "Rows": [],
+      "HeapMode": 1,
+      "UseQuantity": true,
+      "UseMass": true,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": false,
+      "UseCostWear": false,
+      "ReportStandard": null,
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": true,
+      "DetailFields": [],
+      "Hidden": false,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": true,
+      "Parts": [
+        {
+          "Report": "Поступило от поставщиков",
+          "Indicator": "Поступило от поставщиков"
+        },
+        {
+          "Report": "Добавлено субъектом",
+          "Indicator": "Добавлено субъектом"
+        }
+      ]
+    },
+    {
+      "Name": "Добавлено субъектом",
+      "Id": null,
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "1. Добавить"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "№"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Субъекты",
+              "Field": "Имя"
+            },
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": true,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Субъекты",
+          "Field": "Имя"
+        },
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": true,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    },
+    {
+      "Name": "Поступило от поставщиков",
+      "Id": "4bd1afbee13541ffbfcee4aee6541eec",
+      "Rows": [
+        {
+          "Name": "Строка 1",
+          "Conditions": [
+            {
+              "Values": [
+                "Разделить нулевой"
+              ],
+              "Group": 0,
+              "Negated": false,
+              "Section": "Операции",
+              "Field": "Преобразование"
+            },
+            {
+              "Values": [
+                "[пусто]"
+              ],
+              "Group": 0,
+              "Negated": true,
+              "Section": "Отправители (приход)",
+              "Field": "Типаж"
+            }
+          ],
+          "Levels": [
+            {
+              "Section": "Отправители (приход)",
+              "Field": "Имя"
+            },
+            {
+              "Section": "Объекты",
+              "Field": "Название"
+            }
+          ],
+          "StopConditions": [],
+          "Formula": null,
+          "StopFormula": null
+        }
+      ],
+      "HeapMode": 1,
+      "UseQuantity": false,
+      "UseMass": false,
+      "UseSum": false,
+      "UseVolume": false,
+      "UseLength": false,
+      "UseArea": false,
+      "UserMeasures": [],
+      "UseCost": true,
+      "UseCostWear": false,
+      "ReportStandard": "",
+      "UseLabor": false,
+      "UseSpent": false,
+      "UseConsumed": false,
+      "UseNameCount": false,
+      "CostMoment": 0,
+      "ShareMode": 0,
+      "UseFactors": false,
+      "FactorMode": 0,
+      "ViewMode": 2,
+      "ShowTotal": true,
+      "HideZeros": true,
+      "HideEmptyBranches": false,
+      "StopAfterTake": true,
+      "DetailFields": [
+        {
+          "Section": "Отправители (приход)",
+          "Field": "Имя"
+        },
+        {
+          "Section": "Объекты",
+          "Field": "Название"
+        }
+      ],
+      "Hidden": true,
+      "Direction": 0,
+      "AllDirections": false,
+      "Tracked": 0,
+      "SpentMode": 0,
+      "ConsumedMode": 0,
+      "Composite": false,
+      "Parts": []
+    }
+  ],
+  "Forms": []
+}

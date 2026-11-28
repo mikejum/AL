@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
+﻿using AL.Data;
 using Xunit;
 
 namespace AL.Tests;
@@ -71,22 +68,21 @@ public sealed class ReserveReleaseTests : IDisposable
     }
 
     [Fact]
-    public void Удаление_резерва_освобождает_основание()
+    public void Удаление_резерва_удаляет_необязательство()
     {
         PlanRemoval("Кирпич", 10, _t0.AddDays(7));
         var reserve = Reserve("Кирпич");
         var ground = Ground("Кирпич");
         Assert.True(ground.Reserved);
 
-        // Вещь удалили по-настоящему: откладывать больше нечего.
+        // Вещь удалили по-настоящему: откладывать больше нечего. Основание – НЕОБЯЗАТЕЛЬСТВО, и оно
+        // удаляется вместе с утерей резерва (решение пользователя, 01.10.2026; прежде освобождалось).
         var now = Moment();
         _db.Repo.DeleteObjectParts(new[] { new MergePartInput(reserve.Id, true, null, null, null) },
             now, now, null, NoValues, NoValues);
 
-        Assert.False(Info(ground.Id).Available);          // прежнее основание заменено
-        var free = Ground("Кирпич");
-        Assert.Equal(-10, free.Quantity);
-        Assert.False(free.Reserved);                      // и стало свободным
+        Assert.False(Info(ground.Id).Available);
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Planned);
     }
 
     [Fact]
@@ -162,40 +158,24 @@ public sealed class ReserveReleaseTests : IDisposable
         var reserve = Reserve("Кирпич");
         var ground = Ground("Кирпич");
 
-        // Обычное «Изменить» (переименование): вещь та же, резерв при ней.
+        // Обычное «Изменить» с прежним названием: вещь та же, резерв при ней. (Смена названия – утеря
+        // резерва, решение пользователя, 01.10.2026; её проверяет тест 111.)
         var now = Moment();
-        _db.Repo.ModifyObjects(new[] { new ModifyObjectInput(reserve.Id, 10, 0d, 0m, "Кирпич красный") },
+        _db.Repo.ModifyObjects(new[] { new ModifyObjectInput(reserve.Id, 10, 0d, 0m, WorkTime: 1d) },
             now, now, null, NoValues, NoValues, NoValues);
 
-        var renamed = Reserve("Кирпич красный");
-        Assert.Equal(ground.Id, renamed.ReserveKey);
-        Assert.Equal(renamed.Id, Info(ground.Id).ReserveKey);
+        var changed = Reserve("Кирпич");
+        Assert.Equal(ground.Id, changed.ReserveKey);
+        Assert.Equal(changed.Id, Info(ground.Id).ReserveKey);
 
-        // А теперь пользователь выбрал «Свободно»: резерв снимается у обеих половин.
+        // А теперь пользователь выбрал «Свободно»: резерв утерян, необязательство удалено.
         var later = Moment();
         _db.Repo.ModifyObjects(
-            new[] { new ModifyObjectInput(renamed.Id, 10, 0d, 0m, null, FreeReserve: true) },
+            new[] { new ModifyObjectInput(changed.Id, 10, 0d, 0m, null, FreeReserve: true) },
             later, later, null, NoValues, NoValues, NoValues);
 
-        Assert.False(Reserve("Кирпич красный").Reserved);
-        Assert.False(LiveAll("Кирпич").Single(i => i.Planned).Reserved);
-    }
-
-    [Fact]
-    public void Рабочее_время_резерв_сохраняет()
-    {
-        PlanRemoval("Кирпич", 10, _t0.AddDays(7));
-        var reserve = Reserve("Кирпич");
-        var ground = Ground("Кирпич");
-
-        var now = Moment();
-        _db.Repo.SetWorkTime(new[] { new WorkTimeInput(reserve.Id, 2.5) },
-            now, now, null, NoValues, NoValues, NoValues);
-
-        var after = Reserve("Кирпич");
-        Assert.Equal(2.5, after.WorkTime);
-        Assert.Equal(ground.Id, after.ReserveKey);
-        Assert.Equal(after.Id, Info(ground.Id).ReserveKey);
+        Assert.False(Reserve("Кирпич").Reserved);
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Planned);
     }
 
     [Fact]
@@ -213,22 +193,17 @@ public sealed class ReserveReleaseTests : IDisposable
         Assert.Equal(6, rest.Quantity);
         Assert.True(rest.Reserved);
 
-        // Основание разделено: под уцелевший резерв — своя половина, остальное свободно.
-        var grounds = LiveAll("Кирпич").Where(i => i.Planned).ToList();
-        Assert.Equal(2, grounds.Count);
-
-        var covered = grounds.Single(i => i.Reserved);
-        var free = grounds.Single(i => !i.Reserved);
+        // Основание разделено: под уцелевший резерв — своя половина; непокрытая часть необязательства
+        // удалена (решение пользователя, 01.10.2026; прежде оставалась свободной).
+        var covered = Assert.Single(LiveAll("Кирпич"), i => i.Planned);
+        Assert.True(covered.Reserved);
         Assert.Equal(-6, covered.Quantity);
-        Assert.Equal(-4, free.Quantity);
         Assert.Equal(rest.Id, covered.ReserveKey);
         Assert.Equal(covered.Id, rest.ReserveKey);
 
         // ДВЕ РАЗНЫЕ СЛУЖЕБНЫЕ ОПЕРАЦИИ (решение пользователя, 12.09.2026): делить основание и
-        // вписывать в него резерв — не одно действие. Сперва авто-разделение (кирпич штучный, а
-        // значит «Разделить», 4) даёт две свободные половины, затем авто-изменение («Изменить», 9)
-        // ставит на место покрытой такую же, и вот она-то и несёт ссылку.
-        Assert.Equal(4, _db.OperationThatCreated(free.Id));
+        // вписывать в него резерв — не одно действие. Сперва авто-разделение даёт две свободные
+        // половины, затем авто-изменение («Изменить», 9) ставит на место покрытой такую же.
         Assert.Equal(9, _db.OperationThatCreated(covered.Id));
     }
 
@@ -253,11 +228,10 @@ public sealed class ReserveReleaseTests : IDisposable
         Assert.DoesNotContain(LiveAll("Кирпич половинка"), i => i.Reserved);
         Assert.DoesNotContain(LiveAll("Кирпич обломок"), i => i.Reserved);
 
-        // Основание осталось, но освободилось — прежняя запись заменена свободной.
+        // Части сменили название – резерв утерян, необязательство удалено (решение пользователя,
+        // 01.10.2026; прежде основание оставалось свободным).
         Assert.False(Info(ground.Id).Available);
-        var free = Ground("Кирпич");
-        Assert.Equal(-10, free.Quantity);
-        Assert.False(free.Reserved);
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Planned);
     }
 
     [Fact]

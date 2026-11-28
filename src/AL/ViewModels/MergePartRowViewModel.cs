@@ -1,34 +1,38 @@
-﻿using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
+using AL.Data;
 using AL.Services;
 
 namespace AL.ViewModels;
 
 /// <summary>
 /// Строка ярлыка «Было» окна соединения: исходный объект и берущаяся от него часть
-/// (количество/масса/сумма — правятся). Значения хранятся в <see cref="FieldEntry"/>,
+/// (числовые показатели — правятся). Значения хранятся в <see cref="FieldEntry"/>,
 /// поэтому одинаково работают и в таблице (столбцы), и в форме («Поле/Значение»).
 /// Проверка выполняется при ЛЮБОМ изменении значения (Enter, клик, переход): некорректный
 /// ввод (больше исходного, отрицательное, нечисловое, дробное количество, значение в
-/// отсутствующей свойстве) откатывается к прежнему значению с сообщением. При первой
+/// отсутствующей свойстве) передаётся обработчику окна и остаётся для исправления. При первой
 /// корректной правке остальные показатели меняются пропорционально (количество — с
 /// округлением). Если числа не менять — объект берётся целиком (точные исходные значения).
+///
+/// ПОКАЗАТЕЛИ — ПО ПЕРЕЧНЮ ИЗМЕРИТЕЛЕЙ (этап 1 «новых измерителей», 26.09.2026): поле, последнее
+/// верное значение, «родная» блокировка и сохранённое значение — по одному на измеритель
+/// (<see cref="Measures.All"/>); прежние <see cref="QtyField"/>/<see cref="MassField"/>/
+/// <see cref="SumField"/> и тройка «взятого» остались свойствами для окон.
 /// </summary>
-public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
+public sealed partial class MergePartRowViewModel : IFieldRow, IMeasureRow, INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private bool _showNegativeSign;
-    private bool _natQtyRO, _natMassRO, _natSumRO; // «родная» блокировка полей (для восстановления)
+    private readonly bool[] _natRO = new bool[Measures.Count]; // «родная» блокировка полей (для восстановления)
 
     /// <summary>Показываются ли числа со знаком минуса (плановое удаление → плановое выбытие).</summary>
     public bool ShowNegativeSign => _showNegativeSign;
 
     // Что было до перехода к плановому выбытию — возвращается, когда момент снова текущий.
-    private string _savedQty = string.Empty, _savedMass = string.Empty, _savedSum = string.Empty, _savedName = string.Empty;
+    private readonly string[] _saved = Enumerable.Repeat(string.Empty, Measures.Count).ToArray();
+    private string _savedName = string.Empty;
     private bool _savedUserEdited, _savedFirstEdit;
 
     /// <summary>
@@ -56,31 +60,37 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         {
             if (negative)
             {
-                _savedQty = _lastQty;
-                _savedMass = _lastMass;
-                _savedSum = _lastSum;
+                foreach (var m in Measures.All)
+                {
+                    _saved[m.Code] = _last[m.Code];
+                }
+
                 _savedName = NameField.Value;
                 _savedUserEdited = _userEdited;
                 _savedFirstEdit = _firstEditDone;
                 _firstEditDone = false; // первая правка величины выбытия снова идёт в пропорции
 
-                _lastQty = ApplySign(_lastQty, true);
-                _lastMass = ApplySign(_lastMass, true);
-                _lastSum = ApplySign(_lastSum, true);
+                foreach (var m in Measures.All)
+                {
+                    _last[m.Code] = ApplySign(_last[m.Code], true);
+                }
             }
             else
             {
-                _lastQty = _savedQty;
-                _lastMass = _savedMass;
-                _lastSum = _savedSum;
+                foreach (var m in Measures.All)
+                {
+                    _last[m.Code] = _saved[m.Code];
+                }
+
                 _userEdited = _savedUserEdited;
                 _firstEditDone = _savedFirstEdit;
                 NameField.Value = _savedName;
             }
 
-            QtyField.Value = _lastQty;
-            MassField.Value = _lastMass;
-            SumField.Value = _lastSum;
+            foreach (var m in Measures.All)
+            {
+                Fld(m).Value = _last[m.Code];
+            }
         }
         finally
         {
@@ -89,19 +99,21 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
 
         if (negative)
         {
-            _natQtyRO = QtyField.IsReadOnly;
-            _natMassRO = MassField.IsReadOnly;
-            _natSumRO = SumField.IsReadOnly;
-            QtyField.IsReadOnly = IsEmptyOrig(Field.Qty);
-            MassField.IsReadOnly = IsEmptyOrig(Field.Mass) || _cutForbidden;
-            SumField.IsReadOnly = IsEmptyOrig(Field.Sum) || _cutForbidden;
+            foreach (var m in Measures.All)
+            {
+                _natRO[m.Code] = Fld(m).IsReadOnly;
+                Fld(m).IsReadOnly = IsEmptyOrig(m) || (!m.IsPiece && _cutForbidden);
+            }
+
             NameField.IsReadOnly = false;
         }
         else
         {
-            QtyField.IsReadOnly = _natQtyRO;
-            MassField.IsReadOnly = _natMassRO;
-            SumField.IsReadOnly = _natSumRO;
+            foreach (var m in Measures.All)
+            {
+                Fld(m).IsReadOnly = _natRO[m.Code];
+            }
+
             NameField.IsReadOnly = !_allowNameEdit;
         }
 
@@ -144,12 +156,14 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     {
         // «Объект» — заголовок столбца названия в «Удалить».
         "Название" or "Объект" => NameField,
-        "Количество" or "К" => QtyField,
-        "Масса" or "М" => MassField,
-        "Номинал" or "Н" => SumField,
-        AL.Data.WorkTimeRule.Column or AL.Data.WorkTimeRule.Short => WorkField,
+        WorkTimeRule.Column or WorkTimeRule.Short => WorkField,
+        Labor.ConsumedShort => ConsumedField,
+        Labor.SpentShort => SpentField,
         "Контрагент" => CounterpartyField,
-        _ => null
+        // Новый интерфейс величин (05.10.2026): «Число» – посредник поля своего измерителя.
+        "Число" => UnitNumberField,
+        "Ед." or "Единица измерения" or "Ед. измерения" => UnitField, // список единиц – в рамке, как прочие правимые (06.10.2026)
+        _ => Measures.ByShortOrField(columnHeader) is { } m ? Fld(m) : null
     };
 
     private const string MoneyFormat = "0.00";
@@ -161,48 +175,63 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     private bool _cutForbidden;                           // составной: при изъятии части не режется (см. ForbidCutIfComposite)
     private bool _userEdited;                             // пользователь менял числа (иначе объект берётся целиком)
 
-    private string _lastQty;                             // последнее корректное значение (для отката)
-    private string _lastMass;
-    private string _lastSum;
+    private readonly string[] _last = new string[Measures.Count];   // последнее корректное значение (для отката)
+    private readonly FieldEntry[] _fields = new FieldEntry[Measures.Count];
 
     private readonly bool _allowNameEdit;
+    private readonly bool _lockNumbers;
 
     public MergePartRowViewModel(int objectId, string name,
         int? origQty, double? origMass, decimal? origSum, Action? onChanged,
         Action<FieldEntry, Action, string>? onInvalid = null,
         bool allowNameEdit = false, bool allowPartFromSingle = false,
-        double? workTime = null, bool withCounterparty = false, bool workByMeasure = false,
+        double? workTime = null, bool withCounterparty = true, bool workByMeasure = false,
         bool showWork = true,
         bool lockNumbers = false,
-        System.Collections.Generic.IReadOnlyCollection<string>? currencyNames = null,
+        IReadOnlyCollection<string>? currencyNames = null,
+        bool withPlanned = false)
+        : this(objectId, name, Amounts.Of(origQty, origMass, origSum), onChanged, onInvalid, allowNameEdit,
+            allowPartFromSingle, workTime, withCounterparty, workByMeasure, showWork, lockNumbers, currencyNames,
+            withPlanned)
+    {
+    }
+
+    public MergePartRowViewModel(int objectId, string name,
+        Amounts orig, Action? onChanged,
+        Action<FieldEntry, Action, string>? onInvalid = null,
+        bool allowNameEdit = false, bool allowPartFromSingle = false,
+        double? workTime = null, bool withCounterparty = true, bool workByMeasure = false,
+        bool showWork = true,
+        bool lockNumbers = false,
+        IReadOnlyCollection<string>? currencyNames = null,
         bool withPlanned = false)
     {
         _currencyNames = currencyNames;
         ObjectId = objectId;
         Name = name;
-        OrigQty = origQty;
-        OrigMass = origMass;
-        OrigSum = origSum;
+        Orig = orig;
         _onChanged = onChanged;
         _onInvalid = onInvalid;
         _allowNameEdit = allowNameEdit;
+        _lockNumbers = lockNumbers;
 
         // ОТРИЦАТЕЛЬНЫЙ плановый объект (плановое выбытие): определяющее тип поле хранит
         // величину со знаком минус. Тогда правка поля — это «сколько выбытия ОТМЕНИТЬ»
         // (тоже минусом, |часть| ≤ |целое|), а не «сколько взять». Проверка и «взятая
         // часть» для такой строки идут по особым правилам (см. ValidateNegative/CancelMagnitude).
-        NegativeMode = (origQty ?? 0) < 0 || (origMass ?? 0d) < 0d || (origSum ?? 0m) < 0m;
+        NegativeMode = orig.AnyNegative;
 
-        _lastQty = FormatInt(origQty);
-        _lastMass = FormatDouble(origMass);
-        _lastSum = FormatMoney(origSum);
+        foreach (var m in Measures.All)
+        {
+            _last[m.Code] = Format(m, orig[m]);
+        }
 
         // Объект в ЕДИНСТВЕННОМ экземпляре (Количество = 1) обычно берётся только целиком:
         // долей от одной штуки не бывает, поэтому числовые поля недоступны для правки.
         // Исключение — «Передать»/«Обменять» (allowPartFromSingle): часть отделяется по
         // МАССЕ (и сумме), как в «Разрезать»; количество при этом остаётся единицей.
-        var wholeByQty = origQty == 1;
-        var lockCount = wholeByQty || lockNumbers;            // количество = 1 править нельзя всегда
+        var wholeByQty = orig.Qty == 1;
+        var lockCount = wholeByQty || lockNumbers;
         var lockAmounts = (wholeByQty && !allowPartFromSingle) || lockNumbers;
 
         // lockNumbers — «числа этой стороны не правятся ВООБЩЕ». Нужен «Одолжить»: сторона
@@ -215,9 +244,25 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         // Ярлык поля — «Название», единообразно с «Стало». Название правится, если разрешено
         // (передача/обмен): под новым именем объект уходит контрагенту.
         NameField = new FieldEntry { Name = "Название", Value = name, IsReadOnly = !allowNameEdit };
-        QtyField = new FieldEntry { Name = "Количество", Value = _lastQty, IsReadOnly = lockCount || origQty is null or 0 };
-        MassField = new FieldEntry { Name = "Масса", Value = _lastMass, IsReadOnly = lockAmounts || origMass is null || origMass.Value == 0d };
-        SumField = new FieldEntry { Name = "Номинал", Value = _lastSum, IsReadOnly = lockAmounts || origSum is null || origSum.Value == 0m };
+        foreach (var m in Measures.All)
+        {
+            _fields[m.Code] = new FieldEntry
+            {
+                Name = m.Field,
+                Value = _last[m.Code],
+                IsReadOnly = (m.IsPiece ? lockCount : lockAmounts) || IsEmptyOrig(m)
+            };
+        }
+
+        // ПОЧЕМУ НЕ ПРАВИТСЯ (просьба пользователя, 05.10.2026) – подсказка запертой ячейки.
+        if (wholeByQty && !lockNumbers)
+        {
+            foreach (var m in Measures.All.Where(m => m.IsPiece || lockAmounts))
+            {
+                _fields[m.Code].LockTip = SingleTip;
+            }
+        }
+
         // «Сч» (Составной) и «Вщ» (Сложный) — только просмотр, значками. Стоят перед
         // названием, как во всех списках объектов.
         CompositeField = new FieldEntry { Name = "Сч", IconKind = "Composite", IconValue = false, IsReadOnly = true };
@@ -238,7 +283,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             {
                 ReserveField = new FieldEntry
                 {
-                    Name = AL.Data.ObjectReserve.ShortName, IconKind = "Reserve", IconValue = false, IsReadOnly = true
+                    Name = ObjectReserve.ShortName, IconKind = "Reserve", IconValue = false, IsReadOnly = true
                 };
             }
         }
@@ -262,10 +307,16 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         _workByMeasure = workByMeasure;
         WorkField = new FieldEntry
         {
-            Name = AL.Data.WorkTimeRule.Column,
-            Value = showWork ? AL.Data.WorkTimeRule.EditText(workTime) : string.Empty,
+            Name = WorkTimeRule.Column,
+            Value = showWork ? WorkTimeRule.EditText(workTime) : string.Empty,
             IsReadOnly = true
         };
+        _sourceLabor = workTime is double sw ? Labor.Of(sw) : Labor.Zero;
+        if (showWork)
+        {
+            ConsumedField.Value = WorkTimeRule.EditText(_sourceLabor.Consumed);
+            SpentField.Value = WorkTimeRule.EditText(_sourceLabor.Spent);
+        }
 
         // «Контрагент» — последним: в «Было» он только для просмотра (см. CounterpartyField).
         FormFields = new System.Collections.ObjectModel.ObservableCollection<FieldEntry>
@@ -281,12 +332,16 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
 
         FormFields.Add(NameField);
-        FormFields.Add(QtyField);
-        FormFields.Add(MassField);
-        FormFields.Add(SumField);
+        foreach (var m in Measures.All)
+        {
+            FormFields.Add(Fld(m));
+        }
+
+        // ТРУД – РАСЧЁТНЫЙ (решение пользователя, 16.10.2026): в форме вместо него Пв и Ов.
         if (showWork && workTime is not null)
         {
-            FormFields.Add(WorkField);
+            FormFields.Add(ConsumedField);
+            FormFields.Add(SpentField);
         }
 
         // «Контрагент» — только там, где он правится (см. SplitPartRowViewModel): у
@@ -295,9 +350,15 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         {
             FormFields.Add(CounterpartyField);
         }
-        QtyField.PropertyChanged += OnFieldChanged;
-        MassField.PropertyChanged += OnFieldChanged;
-        SumField.PropertyChanged += OnFieldChanged;
+
+        // О, Д, П – по правилу показа (см. MeasureDisplay); окно, подключив строку к своим
+        // измерителям (ShownMeasures.Attach), приводит форму к набору всех участников.
+        ApplyShownMeasures(m => MeasureDisplay.IsShown(m, new[] { orig }));
+
+        foreach (var m in Measures.All)
+        {
+            Fld(m).PropertyChanged += OnFieldChanged;
+        }
     }
 
     /// <summary>
@@ -316,9 +377,9 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// ПО КАКОМУ ПРАВИЛУ ДЕЛИТЬ ТРУД. Правил в Системе два, и они не совпадают:
     ///
     /// • ПО СУММЕ ПОКАЗАТЕЛЕЙ (по умолчанию) — «Собрать/Сплавить», «Удалить», «Передать»,
-    ///   «Разложить»: вес части есть количество + масса + номинал. Так делит их код записи;
+    ///   «Разложить»: вес части есть сумма всех показателей. Так делит их код записи;
     /// • ПО ИЗМЕРИТЕЛЮ (workByMeasure) — «Изменить»: доля берётся по ОДНОМУ показателю в
-    ///   порядке старшинства (количество → масса → номинал), как считает <c>ModifyObjects</c>.
+    ///   порядке старшинства (порядок перечня измерителей), как считает <c>ModifyObjects</c>.
     ///
     /// Держать одно правило на оба случая нельзя: у объекта с количеством 5 и массой 10,
     /// у которого берут «5 штук и 4 массы», первое даёт 9/15, второе — 5/5. Показать не то
@@ -331,7 +392,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     ///
     /// Взяли объект целиком — весь его труд. Взяли часть — труд делится вместе с вещью
     /// (правило «б») ровно тем же расчётом, каким пишет база
-    /// (<see cref="AL.Data.WorkTimeRule.Split"/>): общий код на окно и на хранилище, чтобы
+    /// (<see cref="WorkTimeRule.Split"/>): общий код на окно и на хранилище, чтобы
     /// показанное и записанное не могли разойтись.
     ///
     /// ЗАЧЕМ ПОКАЗЫВАТЬ. Пользователь видит в «Было» строку с полным трудом объекта и берёт
@@ -348,6 +409,14 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
                 return null;
             }
 
+            return TakenShareOf(work);
+        }
+    }
+
+    /// <summary>Доля величины, уходящая со взятой частью (Рв, Ов – одним расчётом, как в базе).</summary>
+    private double TakenShareOf(double work)
+    {
+        {
             // Плановое выбытие труда не делит: фактический объект остаётся нетронутым.
             if (IsWhole || PlannedMode)
             {
@@ -358,35 +427,36 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             {
                 // Доля по СТАРШЕМУ показателю — тот же порядок, что у WorkMeasure в хранилище.
                 var share = MeasureShare();
-                return AL.Data.WorkTimeRule.Round(work * share) ?? 0d;
+                return WorkTimeRule.Round(work * share) ?? 0d;
             }
 
-            var takenQty = TakenQty;
-            var remQty = OrigQty is null ? null : (int?)((OrigQty ?? 0) - (TakenQty ?? 0));
-            var remMass = OrigMass is null ? null : (double?)((OrigMass ?? 0d) - (TakenMass ?? 0d));
-            var remSum = OrigSum is null ? null : (decimal?)((OrigSum ?? 0m) - (TakenSum ?? 0m));
-
-            // У ШТУЧНОГО ОБЪЕКТА КОЛИЧЕСТВО НЕ МЕНЬШЕ ЕДИНИЦЫ. Разрезая штучный «с массой»
-            // (составной) по массе, база выдаёт и части, и остатку по одной штуке. Не повтори мы
-            // этого, вес остатка вышел бы нулевым там, где база считает его единицей, — и показанная
-            // доля разошлась бы с записанной. У весового и денежного количества нет (с 26.09.2026),
-            // и условие ниже для них не срабатывает.
-            var hasRemainder = (remQty ?? 0) > 0 || (remMass ?? 0d) > 1e-9 || (remSum ?? 0m) > 0m;
-            if (hasRemainder && OrigQty is > 0)
-            {
-                takenQty = Math.Max(1, takenQty ?? 0);
-                remQty = Math.Max(1, remQty ?? 0);
-            }
-
-            var takenWeight = AL.Data.WorkTimeRule.Weight(takenQty, TakenMass, TakenSum);
-            var remWeight = AL.Data.WorkTimeRule.Weight(remQty, remMass, remSum);
-
-            return AL.Data.WorkTimeRule.Split(work, new[] { takenWeight, remWeight })[0];
+            var (taken, rem) = TakenAndRemainder();
+            return WorkTimeRule.Split(work, new[] { WorkTimeRule.Weight(taken), WorkTimeRule.Weight(rem) })[0];
         }
     }
 
     /// <summary>
-    /// Доля взятого по ИЗМЕРИТЕЛЮ: количество → масса → номинал, первый непустой.
+    /// Взятое и остаток — как их запишет база. У ШТУЧНОГО ОБЪЕКТА КОЛИЧЕСТВО НЕ МЕНЬШЕ ЕДИНИЦЫ:
+    /// разрезая штучный «с массой» (составной) по массе, база выдаёт и части, и остатку по одной
+    /// штуке. Не повтори мы этого, вес остатка вышел бы нулевым там, где база считает его единицей,
+    /// — и показанная доля разошлась бы с записанной. У нештучного количества нет (с 26.09.2026),
+    /// и условие для них не срабатывает.
+    /// </summary>
+    private (Amounts Taken, Amounts Remainder) TakenAndRemainder()
+    {
+        var taken = Taken;
+        var rem = Orig.Minus(taken);
+        if (rem.AnyPositive && Orig.Value(Measures.Qty) > 0m)
+        {
+            taken = taken.With(Measures.Qty, Math.Max(1m, taken.Value(Measures.Qty)));
+            rem = rem.With(Measures.Qty, Math.Max(1m, rem.Value(Measures.Qty)));
+        }
+
+        return (taken, rem);
+    }
+
+    /// <summary>
+    /// Доля взятого по ИЗМЕРИТЕЛЮ: первый непустой в порядке перечня (количество → масса → номинал).
     ///
     /// СЧИТАЕТСЯ ОТ ПАРЫ «ЧАСТЬ + ОСТАТОК», а не от исходного числа, и ПОСЛЕ того же подъёма
     /// количества до единицы, что делает хранилище у штучного. Разница не умозрительная: у
@@ -395,34 +465,17 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// </summary>
     private double MeasureShare()
     {
-        var tQty = TakenQty;
-        var rQty = OrigQty is null ? null : (int?)((OrigQty ?? 0) - (TakenQty ?? 0));
-        var tMass = TakenMass;
-        var rMass = OrigMass is null ? null : (double?)((OrigMass ?? 0d) - (TakenMass ?? 0d));
-        var tSum = TakenSum;
-        var rSum = OrigSum is null ? null : (decimal?)((OrigSum ?? 0m) - (TakenSum ?? 0m));
-
-        var hasRemainder = (rQty ?? 0) > 0 || (rMass ?? 0d) > 1e-9 || (rSum ?? 0m) > 0m;
-        if (hasRemainder && OrigQty is > 0)
+        var (taken, rem) = TakenAndRemainder();
+        foreach (var m in Measures.All)
         {
-            tQty = Math.Max(1, tQty ?? 0);
-            rQty = Math.Max(1, rQty ?? 0);
+            var total = taken.Value(m) + rem.Value(m);
+            if (total != 0m)
+            {
+                return (double)(taken.Value(m) / total);
+            }
         }
 
-        var qtyTotal = (tQty ?? 0) + (rQty ?? 0);
-        if (qtyTotal != 0)
-        {
-            return (double)(tQty ?? 0) / qtyTotal;
-        }
-
-        var massTotal = (tMass ?? 0d) + (rMass ?? 0d);
-        if (massTotal != 0d)
-        {
-            return (tMass ?? 0d) / massTotal;
-        }
-
-        var sumTotal = (double)((tSum ?? 0m) + (rSum ?? 0m));
-        return sumTotal == 0d ? 1d : (double)(tSum ?? 0m) / sumTotal;
+        return 1d;
     }
 
     /// <summary>
@@ -433,7 +486,12 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// </summary>
     public void ShowWorkRow(bool show)
     {
-        var at = FormFields.IndexOf(WorkField);
+        ShowWorkRowCore(show);
+    }
+
+    private void ShowWorkRowCore(bool show)
+    {
+        var at = FormFields.IndexOf(ConsumedField);
         if (show == (at >= 0))
         {
             return;
@@ -441,17 +499,21 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
 
         if (!show)
         {
-            FormFields.RemoveAt(at);
+            FormFields.Remove(ConsumedField);
+            FormFields.Remove(SpentField);
             OrigWork = null;
-            WorkField.Value = string.Empty;
+            WorkField.Value = ConsumedField.Value = SpentField.Value = string.Empty;
             return;
         }
 
         OrigWork = _sourceWork ?? 0d;
         RefreshWork();
 
-        var afterSum = FormFields.IndexOf(SumField);
-        FormFields.Insert(afterSum < 0 ? FormFields.Count : afterSum + 1, WorkField);
+        // После последнего числового поля.
+        var afterLast = ShownMeasures.LastMeasureIndex(FormFields, Fld);
+        var insertAt = afterLast < 0 ? FormFields.Count : afterLast + 1;
+        FormFields.Insert(insertAt, ConsumedField);
+        FormFields.Insert(insertAt + 1, SpentField);
     }
 
     /// <summary>
@@ -465,14 +527,43 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             return;
         }
 
-        WorkField.Value = AL.Data.WorkTimeRule.EditText(TakenWork);
+        WorkField.Value = WorkTimeRule.EditText(TakenWork);
+        ConsumedField.Value = WorkTimeRule.EditText(TakenShareOf(_sourceLabor.Consumed));
+        SpentField.Value = WorkTimeRule.EditText(TakenShareOf(_sourceLabor.Spent));
     }
+
+    private Labor _sourceLabor;
+
+    /// <summary>Пв и Ов взятой части (окно о труде не говорит – ноль).</summary>
+    public Labor TakenLabor => OrigWork is null ? Labor.Zero : new(TakenShareOf(_sourceLabor.Consumed), TakenShareOf(_sourceLabor.Spent));
+
+    /// <summary>
+    /// НАКОПИТЕЛИ ТРУДА ОБЪЕКТА (Пв, Ов; решение пользователя, 16.10.2026): строка показывает их долю во взятой части вместо Труда.
+    /// Не задано – из Труда как воздействие.
+    /// </summary>
+    public Labor SourceLabor
+    {
+        get => _sourceLabor;
+        set
+        {
+            _sourceLabor = value;
+            RefreshWork();
+        }
+    }
+
+    /// <summary>«Потребленное время» (Пв) взятой части – просмотр.</summary>
+    public FieldEntry ConsumedField { get; } = new() { Name = Labor.ConsumedShort, IsReadOnly = true };
+
+    /// <summary>«Отработанное время» (Ов) взятой части – просмотр.</summary>
+    public FieldEntry SpentField { get; } = new() { Name = Labor.SpentShort, IsReadOnly = true };
 
     public int ObjectId { get; }
     public string Name { get; }
-    public int? OrigQty { get; }
-    public double? OrigMass { get; }
-    public decimal? OrigSum { get; }
+
+    /// <summary>Исходные величины объекта по всем измерителям (пусто — показателя нет).</summary>
+    public Amounts Orig { get; }
+
+    public int? OrigQty => Orig.Qty;
 
     /// <summary>
     /// Строка — ОТРИЦАТЕЛЬНЫЙ плановый объект (плановое выбытие): определяющее тип поле
@@ -480,6 +571,11 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// <see cref="CancelMagnitude"/>). Проверяется по <see cref="ValidateNegative"/>.
     /// </summary>
     public bool NegativeMode { get; }
+    public bool Actualizing { get; set; }
+    public Action<FieldEntry>? ValidNumber { get; set; }
+
+    /// <summary>Определяющий измеритель отрицательной строки — первый показатель меньше нуля (в порядке перечня).</summary>
+    private Measure? NegativeMeasure => Measures.All.FirstOrDefault(m => Orig.Value(m) < 0m);
 
     /// <summary>
     /// Отменяемая величина планового выбытия (МОДУЛЬ определяющего поля): при частичной
@@ -490,31 +586,26 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     {
         get
         {
-            if (!NegativeMode)
+            if (!NegativeMode || NegativeMeasure is not { } m)
             {
                 return 0m;
             }
 
-            var fld = (OrigQty ?? 0) < 0 ? QtyField : (OrigMass ?? 0d) < 0d ? MassField : SumField;
-            if (!TryParse(fld.Value, out var v))
+            if (!TryParse(Fld(m).Value, out var v))
             {
                 return 0m;
             }
 
-            var origMag = (OrigQty ?? 0) < 0 ? Math.Abs((double)OrigQty!.Value)
-                : (OrigMass ?? 0d) < 0d ? Math.Abs(OrigMass!.Value)
-                : Math.Abs((double)OrigSum!.Value);
+            var origMag = Math.Abs(Orig.Value(m));
 
             // До хранимой точности — иначе гасимая доля и остаток обязательства округлятся
             // порознь и разойдутся с исходной величиной (см. TakenMass).
-            var digits = (OrigQty ?? 0) < 0 ? 0 : (OrigMass ?? 0d) < 0d ? 4 : 2;
-            return decimal.Round((decimal)Math.Min(Math.Abs(v), origMag), digits,
-                MidpointRounding.AwayFromZero);
+            return m.Round(Math.Min((decimal)Math.Abs(v), origMag));
         }
     }
 
     /// <summary>
-    /// Тип объекта для значка столбца «Тип»: 0 — штучный (есть количество),
+    /// Тип объекта для значка столбца «Тип» — код измерителя: 0 — штучный (есть количество),
     /// 1 — весовой (есть масса), 2 — денежный (есть номинал). Берётся из типизированных
     /// исходных значений (пусто/null — ноль).
     ///
@@ -526,31 +617,23 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// ВАЛЮТА ПЕРЕКРЫВАЕТ ЧИСЛА: название из допсправочника валют само означает «денежный»
     /// (так же считают списки объектов и справочник объектов).
     /// </summary>
-    public int ObjectType
-    {
-        get
-        {
-            if (ObjectNumericRule.IsCurrencyName(_currencyNames, Name))
-            {
-                return 2;
-            }
+    public int ObjectType => AL.Services.AbstractNames.TypeCode(ObjectMeasure.Code, Name);
 
-            var quantity = Math.Abs(OrigQty ?? 0);
-            var mass = Math.Abs(OrigMass ?? 0d);
-            var nominal = Math.Abs(OrigSum ?? 0m);
-            return quantity > 0 ? 0 : (mass > 0d ? 1 : (nominal > 0m ? 2 : 0));
-        }
-    }
+    /// <summary>Измеритель объекта (см. <see cref="ObjectType"/>); пустая строка — количество.</summary>
+    public Measure ObjectMeasure
+        => ObjectNumericRule.IsCurrencyName(_currencyNames, Name)
+            ? Measures.Sum
+            : Orig.Abs().FirstNonZero() ?? Measures.Qty;
 
     // Поля-значения (правятся). В таблице — по столбцу на каждое; в форме — все строками.
     /// <summary>«Контрагент» исходного объекта — для показа в «Было» (правки здесь нет).</summary>
-    public FieldEntry CounterpartyField { get; } = new() { Name = "Контрагент", IsReadOnly = true };
+    public FieldEntry CounterpartyField { get; } = new() { Name = "Контрагент", IsReadOnly = true, IsObjectLevel = true };
 
     public FieldEntry NameField { get; }
 
     /// <summary>Названия из допсправочника валют — их передаёт окно (один запрос на окно).
     /// null — окно о валютах не спрашивало.</summary>
-    private readonly System.Collections.Generic.IReadOnlyCollection<string>? _currencyNames;
+    private readonly IReadOnlyCollection<string>? _currencyNames;
 
     /// <summary>Значок «Тип» (штучный/весовой/денежный) для режима «Форма» — только просмотр.</summary>
     public FieldEntry TypeField { get; }
@@ -576,14 +659,24 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         ComplexField.IconValue = complex;
     }
 
+    /// <summary>Подсказки запертых величин (просьба пользователя, 05.10.2026).</summary>
+    public const string SingleTip =
+        "Объект в одном экземпляре берётся только целиком. Часть можно получить через «Разрезать».";
+
+    public const string CompositeSingleTip =
+        "Составной объект в одном экземпляре берётся только целиком. Часть можно получить через «Разрезать» или «Разобрать».";
+
+    public const string CompositeHeapTip =
+        "У составного объекта часть берётся только целыми штуками – масса и прочие величины уходят в той же доле.";
+
     /// <summary>
     /// СОСТАВНОЙ ОБЪЕКТ ПРИ ИЗЪЯТИИ ЧАСТИ НЕ РЕЖЕТСЯ (решение пользователя, 11.09.2026).
     ///
     /// У кучи одинаковых составных объектов часть изымается ПО КОЛИЧЕСТВУ — это деление кучи,
     /// каждая штука остаётся собой. А часть массы или номинала (и любая часть единственной штуки)
     /// — это авто-разрезание, которое у составного теряет структуру. Поэтому у составного:
-    /// • «Масса» и «Номинал» заперты насовсем — они следуют за количеством в той же доле
-    ///   (пересчитываются при КАЖДОЙ правке количества, а не только при первой);
+    /// • сопутствующие показатели («Масса», «Номинал» …) заперты насовсем — они следуют за
+    ///   количеством в той же доле (пересчитываются при КАЖДОЙ правке количества, а не только при первой);
     /// • «Количество» правится, только если штук больше одной.
     /// Запертое остаётся запертым и после снятия знака «минус» (запомненное «родное» состояние
     /// тоже «только чтение»).
@@ -601,32 +694,38 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
 
         _cutForbidden = true;
 
-        MassField.IsReadOnly = true;
-        SumField.IsReadOnly = true;
-        _natMassRO = true;
-        _natSumRO = true;
+        foreach (var m in Measures.All.Where(m => !m.IsPiece))
+        {
+            Fld(m).IsReadOnly = true;
+            _natRO[m.Code] = true;
+            Fld(m).LockTip = OrigQty is > 1 ? CompositeHeapTip : CompositeSingleTip;
+        }
 
         if (OrigQty is not > 1)
         {
             QtyField.IsReadOnly = true;
-            _natQtyRO = true;
+            _natRO[Measures.Qty.Code] = true;
+            QtyField.LockTip = CompositeSingleTip;
         }
     }
-    public FieldEntry QtyField { get; }
-    public FieldEntry MassField { get; }
-    public FieldEntry SumField { get; }
+
+    public FieldEntry QtyField => Fld(Measures.Qty);
+    public FieldEntry MassField => Fld(Measures.Mass);
+    public FieldEntry SumField => Fld(Measures.Sum);
+    // Новые измерители (этап 3, 27.09.2026) — те же поля перечня, для привязок разметки.
+    public FieldEntry VolumeField => Fld(Measures.Volume);
+    public FieldEntry LengthField => Fld(Measures.Length);
+    public FieldEntry AreaField => Fld(Measures.Area);
+
+    /// <summary>Поле показателя по измерителю.</summary>
+    public FieldEntry FieldOf(Measure m) => Fld(m);
+
+    /// <summary>Строки формы – по показываемым измерителям окна (см. ShownMeasures).</summary>
+    public void ApplyShownMeasures(Func<Measure, bool> shown) => ShownMeasures.Sync(FormFields, Fld, shown);
 
     /// <summary>Значок «Пл» (разряд) для формы — присутствует только при withPlanned.</summary>
     public FieldEntry? PlannedField { get; }
 
-    /// <summary>
-    /// Разряд объекта для значка «Пл»: 0 — фактический, 1/2 — ОБЯЗАТЕЛЬСТВО в срок/просроченное,
-    /// 3/4 — плановый без контрагента в срок/просроченный. Те же коды, что во всех списках
-    /// (см. <c>ComplectRow.PlannedCode</c>). Значение ставит окно; по умолчанию фактический.
-    ///
-    /// Присваивание тянет за собой и строку формы: столбец таблицы читает это свойство прямо,
-    /// а форме нужен FieldEntry — держать их порознь значило бы однажды забыть про один из двух.
-    /// </summary>
     /// <summary>
     /// ЗАРЕЗЕРВИРОВАН ЛИ ОБЪЕКТ (решение пользователя, 12.09.2026): по нему в таблице окна
     /// рисуется значок «Рз» — звёздочка. Значение ставит окно из сведений об объекте
@@ -667,6 +766,14 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// </summary>
     public bool ReservedInBase { get; set; }
 
+    /// <summary>
+    /// Разряд объекта для значка «Пл»: 0 — фактический, 1/2 — ОБЯЗАТЕЛЬСТВО в срок/просроченное,
+    /// 3/4 — плановый без контрагента в срок/просроченный. Те же коды, что во всех списках
+    /// (см. <c>ComplectRow.PlannedCode</c>). Значение ставит окно; по умолчанию фактический.
+    ///
+    /// Присваивание тянет за собой и строку формы: столбец таблицы читает это свойство прямо,
+    /// а форме нужен FieldEntry — держать их порознь значило бы однажды забыть про один из двух.
+    /// </summary>
     public int PlannedStatus
     {
         get => _plannedStatus;
@@ -684,11 +791,11 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
 
     /// <summary>Рабочее время исходного объекта — только просмотр (см. конструктор).</summary>
     public FieldEntry WorkField { get; } = new()
-        { Name = AL.Data.WorkTimeRule.Column, IsReadOnly = true };
+        { Name = WorkTimeRule.Column, IsReadOnly = true };
 
     /// <summary>
     /// Строки формы «Поле/Значение»: четыре значка объекта (Тип, Сч, Вщ и — по просьбе окна —
-    /// Пл), затем Название, [свойства справочника], Количество, Масса, Номинал и «Рв».
+    /// Пл), затем Название, [свойства справочника], числовые показатели по перечню измерителей и «Рв».
     ///
     /// НАБЛЮДАЕМЫЙ СПИСОК: строка «Рв» появляется и исчезает, пока окно открыто (галочка показа
     /// рабочего времени, Shift+Ctrl+W).
@@ -715,7 +822,10 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
     }
 
-    /// <summary>Значение свойства по имени столбца — для привязки столбцов таблицы «Было».</summary>
+    /// <summary>
+    /// Значение свойства по имени столбца — для привязки столбцов таблицы «Было» («[Город]», MergeOperationView).
+    /// ⚠️ Ссылок из кода нет – только пути привязок (не удалять).
+    /// </summary>
     public string? this[string column]
     {
         get
@@ -732,8 +842,6 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
     }
 
-    private enum Field { Qty, Mass, Sum }
-
     private void OnFieldChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(FieldEntry.Value))
@@ -741,21 +849,17 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             return;
         }
 
-        if (ReferenceEquals(sender, QtyField))
+        foreach (var m in Measures.All)
         {
-            OnEdited(Field.Qty);
-        }
-        else if (ReferenceEquals(sender, MassField))
-        {
-            OnEdited(Field.Mass);
-        }
-        else if (ReferenceEquals(sender, SumField))
-        {
-            OnEdited(Field.Sum);
+            if (ReferenceEquals(sender, Fld(m)))
+            {
+                OnEdited(m);
+                return;
+            }
         }
     }
 
-    private void OnEdited(Field f)
+    private void OnEdited(Measure f)
     {
         if (_adjusting)
         {
@@ -766,12 +870,12 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         var error = Validate(f, text);
         if (error is not null)
         {
-            // Некорректно: откат к прежнему значению и сообщение — откладываются родителем
-            // (чтобы не менять источник прямо во время фиксации правки ячейки).
+            // Некорректно: родитель указывает на поле после фиксации правки ячейки.
             _onInvalid?.Invoke(Fld(f), () => RevertField(f), error);
             return;
         }
 
+        ValidNumber?.Invoke(Fld(f));
         if (PlannedMode)
         {
             OnPlannedEdited(f, text);
@@ -782,8 +886,8 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         _userEdited = true;
 
         // Пропорциональный пересчёт остальных показателей — только при первой правке.
-        // У составного — при КАЖДОЙ правке количества: масса и номинал заперты и обязаны идти в доле.
-        if ((!_firstEditDone || (_cutForbidden && f == Field.Qty)) && !IsEmptyOrig(f) && TryParse(text, out var v) && v > 0)
+        // У составного — при КАЖДОЙ правке количества: сопутствующие показатели заперты и обязаны идти в доле.
+        if ((!_firstEditDone || (_cutForbidden && f.IsPiece)) && !IsEmptyOrig(f) && TryParse(text, out var v) && v > 0)
         {
             var orig = OrigOf(f);
             if (orig > 0)
@@ -803,10 +907,10 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// <summary>
     /// Правка величины планового выбытия: вписанное показывается минусом (минус можно и не
     /// набирать), первая правка ведёт остальные показатели в той же доле — без потолка
-    /// исходного: выбытие вправе превышать наличие. У составного масса и номинал следуют за
+    /// исходного: выбытие вправе превышать наличие. У составного сопутствующие показатели следуют за
     /// количеством при каждой правке.
     /// </summary>
-    private void OnPlannedEdited(Field f, string text)
+    private void OnPlannedEdited(Measure f, string text)
     {
         var signed = ApplySign(text, true);
         _adjusting = true;
@@ -822,7 +926,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         SetLast(f, signed);
         _userEdited = true;
 
-        if ((!_firstEditDone || (_cutForbidden && f == Field.Qty)) && !IsEmptyOrig(f)
+        if ((!_firstEditDone || (_cutForbidden && f.IsPiece)) && !IsEmptyOrig(f)
             && TryParse(signed, out var v) && v != 0)
         {
             var orig = OrigOf(f);
@@ -837,31 +941,23 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         _onChanged?.Invoke();
     }
 
-    private void ScalePlanned(Field edited, double ratio)
+    private void ScalePlanned(Measure edited, double ratio)
     {
         _adjusting = true;
         try
         {
-            if (edited != Field.Qty && OrigQty is > 0)
+            foreach (var m in Measures.All)
             {
-                var q = (int)Math.Round(OrigQty.Value * ratio, MidpointRounding.AwayFromZero);
-                _lastQty = "-" + FormatInt(Math.Max(1, q));
-                QtyField.Value = _lastQty;
-            }
+                if (m == edited || Orig.Value(m) <= 0m)
+                {
+                    continue;
+                }
 
-            if (edited != Field.Mass && OrigMass is > 0)
-            {
-                var mass = Math.Max(0.0001, Math.Round(OrigMass.Value * ratio, 4, MidpointRounding.AwayFromZero));
-                _lastMass = "-" + FormatDouble(mass);
-                MassField.Value = _lastMass;
-            }
-
-            if (edited != Field.Sum && OrigSum is > 0)
-            {
-                var sum = Math.Max(0.01m, Math.Round((decimal)((double)OrigSum.Value * ratio), 2,
-                    MidpointRounding.AwayFromZero));
-                _lastSum = "-" + FormatMoney(sum);
-                SumField.Value = _lastSum;
+                // Целое (количество) — не меньше единицы; дробное — не меньше хранимой доли.
+                var scaled = m.Round(Orig.Value(m) * (decimal)ratio);
+                var value = Math.Max(m.Epsilon, scaled);
+                _last[m.Code] = "-" + Format(m, value);
+                Fld(m).Value = _last[m.Code];
             }
         }
         finally
@@ -870,7 +966,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
     }
 
-    private void RevertField(Field f)
+    private void RevertField(Measure f)
     {
         _adjusting = true;
         try
@@ -883,49 +979,49 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
     }
 
-    private void ScaleOthers(Field edited, double ratio)
+    private void ScaleOthers(Measure edited, double ratio)
     {
         _adjusting = true;
         try
         {
-            if (edited != Field.Qty && OrigQty is > 0)
+            foreach (var m in Measures.All)
             {
-                // Количество целочисленно и строго больше нуля: при малой доле
-                // округление вниз дало бы 0, а нулевого количества не бывает.
-                var q = (int)Math.Round(OrigQty.Value * ratio, MidpointRounding.AwayFromZero);
-                _lastQty = FormatInt(Clamp(Math.Max(1, q), OrigQty.Value));
-                QtyField.Value = _lastQty;
-            }
-
-            if (edited != Field.Mass && OrigMass is > 0)
-            {
-                var mass = Math.Round(Clamp(OrigMass.Value * ratio, OrigMass.Value), 4,
-                    MidpointRounding.AwayFromZero);
-
-                // Масса хранится с четырьмя знаками: у совсем малых величин доля части
-                // округляется до нуля, и поделить её, не нарушив правил, нельзя.
-                if (mass <= 0)
+                if (m == edited || Orig.Value(m) <= 0m)
                 {
-                    _onInvalid?.Invoke(MassField, () => { },
-                        "Объект обладает слишком маленькой массой для разрезания, " +
-                        "поэтому ей присваивается значение 0.");
+                    continue;
                 }
 
-                _lastMass = FormatDouble(mass);
-                MassField.Value = _lastMass;
-            }
-
-            if (edited != Field.Sum && OrigSum is > 0)
-            {
-                var sum = Math.Round((decimal)Clamp((double)OrigSum.Value * ratio, (double)OrigSum.Value), 2,
-                    MidpointRounding.AwayFromZero);
-                if (sum <= 0m)
+                var orig = Orig.Value(m);
+                decimal value;
+                if (m.IsInteger)
                 {
-                    sum = Math.Min(0.01m, OrigSum.Value); // сумма строго больше нуля
+                    // Количество целочисленно и строго больше нуля: при малой доле
+                    // округление вниз дало бы 0, а нулевого количества не бывает.
+                    var q = m.Round(orig * (decimal)ratio);
+                    value = Clamp(Math.Max(1m, q), orig);
+                }
+                else if (m.IsMoney)
+                {
+                    value = m.Round(Clamp(orig * (decimal)ratio, orig));
+                    if (value <= 0m)
+                    {
+                        value = Math.Min(m.Epsilon, orig); // сумма строго больше нуля
+                    }
+                }
+                else
+                {
+                    value = m.Round(Clamp(orig * (decimal)ratio, orig));
+
+                    // Масса хранится с четырьмя знаками: у совсем малых величин доля части
+                    // округляется до нуля, и поделить её, не нарушив правил, нельзя.
+                    if (value <= 0m)
+                    {
+                        _onInvalid?.Invoke(Fld(m), () => { }, TooSmallMessage(m));
+                    }
                 }
 
-                _lastSum = FormatMoney(sum);
-                SumField.Value = _lastSum;
+                _last[m.Code] = Format(m, value);
+                Fld(m).Value = _last[m.Code];
             }
         }
         finally
@@ -934,8 +1030,14 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         }
     }
 
+    /// <summary>Сообщение о ничтожной величине: у массы — прежний текст, у прочих — с именем показателя.</summary>
+    private static string TooSmallMessage(Measure m)
+        => m == Measures.Mass
+            ? "Объект обладает слишком маленькой массой для разрезания, поэтому ей присваивается значение 0."
+            : $"Объект обладает слишком маленькой величиной «{m.Field}» для разрезания, поэтому ей присваивается значение 0.";
+
     /// <summary>Проверить значение поля. Возвращает сообщение об ошибке или null.</summary>
-    private string? Validate(Field f, string? text)
+    private string? Validate(Measure f, string? text)
     {
         var t = (text ?? string.Empty).Trim();
 
@@ -963,8 +1065,8 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         {
             // Количество обязательно: части с нулевым количеством не бывает.
             // Сумма может остаться пустой — это ноль; масса тоже (правило «>= 0»).
-            return f == Field.Qty
-                ? "«Количество» должно быть заполнено – оно не может быть нулевым."
+            return f.IsPiece
+                ? NumericField.NotZeroMessage
                 : null;
         }
 
@@ -976,24 +1078,24 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
 
         if (v < 0)
         {
-            return $"«{Label(f)}» не может быть отрицательным.";
+            return OperationInputFeedback.Positive;
         }
 
         if (v > OrigOf(f) + 1e-9)
         {
-            return $"«{Label(f)}» не может быть больше исходного значения ({FormatOrig(f)}) – часть не больше целого.";
+            return OperationInputFeedback.ExceedsOriginal;
         }
 
-        if (f == Field.Qty && Math.Abs(v - Math.Round(v)) > 1e-9)
+        if (f.IsInteger && Math.Abs(v - Math.Round(v)) > 1e-9)
         {
-            return "«Количество» должно быть целым числом.";
+            return NumericField.IntegerMessage;
         }
 
         // Форматы: количество строго больше нуля и целочисленно; сумма и масса —
         // от нуля (пустая ячейка означает ноль).
-        if (f == Field.Qty && v <= 0)
+        if (f.IsPiece && v <= 0)
         {
-            return "«Количество» должно быть больше нуля.";
+            return NumericField.GreaterThanZeroMessage;
         }
 
         return null;
@@ -1005,7 +1107,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// отрицательным (или пустым — «отменить всё»), по модулю не больше исходного; количество
     /// целочисленно. Прочие поля (не определяющие тип) остаются пустыми.
     /// </summary>
-    private string? ValidateNegative(Field f, string t)
+    private string? ValidateNegative(Measure f, string t)
     {
         var orig = OrigOf(f); // < 0 у определяющего тип поля, иначе 0
 
@@ -1029,24 +1131,24 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             return ObjectNumericRule.FormatMessage(Label(f));
         }
 
-        if (v > 0)
+        if (v > 0 || (Actualizing && v == 0))
         {
-            return $"«{Label(f)}» планового выбытия отрицательна: укажите значение со знаком минус.";
+            return OperationInputFeedback.Negative;
         }
 
         if (Math.Abs(v) > Math.Abs(orig) + 1e-9)
         {
-            return $"«{Label(f)}» по модулю не может быть больше исходного значения ({FormatOrig(f)}).";
+            return OperationInputFeedback.ExceedsOriginal;
         }
 
-        if (f == Field.Qty && Math.Abs(v - Math.Round(v)) > 1e-9)
+        if (f.IsInteger && Math.Abs(v - Math.Round(v)) > 1e-9)
         {
-            return "«Количество» должно быть целым числом.";
+            return NumericField.IntegerMessage;
         }
 
-        if (f == Field.Qty && v == 0)
+        if (f.IsPiece && v == 0)
         {
-            return "«Количество» должно быть отличным от нуля.";
+            return NumericField.NotZeroMessage;
         }
 
         return null;
@@ -1057,7 +1159,7 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// число по модулю, без потолка исходного; определяющее тип поле не пусто и не ноль,
     /// количество целое.
     /// </summary>
-    private string? ValidatePlanned(Field f, string t)
+    private string? ValidatePlanned(Measure f, string t)
     {
         if (IsEmptyOrig(f))
         {
@@ -1066,11 +1168,11 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
                 : $"У объекта нет свойства «{Label(f)}» – её нельзя задавать.";
         }
 
-        var defining = ObjectType switch { 0 => Field.Qty, 1 => Field.Mass, _ => Field.Sum };
+        var defining = ObjectMeasure;
         if (string.IsNullOrWhiteSpace(t))
         {
-            return f == Field.Qty || f == defining
-                ? $"«{Label(f)}» планового выбытия должно быть заполнено."
+            return f.IsPiece || f == defining
+                ? NumericField.EmptyMessage
                 : null;
         }
 
@@ -1079,19 +1181,19 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
             return ObjectNumericRule.FormatMessage(Label(f));
         }
 
-        if (f == Field.Qty && Math.Abs(v - Math.Round(v)) > 1e-9)
+        if (v >= 0)
         {
-            return "«Количество» должно быть целым числом.";
+            return OperationInputFeedback.Negative;
         }
 
-        if ((f == Field.Qty || f == defining) && v == 0)
+        if (f.IsInteger && Math.Abs(v - Math.Round(v)) > 1e-9)
         {
-            return $"«{Label(f)}» планового выбытия должно быть отличным от нуля.";
+            return NumericField.IntegerMessage;
         }
 
-        if (f == Field.Mass && v != 0 && Math.Round(Math.Abs(v), 4) == 0)
+        if (!f.IsInteger && !f.IsMoney && v != 0 && f.Round((decimal)Math.Abs(v)) == 0m)
         {
-            return "«Масса» меньше наименьшей хранимой доли (0,0001).";
+            return NumericField.RoundingMessage;
         }
 
         return null;
@@ -1102,17 +1204,59 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// Возвращает сообщение об ошибке или null, если всё допустимо.
     /// </summary>
     public string? ValidateCurrent()
-        => Validate(Field.Qty, QtyField.Value)
-           ?? Validate(Field.Mass, MassField.Value)
-           ?? Validate(Field.Sum, SumField.Value);
+    {
+        foreach (var m in Measures.All)
+        {
+            if (Validate(m, Fld(m).Value) is { } error)
+            {
+                return error;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// ВЗЯТАЯ ЧАСТЬ по всем измерителям (null — у объекта нет показателя). ОКРУГЛЯЕТСЯ ДО ХРАНИМОЙ
+    /// ТОЧНОСТИ (как база). Иначе часть и остаток округлялись бы ПОРОЗНЬ и уже не сходились с
+    /// целым: от массы 1,0000 «взять 0,00005» давало часть 0,0001 и остаток 1,0000 — 0,0001 из
+    /// воздуха. Округление здесь, в одном месте, закрывает все окна, которые этой строкой пользуются.
+    /// </summary>
+    public Amounts Taken
+    {
+        get
+        {
+            var a = Amounts.Empty;
+            foreach (var m in Measures.All)
+            {
+                a = a.With(m, TakenOf(m));
+            }
+
+            return a;
+        }
+    }
+
+    /// <summary>Взятое по измерителю (null — у объекта нет показателя).</summary>
+    public decimal? TakenOf(Measure m)
+    {
+        if (Orig[m] is not { } orig)
+        {
+            return null;
+        }
+
+        if (!TryParse(Fld(m).Value, out var v))
+        {
+            return 0m;
+        }
+
+        var clamped = Clamp(Unsigned(v), Ceiling((double)orig));
+        return m.Round((decimal)clamped);
+    }
 
     /// <summary>Взятое количество (null — у объекта нет количества).</summary>
-    public int? TakenQty => OrigQty is null
-        ? null
-        : (TryParse(QtyField.Value, out var v) ? Clamp((int)Math.Round(Unsigned(v), MidpointRounding.AwayFromZero), Ceiling(OrigQty.Value)) : 0);
+    public int? TakenQty => Taken.Qty;
 
     // Потолок «взятого»: у части — исходное, у планового выбытия его нет (см. SetSignedDisplay).
-    private int Ceiling(int orig) => PlannedMode ? int.MaxValue : orig;
     private double Ceiling(double orig) => PlannedMode ? double.MaxValue : orig;
 
     /// <summary>
@@ -1123,28 +1267,8 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// </summary>
     private double Unsigned(double v) => _showNegativeSign && !NegativeMode ? Math.Abs(v) : v;
 
-    /// <summary>
-    /// Взятая масса (null — у объекта нет массы). ОКРУГЛЯЕТСЯ ДО ХРАНИМОЙ ТОЧНОСТИ (4 знака,
-    /// как <c>RoundMass</c> в репозитории). Иначе часть и остаток округлялись бы ПОРОЗНЬ и уже
-    /// не сходились с целым: от массы 1,0000 «взять 0,00005» давало часть 0,0001 и остаток
-    /// 1,0000 — 0,0001 из воздуха. Округление здесь, в одном месте, закрывает все шесть окон,
-    /// которые этой строкой пользуются.
-    /// </summary>
-    public double? TakenMass => OrigMass is null
-        ? null
-        : (TryParse(MassField.Value, out var v)
-            ? Math.Round(Clamp(Unsigned(v), Ceiling(OrigMass.Value)), 4, MidpointRounding.AwayFromZero)
-            : 0d);
-
-    /// <summary>Взятая сумма (null — у объекта нет суммы). Округляется до копейки — по той же причине.</summary>
-    public decimal? TakenSum => OrigSum is null
-        ? null
-        : (TryParse(SumField.Value, out var v)
-            ? decimal.Round((decimal)Clamp(Unsigned(v), Ceiling((double)OrigSum.Value)), 2, MidpointRounding.AwayFromZero)
-            : 0m);
-
-    /// <summary>Правится ли название (передача/обмен).</summary>
-    public bool NameEditable => _allowNameEdit;
+    /// <summary>Взятая сумма (null — у объекта нет суммы); см. <see cref="Taken"/>.</summary>
+    public decimal? TakenSum => Taken.Sum;
 
     /// <summary>
     /// Новое название объекта, если пользователь его изменил (передача/обмен). null —
@@ -1181,76 +1305,45 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
     /// исходные значения — суммы частей в точности равны исходным) либо изменённые
     /// значения совпали с исходными.
     /// </summary>
-    public bool IsWhole =>
-        !_userEdited ||
-        (SameInt(TakenQty, OrigQty) && SameDouble(TakenMass, OrigMass) && SameDecimal(TakenSum, OrigSum));
+    public bool IsWhole
+    {
+        get
+        {
+            if (!_userEdited)
+            {
+                return true;
+            }
+
+            var taken = Taken;
+            return Measures.All.All(m => Math.Abs(taken.Value(m) - Orig.Value(m)) < 0.000000001m);
+        }
+    }
+
+    /// <summary>Есть ли правимое число (с него окно действия начинает ввод – ярлык «Было»; запрос пользователя, 08.10.2026).</summary>
+    public bool HasEditableNumber => Measures.All.Any(m => !Fld(m).IsReadOnly);
 
     /// <summary>Есть ли что брать (хотя бы один показатель больше нуля).</summary>
-    public bool HasAnyPositive =>
-        (TakenQty ?? 0) > 0 || (TakenMass ?? 0d) > 1e-9 || (TakenSum ?? 0m) > 0m;
+    public bool HasAnyPositive => Taken.AnyPositive;
 
     /// <summary>Значение считается «нет значения»: пусто или числовой ноль.</summary>
     private static bool IsBlankOrZero(string? s)
         => string.IsNullOrWhiteSpace(s) || (TryParse(s, out var v) && v == 0);
 
-    private bool IsEmptyOrig(Field f) => f switch
-    {
-        Field.Qty => OrigQty is null or 0,
-        Field.Mass => OrigMass is null || OrigMass.Value == 0d,
-        _ => OrigSum is null || OrigSum.Value == 0m,
-    };
+    private bool IsEmptyOrig(Measure f) => Orig.Value(f) == 0m;
 
-    private FieldEntry Fld(Field f) => f switch
-    {
-        Field.Qty => QtyField,
-        Field.Mass => MassField,
-        _ => SumField,
-    };
+    private FieldEntry Fld(Measure f) => _fields[f.Code];
 
-    private string Last(Field f) => f switch
-    {
-        Field.Qty => _lastQty,
-        Field.Mass => _lastMass,
-        _ => _lastSum,
-    };
+    private string Last(Measure f) => _last[f.Code];
 
-    private void SetLast(Field f, string v)
-    {
-        switch (f)
-        {
-            case Field.Qty: _lastQty = v; break;
-            case Field.Mass: _lastMass = v; break;
-            default: _lastSum = v; break;
-        }
-    }
+    private void SetLast(Measure f, string v) => _last[f.Code] = v;
 
-    private double OrigOf(Field f) => f switch
-    {
-        Field.Qty => OrigQty ?? 0,
-        Field.Mass => OrigMass ?? 0d,
-        _ => (double)(OrigSum ?? 0m),
-    };
+    private double OrigOf(Measure f) => (double)Orig.Value(f);
 
-    private string FormatOrig(Field f) => f switch
-    {
-        Field.Qty => FormatInt(OrigQty),
-        Field.Mass => FormatDouble(OrigMass),
-        _ => FormatMoney(OrigSum),
-    };
 
-    private static string Label(Field f) => f switch
-    {
-        Field.Qty => "Количество",
-        Field.Mass => "Масса",
-        _ => "Номинал",
-    };
+    private static string Label(Measure f) => f.Field;
 
     private static double Clamp(double v, double max) => v < 0 ? 0 : (v > max ? max : v);
-    private static int Clamp(int v, int max) => v < 0 ? 0 : (v > max ? max : v);
-
-    private static bool SameInt(int? a, int? b) => (a ?? 0) == (b ?? 0);
-    private static bool SameDouble(double? a, double? b) => Math.Abs((a ?? 0d) - (b ?? 0d)) < 1e-9;
-    private static bool SameDecimal(decimal? a, decimal? b) => (a ?? 0m) == (b ?? 0m);
+    private static decimal Clamp(decimal v, decimal max) => v < 0m ? 0m : (v > max ? max : v);
 
     private static bool TryParse(string? s, out double value)
     {
@@ -1280,13 +1373,12 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         _adjusting = true;
         try
         {
-            _lastQty = FormatInt(source.TakenQty);
-            _lastMass = FormatDouble(source.TakenMass);
-            _lastSum = FormatMoney(source.TakenSum);
-
-            QtyField.Value = _lastQty;
-            MassField.Value = _lastMass;
-            SumField.Value = _lastSum;
+            var taken = source.Taken;
+            foreach (var m in Measures.All)
+            {
+                _last[m.Code] = Format(m, taken[m]);
+                Fld(m).Value = _last[m.Code];
+            }
         }
         finally
         {
@@ -1296,12 +1388,24 @@ public sealed class MergePartRowViewModel : IFieldRow, INotifyPropertyChanged
         RefreshWork();
     }
 
-    private static string FormatInt(int? v)
-        => v is null || v.Value == 0 ? string.Empty : v.Value.ToString(CultureInfo.CurrentCulture);
+    /// <summary>
+    /// Показ величины по измерителю: пусто/ноль — пустая строка; целое — как есть; денежное —
+    /// два знака («0.00»); прочее — до хранимой точности без хвостовых нулей.
+    /// </summary>
+    public static string Format(Measure m, decimal? v)
+    {
+        if (v is null || v.Value == 0m)
+        {
+            return string.Empty;
+        }
 
-    private static string FormatDouble(double? v)
-        => v is null || v.Value == 0 ? string.Empty : Math.Round(v.Value, 4).ToString(CultureInfo.CurrentCulture);
+        if (m.IsInteger)
+        {
+            return decimal.ToInt32(m.Round(v.Value)).ToString(CultureInfo.CurrentCulture);
+        }
 
-    private static string FormatMoney(decimal? v)
-        => v is null || v.Value == 0 ? string.Empty : v.Value.ToString(MoneyFormat, CultureInfo.CurrentCulture);
+        return m.IsMoney
+            ? v.Value.ToString(MoneyFormat, CultureInfo.CurrentCulture)
+            : Math.Round((double)v.Value, m.Decimals).ToString(CultureInfo.CurrentCulture);
+    }
 }

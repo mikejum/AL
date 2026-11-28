@@ -1,10 +1,8 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Threading;
+using AL.Data;
 using AL.ViewModels;
 using AL.Services;
 
@@ -123,7 +121,7 @@ public partial class ExchangeOperationView : UserControl
         {
             var column = new DataGridTextColumn
             {
-                Header = columns[i],
+                Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(columns[i])),
                 Binding = new Binding($"{bindingRoot}[{i}].Value")
                 {
                     Mode = readOnly ? BindingMode.OneWay : BindingMode.TwoWay,
@@ -183,10 +181,8 @@ public partial class ExchangeOperationView : UserControl
     /// (устойчиво к добавленным столбцам свойств).</summary>
     private static DataGridColumn? ColumnFor(DataGrid grid, MergePartRowViewModel row, FieldEntry field)
     {
-        var header = ReferenceEquals(field, row.QtyField) ? "Количество"
-            : ReferenceEquals(field, row.MassField) ? "Масса"
-            : ReferenceEquals(field, row.SumField) ? "Номинал"
-            : null;
+        // Столбец — по перечню измерителей (этап 3, 27.09.2026): сравниваем короткий заголовок.
+        var header = Measures.All.FirstOrDefault(m => ReferenceEquals(field, row.FieldOf(m)))?.Short;
 
         return header is null ? null : grid.Columns.FirstOrDefault(c => Lang.Ru(c.Header as string) == header);
     }
@@ -224,14 +220,7 @@ public partial class ExchangeOperationView : UserControl
 
         // Зафиксировать правки: при неверном вводе проверка при сохранении НЕ откатывает
         // значение (оставляет для правки), показывает сообщение и вернёт курсор на ячейку.
-        BeforeGrid?.CommitEdit(DataGridEditingUnit.Row, true);
-        AfterGrid?.CommitEdit(DataGridEditingUnit.Row, true);
-        BeforeFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
-        AfterFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
-        // Свойства фаз лежат В САМИХ нижних таблицах (отдельных таблиц у них больше нет),
-        // поэтому фиксировать довольно их.
-        GiveCommonGrid?.CommitEdit(DataGridEditingUnit.Row, true);
-        TakeCommonGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        CommitGrids();
 
         if (vm.FinishSaveCommit())
         {
@@ -244,7 +233,13 @@ public partial class ExchangeOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var deferred = vm.DeferWrite || vm.GiveSwitch is { Collects: true };
+        var template = !deferred || vm.FinalCommit ? TemplateSaveBox.Begin(this) : TemplateSaving.Pending.None;
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -252,6 +247,28 @@ public partial class ExchangeOperationView : UserControl
 
         if (ok)
         {
+            // УСПЕШНАЯ ЗАПИСЬ – ЭТО НЕ ОШИБКА ПОЛЯ. EditFlow взводит шлюз до простоя;
+            // иначе сообщение об извещении он придержит как первое сообщение попытки,
+            // и оно появится только после закрытия окна передачи.
+            AL.ViewModels.FieldErrorGate.Disarm();
+
+            if (deferred)
+            {
+                vm.DeferredTemplate = template;
+            }
+            else
+            {
+                template.Complete();
+            }
+
+            // ИЗВЕЩЕНИЕ ПОСЛЕ ПЕРЕДАЧИ: показать его, пока окно операции ещё сверху.
+            // Если ждать RefreshAfterOperation после CloseModal, оболочка успевает отрисовать
+            // страницу объектов, и только потом поверх неё появляется сообщение.
+            if (!deferred)
+            {
+                AL.Services.Exchange.DealFlow.SendNew();
+            }
+
             vm.Shell.CloseModal(true);
         }
         else
@@ -260,51 +277,23 @@ public partial class ExchangeOperationView : UserControl
         }
     }
 
-    private void OnCancel(object sender, RoutedEventArgs e) => Vm?.Shell.CloseModal(false);
-
-    /// <summary>
-    /// Щелчок по ярлыку УЧАСТНИКА в «Передаче»: субъект там первый, поэтому номер ярлыка и есть
-    /// номер участника. Второе действие перейдёт на ярлык того же человека само (привязка).
-    /// </summary>
-    private void OnGiveSideChanged(object sender, SelectionChangedEventArgs e)
-        => SelectSide(sender, e, invert: false);
-
-    /// <summary>То же в «Получении»/«Возврате», но ярлыки там в обратном порядке (первым стои́т
-    /// контрагент), поэтому номер переводится в участника наоборот.</summary>
-    private void OnTakeSideChanged(object sender, SelectionChangedEventArgs e)
-        => SelectSide(sender, e, invert: true);
-
-    /// <summary>
-    /// Общая часть: перевести номер выбранного ярлыка в участника и сообщить модели.
-    ///
-    /// Привязка номера — ОДНОСТОРОННЯЯ, а обратный ход идёт через это событие. Двусторонняя
-    /// привязка здесь опасна: TabControl объявляет выбранным нулевой ярлык, когда ярлыки к нему
-    /// только добавляются (то есть уже ПОСЛЕ того, как привязка передала своё значение), и по
-    /// обратной привязке этот нуль ушёл бы в модель — второе действие перебросило бы обоих
-    /// участников на контрагента. Начальное значение ставит ApplySideTabs.
-    /// </summary>
-    private void SelectSide(object sender, SelectionChangedEventArgs e, bool invert)
+    private void CommitGrids()
     {
-        // Всплывающие события вложенных таблиц — не наши.
-        if (!ReferenceEquals(sender, e.OriginalSource) || sender is not TabControl tabs || Vm is not { } vm)
-        {
-            return;
-        }
+        BeforeGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        AfterGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        BeforeFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        AfterFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        // Свойства фаз лежат В САМИХ нижних таблицах (отдельных таблиц у них больше нет),
+        // поэтому фиксировать довольно их.
+        GiveCommonGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+        TakeCommonGrid?.CommitEdit(DataGridEditingUnit.Row, true);
+    }
 
-        // Ярлыков ещё нет (идёт построение) — участника из «ничего не выбрано» не вывести.
-        if (tabs.SelectedIndex < 0)
-        {
-            return;
-        }
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        CommitGrids();
 
-        var side = tabs.SelectedIndex == 0
-            ? (invert ? ExchangeOperationViewModel.SideCounterparty : ExchangeOperationViewModel.SideSubject)
-            : (invert ? ExchangeOperationViewModel.SideSubject : ExchangeOperationViewModel.SideCounterparty);
-
-        vm.SelectSide(side);
-
-        // ФИКСИРОВАТЬ ТУТ БОЛЬШЕ НЕЧЕГО: отдельных таблиц свойств фазы нет, смена участника
-        // ничего не прячет — свойства обеих фаз стоя́т в нижней таблице действия и видны всегда.
+        Vm?.Shell.CloseModal(false);
     }
 
     /// <summary>Переключение ярлыков: зафиксировать возможную правку в таблицах объектов.</summary>
@@ -328,5 +317,14 @@ public partial class ExchangeOperationView : UserControl
             BeforeFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
             AfterFormGrid?.CommitEdit(DataGridEditingUnit.Row, true);
         }), DispatcherPriority.Background);
+    }
+
+    /// <summary>Список кнопки «Удалить» новой кнопки «1. Объекты» (27.10.2026).</summary>
+    private void OnGiveList(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is IGiveWindow window)
+        {
+            GiveMenu.Open(OkButton, GiveArrow, window);
+        }
     }
 }

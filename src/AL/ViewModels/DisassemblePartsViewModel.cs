@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Linq;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using AL.Data;
 using AL.Services;
@@ -18,7 +16,7 @@ namespace AL.ViewModels;
 /// внешней части уносит с собой и внутреннюю, поэтому такая пара бессмысленна.
 /// Сам разбираемый объект тоже не отбирается: из себя его не изымают.
 /// </summary>
-public sealed partial class DisassemblePartsViewModel : ComplectViewModel
+public sealed partial class DisassemblePartsViewModel : ComplectViewModel, IDivideWindow
 {
     public DisassemblePartsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell, int objectId)
@@ -35,6 +33,9 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
             }
         };
     }
+
+    /// <summary>Разборка выбранного объекта целиком, включая все штуки кучи.</summary>
+    protected override bool? SingleUnit => false;
 
     /// <summary>«В выбор»: есть помеченные, ещё не выбранные, либо под курсором невыбранная часть.</summary>
     private bool CanAddToChosen()
@@ -83,6 +84,9 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
 
     /// <summary>Вынимать можно только настоящие части — строки вопросов здесь нет.</summary>
     protected override bool ShowsUnknownParts => false;
+
+    /// <summary>Вынимать можно только части: под элементарной частью ветвей нет (тест 171).</summary>
+    protected override bool PrunesUnderElementary => true;
 
     /// <summary>Отобранные к изъятию части — нижнее окошко выбора.</summary>
     public ObservableCollection<ComplectRow> Chosen { get; } = new();
@@ -186,7 +190,7 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
             }
         }
 
-        Chosen.Add(new ComplectRow(item));
+        Chosen.Add(RowOf(item));
         OnPropertyChanged(nameof(ChosenCountText));
         return true;
     }
@@ -226,7 +230,7 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
         return true;
     }
 
-    private static bool FindPath(ObjectHistoryItem node, int targetId, List<int> path)
+    internal static bool FindPath(ObjectHistoryItem node, int targetId, List<int> path)
     {
         for (var i = 0; i < node.Children.Count; i++)
         {
@@ -304,29 +308,23 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
     }
 
     /// <summary>
-    /// Разбираемый объект и все его прежние состояния — по «Истории объекта», где «Изменить» и
-    /// передачи видны узлами-изменениями (в дереве состава они схлопнуты). Глубина 1: узлы-изменения
-    /// глубины не тратят, а дальше первого поколения смотреть незачем.
+    /// Разбираемый объект и все его прежние состояния – цепочка «продолжений» классификатора связей («Изменить», учёт
+    /// труда, передача между своими, остаток актуализации; 12.10.2026 – прежде по узлам-изменениям «Истории»).
     /// </summary>
     private HashSet<int> SameObjectIds(int objectId)
     {
         var ids = new HashSet<int> { objectId };
         try
         {
-            var history = Repo.GetObjectHistory(objectId, forward: false, 1, null);
-            var stack = new Stack<ObjectHistoryItem>();
-            if (history is not null)
+            var stack = new Stack<int>();
+            stack.Push(objectId);
+            while (stack.Count > 0 && ids.Count < 1000)
             {
-                stack.Push(history);
-            }
-
-            while (stack.Count > 0)
-            {
-                foreach (var child in stack.Pop().Children.Where(c => c.IsChange))
+                foreach (var link in Repo.GetObjectLinks(stack.Pop()).Links.Where(l => l.Kind == LinkKind.Continuation))
                 {
-                    if (ids.Add(child.ObjectId))
+                    if (ids.Add(link.ParentId))
                     {
-                        stack.Push(child);
+                        stack.Push(link.ParentId);
                     }
                 }
             }
@@ -339,10 +337,31 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
         return ids;
     }
 
+    /// <summary>Переключатель операций «Разделить» новой кнопки (null – окно открыто прежним путём).</summary>
+    public DivideSwitch? Switch { get; init; }
+
+    /// <summary>Кнопка-список «Разделить» видна.</summary>
+    public bool HasSwitch => Switch is not null;
+
+    public void ChooseDivide(DivideKind kind)
+    {
+        if (Switch?.Choose(kind) == true)
+        {
+            Shell.CloseModal(false);
+        }
+    }
+
     /// <summary>Кнопка «Выбрать»: перейти к окну «Было»/«Стало».</summary>
     [RelayCommand]
     private void Pick()
     {
+        // «РАЗДЕЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): выбрано «Разрезать» – не своё действие, а переход в окно разрезания.
+        if (Switch?.LeaveOnPick() == true)
+        {
+            Shell.CloseModal(false);
+            return;
+        }
+
         if (Chosen.Count == 0)
         {
             Dialog.ShowMessage("Переместите в окно выбора части, подлежащие изъятию.");
@@ -396,12 +415,15 @@ public sealed partial class DisassemblePartsViewModel : ComplectViewModel
         // ЧАСЫ — СРАЗУ ПОСЛЕ «ДАЛЬШЕ» (просьба пользователя, 14.09.2026): третье окно читает
         // базу (справочник, свойства фаз) и появляется не мгновенно, а указатель молчал.
         UiBusy.UntilRendered();
-        var operation = new DisassembleOperationViewModel(
-            Repo, Dialog, Shell, Root, picked);
-
-        if (!operation.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        DisassembleOperationViewModel operation;
+        using (Repo.ReadMemo())
         {
-            return;
+            operation = new DisassembleOperationViewModel(Repo, Dialog, Shell, Root, picked);
+            if (!operation.Load())
+            {
+                return;
+            }
         }
 
         if (Shell.ShowModal(operation) == true)

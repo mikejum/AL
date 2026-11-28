@@ -1,8 +1,5 @@
-using System;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.Linq;
-using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
 using AL.ViewModels;
@@ -358,7 +355,7 @@ public partial class FieldsPanel : UserControl
         }
         catch (Exception ex)
         {
-            _vm.Dialogs.ShowError($"Не удалось создать дополнительный справочник.\n{ex.Message}");
+            _vm.Dialogs.ShowError($"Не удалось создать дополнительный справочник. {ex.Message}");
         }
     }
 }

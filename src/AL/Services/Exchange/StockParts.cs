@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
-using AL.Services;
 
 namespace AL.Services.Exchange;
 
@@ -34,13 +30,9 @@ public static class StockParts
     {
         measureHint = null;
         var name = item.Name.Trim();
+        var measure = item.Measure;
 
-        decimal Mag(MergeObjectInfo o) => item.TypeField switch
-        {
-            0 => o.Quantity ?? 0,
-            1 => (decimal)(o.Mass ?? 0d),
-            _ => o.Sum ?? 0m
-        };
+        decimal Mag(MergeObjectInfo o) => o.Amounts.Value(measure);
 
         var ids = repo.FindCurrentObjectsByName(ownerId, name);
         var candidates = (ids.Count == 0 ? Array.Empty<MergeObjectInfo>() : repo.GetObjectsInfo(ids))
@@ -57,9 +49,10 @@ public static class StockParts
                     .FirstOrDefault(o => o.Available && !o.Planned);
                 if (other is not null)
                 {
-                    var ours = other.Quantity is > 0 ? 0 : other.Mass is > 0d ? 1 : 2;
+                    // Наш измеритель — первый показатель больше нуля; пусто — денежный (как прежде).
+                    var ours = Measures.All.FirstOrDefault(m => other.Amounts.Value(m) > 0m) ?? Measures.Sum;
                     measureHint = Lang.F("«{0}» – у вас это {1} объект, а в документе указано {2}",
-                        name, KindWord(ours), MeasureWord(item.TypeField));
+                        name, KindWord(ours.Code), MeasureWord(item.TypeField));
                 }
             }
 
@@ -77,21 +70,22 @@ public static class StockParts
             var m = Mag(o);
             var whole = m <= left;
             var taken = whole ? m : left;
-            parts.Add(new MergePartInput(o.Id, whole,
-                item.TypeField == 0 ? (int?)decimal.ToInt32(taken) : null,
-                item.TypeField == 1 ? (double?)(double)taken : null,
-                item.TypeField == 2 ? (decimal?)taken : null));
+            parts.Add(MergePartInput.Of(o.Id, whole, Amounts.Single(measure, taken)));
             left -= taken;
         }
 
         return true;
     }
 
-    private static string KindWord(int typeField) => typeField switch { 0 => "штучный", 1 => "весовой", _ => "денежный" };
+    private static string KindWord(int typeField) => Measures.ByCode(typeField).Word;
 
-    private static string MeasureWord(int typeField) => typeField switch { 0 => "количество", 1 => "масса", _ => "номинал" };
+    private static string MeasureWord(int typeField) => Measures.ByCode(typeField).Field.ToLowerInvariant();
 
-    /// <summary>Величина словами: масса — до четырёх знаков, прочее — до двух.</summary>
+    /// <summary>Величина словами: до хранимой точности измерителя (масса — четыре знака, прочее — два).</summary>
     public static string Format(decimal value, int typeField)
-        => value.ToString(typeField == 1 ? "0.####" : "0.##", System.Globalization.CultureInfo.CurrentCulture);
+    {
+        var m = Measures.ByCode(typeField);
+        var format = m.Decimals <= 2 ? "0.##" : "0." + new string('#', m.Decimals);
+        return value.ToString(format, System.Globalization.CultureInfo.CurrentCulture);
+    }
 }

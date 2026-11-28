@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 using AL.Services;   // AppClock — текущий момент («Параметры системы»)
 
 namespace AL.Data;
@@ -15,9 +12,9 @@ public sealed partial class AccessReferenceRepository
 {
     /// <summary>
     /// Завести всё, что нужно для цен: столбец `[Цена]` (CURRENCY) в «Справочнике объектов»,
-    /// таблицу-журнал «Архив цен» и порядок показа её столбцов. Схема живёт в эталоне базы,
+    /// и порядок показа столбцов журнала «Архив цен». Схема живёт в эталоне базы,
     /// поэтому при обычной работе делать тут нечего; метод нужен ПОСЛЕ ОЧИСТКИ базы —
-    /// она сносит допсправочники и реестры, и служебные структуры цен приходится вернуть
+    /// она сносит пользовательские столбцы справочника и реестры, и служебные структуры цен приходится вернуть
     /// (см. <see cref="ClearAllData"/>). Безопасно вызывать многократно.
     /// </summary>
     public void EnsurePriceTables()
@@ -47,28 +44,9 @@ public sealed partial class AccessReferenceRepository
             AddOwner(PriceCatalog.Price, "CURRENCY");
             // Коэффициенты — DOUBLE: это множители, а не деньги, и четыре знака после запятой
             // им нужны как массе (см. PriceCatalog).
-            AddOwner(PriceCatalog.ToMass, "DOUBLE");
-            AddOwner(PriceCatalog.ToQty, "DOUBLE");
-
-            var tables = GetTableNames();
-
-            // 2. Журнал цен.
-            if (!tables.Any(t => string.Equals(t, PriceCatalog.Archive, StringComparison.OrdinalIgnoreCase)))
+            foreach (var f in Factors.All)
             {
-                // Порядок столбцов задаётся ЗДЕСЬ: Access их потом не переставить.
-                ExecuteDdl(
-                    $"CREATE TABLE {Q(PriceCatalog.Archive)} (" +
-                    "[ID] AUTOINCREMENT PRIMARY KEY, " +
-                    $"{Q(PriceCatalog.Owner)} TEXT(255), " +
-                    $"{Q(PriceCatalog.Moment)} DATETIME, " +
-                    $"{Q(PriceCatalog.Price)} CURRENCY, " +
-                    $"{Q(PriceCatalog.ToMass)} DOUBLE, " +
-                    $"{Q(PriceCatalog.ToQty)} DOUBLE, " +
-                    $"{Q(PriceCatalog.Block)} LONG)");
-            }
-            else
-            {
-                EnsureArchiveColumns();
+                AddOwner(f.Column, "DOUBLE");
             }
 
             // Порядок ПОКАЗА столбцов архива: «Название» (ключ, окно ставит его первым), затем
@@ -77,10 +55,8 @@ public sealed partial class AccessReferenceRepository
             // каждое соединение с ACE стоит около трети секунды.
             try
             {
-                var wanted = new[]
-                {
-                    PriceCatalog.Moment, PriceCatalog.Price, PriceCatalog.ToMass, PriceCatalog.ToQty
-                };
+                var wanted = new[] { PriceCatalog.Moment, PriceCatalog.Price }
+                    .Concat(Factors.All.Select(f => f.Column)).ToArray();
                 var order = GetFieldOrder(PriceCatalog.Archive);
                 var same = order.Count == wanted.Length
                            && wanted.Select((f, i) => order.TryGetValue(f, out var o) && o == i).All(ok => ok);
@@ -100,131 +76,35 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    /// <summary>Дописать недостающие столбцы в уже существующий архив.</summary>
-    private void EnsureArchiveColumns()
-    {
-        List<string> columns;
-        try
-        {
-            columns = GetColumnNames(PriceCatalog.Archive).ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        void Add(string column, string ddlType)
-        {
-            if (columns.Any(c => string.Equals(c, column, StringComparison.OrdinalIgnoreCase)))
-            {
-                return;
-            }
-
-            try
-            {
-                ExecuteDdl($"ALTER TABLE {Q(PriceCatalog.Archive)} ADD COLUMN {Q(column)} {ddlType}");
-            }
-            catch
-            {
-                // столбец уже есть либо провайдер не дал — не беда
-            }
-        }
-
-        Add(PriceCatalog.Owner, "TEXT(255)");
-        Add(PriceCatalog.Moment, "DATETIME");
-        Add(PriceCatalog.Price, "CURRENCY");
-        Add(PriceCatalog.ToMass, "DOUBLE");
-        Add(PriceCatalog.ToQty, "DOUBLE");
-        Add(PriceCatalog.Block, "LONG");
-    }
-
-    /// <summary>Схема архива проверена в этом сеансе (проверка — раз за запуск).</summary>
-    private bool _archiveSchemaChecked;
-
     /// <summary>
-    /// СХЕМА «АРХИВА ЦЕН» У БАЗ, НАЧАТЫХ РАНЬШЕ (решение пользователя, 13.09.2026): столбец момента
-    /// переименован в «Зарегистрировано», добавлена ссылка на блок. Эталон уже такой; у старой базы
-    /// — тем же приёмом, что «Фр» → «Фт»: Access переименовать столбец запросом не умеет, поэтому
-    /// завести новый, перелить значения, старый убрать; строку реестра «Порядок полей» — переименовать.
-    ///
-    /// ПРИ ОТКРЫТИИ СОЕДИНЕНИЯ, А НЕ ПО ХОДУ ЗАПИСИ: цены пишутся из транзакций операций, а DDL своим
-    /// соединением к тому же файлу при открытой транзакции ACE подвешивает (см. EnsureDatabaseFile).
-    /// Пометка — до проверки: заведение само открывает соединения, и повторный вход не зацикливается.
-    /// </summary>
-    private void EnsureArchiveSchema()
-    {
-        if (_archiveSchemaChecked)
-        {
-            return;
-        }
-
-        _archiveSchemaChecked = true;
-        try
-        {
-            List<string> existing;
-            using (var conn = new OleDbConnection(ConnectionString))
-            {
-                conn.Open();
-                existing = ColumnNamesOf(conn, PriceCatalog.Archive).ToList();
-            }
-
-            if (existing.Count == 0)
-            {
-                return; // архива нет вовсе — его заведёт EnsurePriceTables целиком
-            }
-
-            bool Has(string column) => existing.Any(c => string.Equals(c, column, StringComparison.OrdinalIgnoreCase));
-
-            if (Has(PriceCatalog.LegacyMoment) && !Has(PriceCatalog.Moment))
-            {
-                ExecuteDdl($"ALTER TABLE {Q(PriceCatalog.Archive)} ADD COLUMN {Q(PriceCatalog.Moment)} DATETIME");
-                ExecuteDdl($"UPDATE {Q(PriceCatalog.Archive)} SET {Q(PriceCatalog.Moment)} = {Q(PriceCatalog.LegacyMoment)}");
-                ExecuteDdl($"ALTER TABLE {Q(PriceCatalog.Archive)} DROP COLUMN {Q(PriceCatalog.LegacyMoment)}");
-
-                // Порядок показа хранится по имени поля — переименовываем и его.
-                try
-                {
-                    ExecuteDdl($"UPDATE [Порядок полей] SET [Поле] = '{PriceCatalog.Moment}' " +
-                               $"WHERE [Таблица] = '{PriceCatalog.Archive}' AND [Поле] = '{PriceCatalog.LegacyMoment}'");
-                }
-                catch
-                {
-                    // реестра порядка нет — столбец просто встанет в естественном порядке
-                }
-            }
-
-            if (!Has(PriceCatalog.Block))
-            {
-                ExecuteDdl($"ALTER TABLE {Q(PriceCatalog.Archive)} ADD COLUMN {Q(PriceCatalog.Block)} LONG");
-            }
-        }
-        catch
-        {
-            _archiveSchemaChecked = false; // не вышло — попробуем при следующем обращении
-        }
-    }
-
-    /// <summary>
-    /// Записать в журнал ЦЕНУ И ОБА КОЭФФИЦИЕНТА. Момент — ТЕКУЩИЙ (пользователь его не
+    /// Записать в журнал ЦЕНУ И ВСЕ КОЭФФИЦИЕНТЫ. Момент — ТЕКУЩИЙ (пользователь его не
     /// задаёт), с точностью до минуты: ровно так он показан и правится, а ACE не хранит доли
     /// секунды.
     ///
-    /// ⚠️ СТРОКА ЖУРНАЛА ХРАНИТ ВСЕ ТРИ ЗНАЧЕНИЯ (решение пользователя), а пишется при
+    /// ⚠️ СТРОКА ЖУРНАЛА ХРАНИТ ВСЕ ЗНАЧЕНИЯ (решение пользователя), а пишется при
     /// изменении ЛЮБОГО из них. История общая: чтобы узнать положение на момент, довольно
     /// найти последнюю запись не позже него — и в ней уже всё. Веди Система по журналу на
     /// каждое поле, пришлось бы искать три разные записи и сводить их.
     /// </summary>
-    public void ArchivePrice(string name, decimal? price, double? toMass, double? toQty, DateTime? moment,
+    public void ArchivePrice(string name, decimal? price, FactorValues factors, DateTime? moment,
         int? blockId = null)
+    {
+        var when = moment ?? AppClock.Now;
+        using var conn = OpenConnection();
+        ArchivePrice(conn, name, price, factors, when, blockId);
+    }
+
+    /// <summary>Та же запись истории на уже открытом соединении, в том числе при пакетной очистке коэффициентов.</summary>
+    private static void ArchivePrice(OleDbConnection conn, string name, decimal? price, FactorValues factors,
+        DateTime? moment, int? blockId)
     {
         var when = moment ?? AppClock.Now;
         when = when.AddTicks(-(when.Ticks % TimeSpan.TicksPerMinute));
 
-        using var conn = OpenConnection();
         using var cmd = new OleDbCommand(
             $"INSERT INTO {Q(PriceCatalog.Archive)} " +
             $"({Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, {Q(PriceCatalog.Price)}, " +
-            $"{Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)}, {Q(PriceCatalog.Block)}) VALUES (?, ?, ?, ?, ?, ?)",
+            $"{Factors.ColumnsSql()}, {Q(PriceCatalog.Block)}, {Q(Operators.Column)}) VALUES (?, ?, ?, {Factors.PlaceholdersSql()}, ?, ?)",
             conn);
 
         cmd.Parameters.Add("?", OleDbType.VarWChar).Value =
@@ -232,15 +112,42 @@ public sealed partial class AccessReferenceRepository
         cmd.Parameters.Add("?", OleDbType.DBTimeStamp).Value = when;
         cmd.Parameters.Add("?", OleDbType.Currency).Value =
             price.HasValue ? price.Value : DBNull.Value;
-        cmd.Parameters.Add("?", OleDbType.Double).Value =
-            toMass.HasValue ? toMass.Value : DBNull.Value;
-        cmd.Parameters.Add("?", OleDbType.Double).Value =
-            toQty.HasValue ? toQty.Value : DBNull.Value;
+        factors.AddParameters(cmd);
         // Ссылка на блок — у строк, записанных операцией; вписанное пользователем — без неё.
         cmd.Parameters.Add("?", OleDbType.Integer).Value =
             blockId.HasValue ? blockId.Value : DBNull.Value;
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = Operators.CurrentValue;   // кто записал (24.10.2026)
 
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>Дополнить отсутствующие измерители узлов коэффициентами, не меняя записанных величин.</summary>
+    public IReadOnlyList<Amounts?> AmountsAtMoments(IReadOnlyList<(int ObjRef, Amounts? Values, DateTime Moment)> items)
+    {
+        var result = items.Select(i => i.Values).ToArray();
+        if (items.Count == 0) return result;
+        EnsureFactorColumns();
+        using var conn = OpenConnection();
+        var contexts = LoadFactorContexts(conn, items.Select(i => i.Moment).Distinct().ToArray());
+        foreach (var group in items.Select((item, index) => (item, index)).GroupBy(x => x.item.Moment))
+        {
+            AL.Services.ReportBuild.Check();
+            var factors = contexts[group.Key];
+            foreach (var (item, index) in group)
+            {
+                AL.Services.ReportBuild.Check();
+                if (item.Values is not { } values || !factors.TryGetValue(item.ObjRef, out var factor)) continue;
+                var original = values;
+                var own = Measures.All.FirstOrDefault(m => original.Value(m) != 0m);
+                if (own is null || own.IsMoney) continue;
+                foreach (var measure in Measures.All.Where(m => !m.IsMoney && original.Value(m) == 0m))
+                    if (factor.To(own, measure) is double k)
+                        values = values.With(measure, Math.Round(original.Value(own) * (decimal)k,
+                            measure.Decimals, MidpointRounding.AwayFromZero));
+                result[index] = values;
+            }
+        }
+        return result;
     }
 
     /// <summary>
@@ -252,96 +159,62 @@ public sealed partial class AccessReferenceRepository
     /// пары радиокнопок — своя для цены, своя для коэффициентов), да и нужны они не тогда,
     /// когда цена: цена — «Стоимости», коэффициенты — «Количеству» и «Массе».
     /// </summary>
-    private Dictionary<int, (double? ToMass, double? ToQty)> LoadFactorContext(
-        OleDbConnection conn, DateTime moment)
+    private Dictionary<int, FactorValues> LoadFactorContext(OleDbConnection conn, DateTime moment)
+        => LoadFactorContexts(conn, new[] { moment })[moment];
+
+    /// <summary>Справочник и архив читаются один раз для всех моментов узлов трассировки.</summary>
+    private Dictionary<DateTime, Dictionary<int, FactorValues>> LoadFactorContexts(OleDbConnection conn, IReadOnlyList<DateTime> moments)
     {
         EnsureFactorColumns();
-
-        var factors = new Dictionary<int, (double? ToMass, double? ToQty)>();
-
-        var catalog = new List<(int Id, string Name, double? ToMass, double? ToQty)>();
+        var contexts = moments.Distinct().ToDictionary(m => m, _ => new Dictionary<int, FactorValues>());
+        var catalog = new List<(int Id, string Name, FactorValues Values)>();
         try
         {
-            using var cmd = new OleDbCommand(
-                $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} " +
-                $"FROM {Q(PriceCatalog.OwnerTable)}", conn);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            using var cmd = new OleDbCommand($"SELECT [ID], {Q(PriceCatalog.Owner)}, {Factors.ColumnsSql()} "
+                + $"FROM {Q(PriceCatalog.OwnerTable)}", conn);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                if (r[0] is null or DBNull)
-                {
-                    continue;
-                }
-
-                catalog.Add((
-                    Convert.ToInt32(r[0]),
-                    r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim(),
-                    r[2] is null or DBNull ? (double?)null : Convert.ToDouble(r[2]),
-                    r[3] is null or DBNull ? (double?)null : Convert.ToDouble(r[3])));
+                AL.Services.ReportBuild.Check();
+                if (reader[0] is null or DBNull) continue;
+                catalog.Add((Convert.ToInt32(reader[0]), reader[1] is null or DBNull ? string.Empty : (reader[1].ToString() ?? string.Empty).Trim(),
+                    FactorValues.Read(reader)));
             }
         }
-        catch
-        {
-            return factors; // столбцов ещё нет — переводить нечем
-        }
+        catch (OperationCanceledException) { throw; }
+        catch { return contexts; }
 
-        // Последняя запись журнала не позже момента; при совпадении моментов побеждает
-        // бо́льший [ID] — то есть введённая позже (то же правило, что у цены).
-        var latest = new Dictionary<string, (DateTime When, int Id, double? ToMass, double? ToQty)>(
-            StringComparer.CurrentCultureIgnoreCase);
-        var known = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+        var history = new Dictionary<string, List<(DateTime When, int Id, FactorValues Values)>>(StringComparer.CurrentCultureIgnoreCase);
         try
         {
-            using var cmd = new OleDbCommand(
-                $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, " +
-                $"{Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} FROM {Q(PriceCatalog.Archive)}", conn);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            using var cmd = new OleDbCommand($"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, "
+                + $"{Factors.ColumnsSql()} FROM {Q(PriceCatalog.Archive)}", conn);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
             {
-                var name = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
-                if (name.Length == 0 || r[2] is not DateTime when)
-                {
-                    continue; // строка без момента: датировать нечем
-                }
-
-                known.Add(name);
-
-                if (when > moment)
-                {
-                    continue;
-                }
-
-                var id = r[0] is null or DBNull ? 0 : Convert.ToInt32(r[0]);
-                var km = r[3] is null or DBNull ? (double?)null : Convert.ToDouble(r[3]);
-                var mk = r[4] is null or DBNull ? (double?)null : Convert.ToDouble(r[4]);
-                if (!latest.TryGetValue(name, out var best)
-                    || when > best.When
-                    || (when == best.When && id >= best.Id))
-                {
-                    latest[name] = (when, id, km, mk);
-                }
+                AL.Services.ReportBuild.Check();
+                var name = reader[1] is null or DBNull ? string.Empty : (reader[1].ToString() ?? string.Empty).Trim();
+                if (name.Length == 0 || reader[2] is not DateTime when) continue;
+                if (!history.TryGetValue(name, out var rows)) history[name] = rows = new();
+                rows.Add((when, reader[0] is null or DBNull ? 0 : Convert.ToInt32(reader[0]), FactorValues.Read(reader)));
             }
         }
-        catch
-        {
-            latest.Clear();
-            known.Clear();
-        }
+        catch (OperationCanceledException) { throw; }
+        catch { history.Clear(); }
 
-        foreach (var (id, name, km, mk) in catalog)
+        foreach (var rows in history.Values)
+            rows.Sort((a, b) => a.When != b.When ? a.When.CompareTo(b.When) : a.Id.CompareTo(b.Id));
+        foreach (var (moment, factors) in contexts)
         {
-            if (name.Length == 0 || !known.Contains(name))
+            AL.Services.ReportBuild.Check();
+            foreach (var (id, name, current) in catalog)
             {
-                factors[id] = (km, mk);           // истории нет — действующие значения
-                continue;
+                // Истории нет — действующий справочник. Вся история позже момента — коэффициента ещё нет.
+                factors[id] = history.TryGetValue(name, out var rows)
+                    ? rows.LastOrDefault(r => r.When <= moment).Values : current;
             }
-
-            factors[id] = latest.TryGetValue(name, out var best)
-                ? (best.ToMass, best.ToQty)
-                : (null, null);                   // вся история позже момента — переводить нечем
         }
-
-        return factors;
+        return contexts;
     }
 
     /// <summary>
@@ -369,32 +242,18 @@ public sealed partial class AccessReferenceRepository
     /// журнала цен ещё нет.
     /// </summary>
     private (Dictionary<int, decimal?> Prices, HashSet<int> CurrencyRefs, HashSet<int> MainRefs) LoadPriceContext(
-        OleDbConnection conn, DateTime moment, string? reportCurrency, string? mainCurrency = null)
+        OleDbConnection conn, DateTime moment, string? reportCurrency, string? mainCurrency = null, bool earliestIfNone = true)
     {
         var prices = new Dictionary<int, decimal?>();
         var currencyRefs = new HashSet<int>();
         var mainRefs = new HashSet<int>();
 
         // 1. Справочник (один проход): ID → название и действующая цена (null — не задана).
-        var catalog = new List<(int Id, string Name, decimal? Price)>();
+        List<(int Id, string Name, decimal? Price)> catalog;
         try
         {
-            using var cmd = new OleDbCommand(
-                $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)} " +
-                $"FROM {Q(PriceCatalog.OwnerTable)}", conn);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
-            {
-                if (r[0] is null or DBNull)
-                {
-                    continue;
-                }
-
-                catalog.Add((
-                    Convert.ToInt32(r[0]),
-                    r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim(),
-                    r[2] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[2])));
-            }
+            // В области чтения – раз (07.10.2026): «Себестоимость» строила контекст на каждую дату поступления.
+            catalog = Memo("price:catalog", () => ReadPriceCatalogRows(conn));
         }
         catch
         {
@@ -408,21 +267,18 @@ public sealed partial class AccessReferenceRepository
         var latest = new Dictionary<string, (DateTime When, int Id, decimal? Price)>(
             StringComparer.CurrentCultureIgnoreCase);
         // Имена, у которых в архиве вообще есть годная (датированная) запись — пусть даже вся
-        // их история ПОЗЖЕ момента. Тогда на тот момент цены ещё не назначали: НЕИЗВЕСТНА (не
-        // ноль — нулём считалась бы вещь, объявленная бесплатной). Без этого набора «записей
-        // нет вовсе» и «все записи из будущего» неразличимы, и цена из будущего применялась бы
-        // задним числом.
+        // их история ПОЗЖЕ момента. Тогда на тот момент цены ещё не назначали, и берётся
+        // САМАЯ РАННЯЯ из известных (решение пользователя, 01.10.2026; прежде – «неизвестна»), а не
+        // действующая: без этого набора «записей нет вовсе» и «все записи из будущего» неразличимы.
         var known = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
+        // САМАЯ РАННЯЯ ЦЕНА ПОСЛЕ МОМЕНТА – когда на сам момент цены ещё не было (решение пользователя,
+        // 01.10.2026): цену обычно вносят задним числом, уже после начала учёта.
+        var earliest = new Dictionary<string, (DateTime When, int Id, decimal? Price)>(StringComparer.CurrentCultureIgnoreCase);
         try
         {
-            using var cmd = new OleDbCommand(
-                $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, {Q(PriceCatalog.Price)} " +
-                $"FROM {Q(PriceCatalog.Archive)}", conn);
-            using var r = cmd.ExecuteReader();
-            while (r.Read())
+            foreach (var (rowId, name, moment0, rowPrice) in Memo("price:archive", () => ReadPriceArchiveRows(conn)))
             {
-                var name = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
-                if (name.Length == 0 || r[2] is not DateTime when)
+                if (name.Length == 0 || moment0 is not DateTime when)
                 {
                     continue; // строка без момента: датировать нечем, в расчёт не берём
                 }
@@ -431,11 +287,20 @@ public sealed partial class AccessReferenceRepository
 
                 if (when > moment)
                 {
+                    var laterId = rowId;
+                    var laterPrice = rowPrice;
+                    if (laterPrice is not null
+                        && (!earliest.TryGetValue(name, out var first) || when < first.When
+                            || (when == first.When && laterId > first.Id)))
+                    {
+                        earliest[name] = (when, laterId, laterPrice);
+                    }
+
                     continue;
                 }
 
-                var id = r[0] is null or DBNull ? 0 : Convert.ToInt32(r[0]);
-                var price = r[3] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[3]);
+                var id = rowId;
+                var price = rowPrice;
                 if (!latest.TryGetValue(name, out var best)
                     || when > best.When
                     || (when == best.When && id >= best.Id))
@@ -449,13 +314,19 @@ public sealed partial class AccessReferenceRepository
             // журнала нет — обойдёмся действующими ценами справочника
             latest.Clear();
             known.Clear();
+            earliest.Clear();
         }
 
         foreach (var (id, name, current) in catalog)
         {
             prices[id] = name.Length == 0 || !known.Contains(name)
                 ? current                                                      // истории нет — действующая цена
-                : latest.TryGetValue(name, out var best) ? best.Price : null;  // вся история позже момента — цена неизвестна
+                : latest.TryGetValue(name, out var best) ? best.Price
+                // ВСЯ ИСТОРИЯ ПОЗЖЕ МОМЕНТА – самая ранняя известная цена (решение пользователя, 01.10.2026;
+                // прежде – «неизвестна»).
+                // «Остатки и обороты» и «Трассировка» (стоимость, эталон) – цены на момент нет, она неизвестна (решение пользователя,
+                // 15.10.2026: earliestIfNone = false); амортизация – тоже; самая ранняя – только «Себестоимость» (уходит).
+                : earliestIfNone && earliest.TryGetValue(name, out var first) ? first.Price : null;
         }
 
         // 3. Ссылки объектов ИСКОМОЙ валюты: имена из связанной таблицы допсправочника (в самом
@@ -475,6 +346,50 @@ public sealed partial class AccessReferenceRepository
         return (prices, currencyRefs, mainRefs);
     }
 
+    /// <summary>Справочник для цен: ID, название, действующая цена (см. LoadPriceContext; в области чтения – раз).</summary>
+    private static List<(int Id, string Name, decimal? Price)> ReadPriceCatalogRows(OleDbConnection conn)
+    {
+        var catalog = new List<(int Id, string Name, decimal? Price)>();
+        using var cmd = new OleDbCommand(
+            $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)} " +
+            $"FROM {Q(PriceCatalog.OwnerTable)}", conn);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            if (r[0] is null or DBNull)
+            {
+                continue;
+            }
+
+            catalog.Add((
+                Convert.ToInt32(r[0]),
+                r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim(),
+                r[2] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[2])));
+        }
+
+        return catalog;
+    }
+
+    /// <summary>«Архив цен» целиком: ID, название, момент (пусто – нет), цена (см. LoadPriceContext; в области чтения – раз).</summary>
+    private static List<(int Id, string Name, DateTime? When, decimal? Price)> ReadPriceArchiveRows(OleDbConnection conn)
+    {
+        var rows = new List<(int Id, string Name, DateTime? When, decimal? Price)>();
+        using var cmd = new OleDbCommand(
+            $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, {Q(PriceCatalog.Price)} " +
+            $"FROM {Q(PriceCatalog.Archive)}", conn);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            rows.Add((
+                r[0] is null or DBNull ? 0 : Convert.ToInt32(r[0]),
+                r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim(),
+                r[2] is DateTime when ? when : null,
+                r[3] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[3])));
+        }
+
+        return rows;
+    }
+
     /// <summary>
     /// Ссылки объектов справочника, помеченных данной валютой. Пусто — валюта не задана,
     /// допсправочник не заведён или таких объектов нет.
@@ -491,27 +406,12 @@ public sealed partial class AccessReferenceRepository
 
         try
         {
-            var link = FindExtraReference(PriceCatalog.OwnerTable, PriceCatalog.Owner);
-            if (link is null)
-            {
-                return refs;
-            }
-
-            var names = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
-            using (var cmd = new OleDbCommand(
-                       $"SELECT {Q(link.Field)} FROM {Q(link.TableName)} WHERE [Валюта] = ?", conn))
-            {
-                cmd.Parameters.Add("?", OleDbType.VarWChar).Value = wanted;
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    var name = r[0] is null or DBNull ? string.Empty : (r[0].ToString() ?? string.Empty).Trim();
-                    if (name.Length > 0)
-                    {
-                        names.Add(name);
-                    }
-                }
-            }
+            // Валюта — столбец самого справочника объектов (решение пользователя, 05.10.2026).
+            var names = new HashSet<string>(
+                ReadCurrencyByName(conn)
+                    .Where(kv => string.Equals(kv.Value, wanted, StringComparison.CurrentCultureIgnoreCase))
+                    .Select(kv => kv.Key),
+                StringComparer.CurrentCultureIgnoreCase);
 
             foreach (var (id, name, _) in catalog)
             {
@@ -577,9 +477,11 @@ public sealed partial class AccessReferenceRepository
     /// номинал × цену_валюты ÷ цену_валюты = номинал — ровно то, что даёт первый.
     /// </summary>
     /// <returns>Стоимость и признак «цена неизвестна» (стоимость при нём всегда ноль).</returns>
-    internal static (decimal Cost, bool Unknown) CostOf(bool isReportCurrency, double qty, double mass, decimal sum,
+    internal static (decimal Cost, bool Unknown) CostOf(bool isReportCurrency, Amounts amounts,
         decimal? price, decimal? currencyPrice = 1m, bool isMainCurrency = false)
     {
+        var sum = amounts.Value(Measures.Sum);
+
         // Объект в валюте отчёта — по номиналу: он уже выражен в нужной валюте, и никакая
         // цена (ни своя, ни валютная) в счёт не идёт. Неизвестности здесь быть не может.
         if (isReportCurrency)
@@ -605,14 +507,10 @@ public sealed partial class AccessReferenceRepository
             return mainRate == 0m ? (0m, false) : (sum / mainRate, false);
         }
 
-        // ИЗМЕРИТЕЛЬ (правило типов): количество, иначе масса, иначе номинал. Сравнение с нулём
-        // по модулю — у планового выбытия поле хранится со знаком минус, и стоимость такого
-        // движения обязана быть отрицательной, а не нулевой.
-        var measure = qty != 0d
-            ? (decimal)qty
-            : mass != 0d && Math.Abs(mass) < (double)decimal.MaxValue
-                ? (decimal)mass
-                : sum;
+        // ИЗМЕРИТЕЛЬ (правило типов): первый ненулевой показатель в порядке перечня (количество,
+        // масса, номинал, …). Сравнение с нулём по модулю — у планового выбытия поле хранится со
+        // знаком минус, и стоимость такого движения обязана быть отрицательной, а не нулевой.
+        var measure = amounts.FirstNonZero() is { } own ? amounts.Value(own) : 0m;
 
         if (measure == 0m)
         {
@@ -663,14 +561,12 @@ public sealed partial class AccessReferenceRepository
 
         try
         {
-            if (FindExtraReference(PriceCatalog.OwnerTable, PriceCatalog.Owner) is { } link)
-            {
-                AddAll(GetDistinctColumnValues(link.TableName, CurrencyField));
-            }
+            // Валюта — столбец самого справочника объектов (решение пользователя, 05.10.2026).
+            AddAll(GetDistinctColumnValues(PriceCatalog.OwnerTable, CurrencyField));
         }
         catch
         {
-            // допсправочник ещё не заведён — остаётся словарь поля
+            // столбца ещё нет — остаётся словарь поля
         }
 
         list.Sort(StringComparer.CurrentCultureIgnoreCase);
@@ -700,6 +596,7 @@ public sealed partial class AccessReferenceRepository
     /// <inheritdoc />
     public bool RenameCurrency(string oldName, string newName)
     {
+        UnitShow.Invalidate();   // единицы и валюты для показа устарели (см. UnitShow)
         var from = TextNorm.Normalize(oldName);
         var to = TextNorm.Normalize(newName);
         if (from.Length == 0 || to.Length == 0
@@ -713,14 +610,18 @@ public sealed partial class AccessReferenceRepository
         // и строкой в СЛОВАРЕ этого поля. Ключей у неё нет, поэтому переименование — это
         // именно правка текста в обоих местах, одной транзакцией.
         var changed = false;
+        EnsureUnitsTable();
+        EnsureNameUnitsTable();
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
-            if (FindExtraReference(PriceCatalog.OwnerTable, PriceCatalog.Owner) is { } link)
+            RenameCurrencyUnits(conn, tx, from, to);
+
+            // Валюта — столбец самого справочника объектов (решение пользователя, 05.10.2026).
             {
                 using var cmd = new OleDbCommand(
-                    $"UPDATE {Q(link.TableName)} SET {Q(CurrencyField)} = ? WHERE {Q(CurrencyField)} = ?",
+                    $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(CurrencyField)} = ? WHERE {Q(CurrencyField)} = ?",
                     conn, tx);
                 cmd.Parameters.Add("?", OleDbType.VarWChar).Value = to;
                 cmd.Parameters.Add("?", OleDbType.VarWChar).Value = from;
@@ -738,7 +639,7 @@ public sealed partial class AccessReferenceRepository
                 changed |= cmd.ExecuteNonQuery() > 0;
             }
 
-            tx.Commit();
+            CommitTx(conn, tx);
         }
         catch
         {
@@ -749,8 +650,69 @@ public sealed partial class AccessReferenceRepository
         return changed;
     }
 
-    /// <summary>Имя служебного поля валюты (столбец связанной таблицы допсправочника «Названия»).</summary>
-    private const string CurrencyField = "Валюта";
+    /// <summary>
+    /// ПЕРЕИМЕНОВАНИЕ ВАЛЮТЫ ПЕРЕИМЕНОВЫВАЕТ И ЕЁ ЕДИНИЦЫ (решение пользователя, 06.10.2026): ярлык валюты в «Единицах
+    /// измерения» переходит к новому названию со всеми единицами («копейки» и т. п.), основная единица получает имя
+    /// валюты; ключи единиц прежние – единицы названий («Единицы названий») остаются в силе. Прежде ярлык старой валюты
+    /// оставался сиротой, а новая получала одну основную единицу. Единицы, оставшиеся у новой валюты от прежних правок
+    /// (валюты в базе не было – иначе это не переименование), удаляются вместе со ссылками на них.
+    /// </summary>
+    private void RenameCurrencyUnits(OleDbConnection conn, OleDbTransaction tx, string from, string to)
+    {
+        OleDbCommand Cmd(string sql, params object[] args)
+        {
+            var cmd = new OleDbCommand(sql, conn, tx);
+            foreach (var a in args)
+            {
+                cmd.Parameters.Add("?", a is int ? OleDbType.Integer : OleDbType.VarWChar).Value = a;
+            }
+
+            return cmd;
+        }
+
+        var code = Measures.Sum.Code;
+        var units = Q(MeasureUnits.Table);
+        var currency = Q(MeasureUnits.Currency);
+        var measure = Q(MeasureUnits.MeasureCode);
+
+        // Сравнение текста в Access без учёта регистра: «рубли» → «Рубли» – та же валюта, сирот нет.
+        if (!string.Equals(from, to, StringComparison.CurrentCultureIgnoreCase))
+        {
+            var orphans = new List<int>();
+            using (var sel = Cmd($"SELECT {Q(MeasureUnits.Id)} FROM {units} WHERE {measure} = ? AND {currency} = ?", code, to))
+            using (var r = sel.ExecuteReader())
+            {
+                while (r.Read())
+                {
+                    orphans.Add(Convert.ToInt32(r[0]));
+                }
+            }
+
+            foreach (var id in orphans)
+            {
+                using (var del = Cmd($"DELETE FROM {Q(MeasureUnits.NameUnitsTable)} WHERE {Q(MeasureUnits.NameUnitUnit)} = ?", id))
+                {
+                    del.ExecuteNonQuery();
+                }
+
+                using var delUnit = Cmd($"DELETE FROM {units} WHERE {Q(MeasureUnits.Id)} = ?", id);
+                delUnit.ExecuteNonQuery();
+            }
+        }
+
+        using (var baseName = Cmd(
+                   $"UPDATE {units} SET {Q(MeasureUnits.Name)} = ? WHERE {measure} = ? AND {currency} = ? AND {Q(MeasureUnits.IsBase)} = True",
+                   to, code, from))
+        {
+            baseName.ExecuteNonQuery();
+        }
+
+        using var rename = Cmd($"UPDATE {units} SET {currency} = ? WHERE {measure} = ? AND {currency} = ?", to, code, from);
+        rename.ExecuteNonQuery();
+    }
+
+    /// <summary>Имя служебного поля валюты (столбец самого справочника объектов с 05.10.2026).</summary>
+    private const string CurrencyField = PriceCatalog.Currency;
 
     /// <summary>
     /// ЭТАЛОНЫ СТОИМОСТИ — денежные объекты справочника: у кого проставлена «Валюта», тот и
@@ -772,29 +734,16 @@ public sealed partial class AccessReferenceRepository
         var list = new List<PriceStandard>();
         try
         {
-            if (FindExtraReference(PriceCatalog.OwnerTable, PriceCatalog.Owner) is not { } link)
-            {
-                return list;
-            }
-
+            // Валюта — столбец самого справочника объектов (решение пользователя, 05.10.2026).
             using var conn = OpenConnection();
-            using var cmd = new OleDbCommand(
-                $"SELECT {Q(link.Field)}, {Q(CurrencyField)} FROM {Q(link.TableName)}", conn);
-            using var r = cmd.ExecuteReader();
-            var seen = new HashSet<string>(StringComparer.CurrentCultureIgnoreCase);
-            while (r.Read())
+            foreach (var (name, currency) in ReadCurrencyByName(conn))
             {
-                var name = r[0] is null or DBNull ? string.Empty : (r[0].ToString() ?? string.Empty).Trim();
-                var currency = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
-                if (name.Length > 0 && currency.Length > 0 && seen.Add(name))
-                {
-                    list.Add(new PriceStandard(name, currency));
-                }
+                list.Add(new PriceStandard(name, currency));
             }
         }
         catch
         {
-            // допсправочника «Валюта» ещё нет — эталонов не бывает
+            // столбца «Валюта» ещё нет — эталонов не бывает
         }
 
         list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
@@ -893,8 +842,14 @@ public sealed partial class AccessReferenceRepository
             throw new InvalidOperationException("Курс пересчёта должен быть больше нуля.");
         }
 
+        var tables = GetTableNames();
+        (string Table, string Column)[] targets = new (string Table, string Column)[]
+        {
+            (PriceCatalog.OwnerTable, PriceCatalog.Price), (PriceCatalog.Archive, PriceCatalog.Price),
+        }.Where(t => tables.Any(x => string.Equals(x, t.Table, StringComparison.OrdinalIgnoreCase))).ToArray();
+
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
             // СНАЧАЛА СЧИТАЕМ ПОТЕРИ. Цена в базе — тип CURRENCY, четыре знака после запятой.
@@ -902,13 +857,13 @@ public sealed partial class AccessReferenceRepository
             // «вещь ничего не стоит», в отличие от пустоты («цена неизвестна»). Такой пересчёт
             // не просто теряет точность: он МЕНЯЕТ УТВЕРЖДЕНИЕ о вещи, и вернуть прежнее число
             // будет уже неоткуда. Нашли хоть одну такую цену — не начинаем вовсе.
-            int Vanishing(string table)
+            int Vanishing(string table, string column)
             {
                 try
                 {
                     using var cmd = new OleDbCommand(
-                        $"SELECT COUNT(*) FROM {Q(table)} WHERE {Q(PriceCatalog.Price)} IS NOT NULL " +
-                        $"AND {Q(PriceCatalog.Price)} <> 0 AND ABS({Q(PriceCatalog.Price)} / ?) < 0.00005",
+                        $"SELECT COUNT(*) FROM {Q(table)} WHERE {Q(column)} IS NOT NULL " +
+                        $"AND {Q(column)} <> 0 AND ABS({Q(column)} / ?) < 0.00005",
                         conn, tx);
                     cmd.Parameters.Add("?", OleDbType.Currency).Value = rate;
                     return Convert.ToInt32(cmd.ExecuteScalar() ?? 0);
@@ -919,27 +874,113 @@ public sealed partial class AccessReferenceRepository
                 }
             }
 
-            var lost = Vanishing(PriceCatalog.OwnerTable) + Vanishing(PriceCatalog.Archive);
+            var lost = targets.Sum(t => Vanishing(t.Table, t.Column));
             if (lost > 0)
             {
                 throw new InvalidOperationException(
-                    $"курс слишком велик: {lost} цен(ы) обратились бы в ноль, "
+                    $"курс слишком велик: {lost} цен(ы) или сумм(ы) обратились бы в ноль, "
                     + "то есть из «стоит копейки» стали бы «не стоит ничего». "
                     + "Цена хранится с четырьмя знаками после запятой.");
             }
 
-            void Divide(string table)
+            void Divide(string table, string column)
             {
                 using var cmd = new OleDbCommand(
-                    $"UPDATE {Q(table)} SET {Q(PriceCatalog.Price)} = {Q(PriceCatalog.Price)} / ? " +
-                    $"WHERE {Q(PriceCatalog.Price)} IS NOT NULL", conn, tx);
+                    $"UPDATE {Q(table)} SET {Q(column)} = {Q(column)} / ? " +
+                    $"WHERE {Q(column)} IS NOT NULL", conn, tx);
                 cmd.Parameters.Add("?", OleDbType.Currency).Value = rate;
                 cmd.ExecuteNonQuery();
             }
 
-            Divide(PriceCatalog.OwnerTable);
-            Divide(PriceCatalog.Archive);
-            tx.Commit();
+            foreach (var t in targets)
+            {
+                Divide(t.Table, t.Column);
+            }
+            CommitTx(conn, tx);
+        }
+        catch
+        {
+            try { tx.Rollback(); } catch { /* игнорируем */ }
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// ПЕРЕОЦЕНКА (решение пользователя, 30.09.2026): цена каждой записи «Справочника объектов»
+    /// из <paramref name="ids"/> умножается на <paramref name="factor"/> (1 + процент/100), и
+    /// новая цена заносится в «Архив цен» вместе с действующими коэффициентами – как при правке
+    /// цены руками (строка журнала хранит цену и все коэффициенты). Записи без цены пропускаются: цена
+    /// неизвестна, переоценивать нечего. Всё одной транзакцией. Возвращает число переоценённых.
+    /// </summary>
+    public int RevaluePrices(IReadOnlyList<int> ids, decimal factor)
+    {
+        if (factor < 0m)
+        {
+            throw new InvalidOperationException("Цена не может стать отрицательной.");
+        }
+
+        EnsureFactorColumns();
+        var when = AppClock.Now;
+        when = when.AddTicks(-(when.Ticks % TimeSpan.TicksPerMinute));
+
+        using var conn = OpenConnection();
+        using var tx = BeginTx(conn);
+        try
+        {
+            var done = 0;
+            foreach (var id in ids.Distinct())
+            {
+                string name;
+                decimal price;
+                FactorValues factors;
+                using (var read = new OleDbCommand(
+                           $"SELECT {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)}, {Factors.ColumnsSql()} " +
+                           $"FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] = ?", conn, tx))
+                {
+                    read.Parameters.Add("?", OleDbType.Integer).Value = id;
+                    using var r = read.ExecuteReader();
+                    if (r is null || !r.Read() || r.IsDBNull(1))
+                    {
+                        continue;   // записи нет либо цена не задана
+                    }
+
+                    name = r.IsDBNull(0) ? string.Empty : Convert.ToString(r.GetValue(0)) ?? string.Empty;
+                    price = Convert.ToDecimal(r.GetValue(1));
+                    factors = FactorValues.Read(r);
+                }
+
+                // Четыре знака – столько хранит CURRENCY; округляем сами, чтобы журнал и
+                // справочник держали одно и то же число.
+                var now = Math.Round(price * factor, 4, MidpointRounding.AwayFromZero);
+
+                using (var upd = new OleDbCommand(
+                           $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(PriceCatalog.Price)} = ? WHERE [ID] = ?",
+                           conn, tx))
+                {
+                    upd.Parameters.Add("?", OleDbType.Currency).Value = now;
+                    upd.Parameters.Add("?", OleDbType.Integer).Value = id;
+                    upd.ExecuteNonQuery();
+                }
+
+                using (var arc = new OleDbCommand(
+                           $"INSERT INTO {Q(PriceCatalog.Archive)} " +
+                           $"({Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, {Q(PriceCatalog.Price)}, " +
+                           $"{Factors.ColumnsSql()}, {Q(Operators.Column)}) VALUES (?, ?, ?, {Factors.PlaceholdersSql()}, ?)", conn, tx))
+                {
+                    arc.Parameters.Add("?", OleDbType.VarWChar).Value =
+                        string.IsNullOrWhiteSpace(name) ? DBNull.Value : name.Trim();
+                    arc.Parameters.Add("?", OleDbType.DBTimeStamp).Value = when;
+                    arc.Parameters.Add("?", OleDbType.Currency).Value = now;
+                    factors.AddParameters(arc);
+                    arc.Parameters.Add("?", OleDbType.Integer).Value = Operators.CurrentValue;
+                    arc.ExecuteNonQuery();
+                }
+
+                done++;
+            }
+
+            CommitTx(conn, tx);
+            return done;
         }
         catch
         {
@@ -966,7 +1007,7 @@ public sealed partial class AccessReferenceRepository
         }
 
         using var conn = OpenConnection();
-        var (prices, _, _) = LoadPriceContext(conn, moment, null);
+        var (prices, _, _) = LoadPriceContext(conn, moment, null, earliestIfNone: false);   // эталон отчётов – как сама стоимость (15.10.2026)
         return CatalogIdByName(conn, wanted) is int id && prices.TryGetValue(id, out var price)
             ? price
             : null;
@@ -1023,32 +1064,20 @@ public sealed partial class AccessReferenceRepository
     ///
     /// Округление — до двух знаков: столько же знаков допускает ручной ввод цены.
     /// </summary>
-    internal static decimal? UnitPriceFromCost(decimal cost, int? qty, double? mass, decimal? sum)
+    /// <remarks>Делитель — первый показатель больше нуля в порядке измерителей (перегрузка прежней тройкой
+    /// снята, этап 6 «новых измерителей», 02.10.2026).</remarks>
+    internal static decimal? UnitPriceFromCost(decimal cost, Amounts amounts)
     {
-        var q = qty ?? 0;
-        var m = mass ?? 0d;
-        var s = sum ?? 0m;
-
-        decimal divisor;
-        if (q > 0)
-        {
-            divisor = q;
-        }
-        else if (m > 0d && m < (double)decimal.MaxValue)
-        {
-            divisor = (decimal)m;
-            if (divisor <= 0m)
-            {
-                return null; // масса меньше сотой доли копейки — делить не на что
-            }
-        }
-        else if (s > 0m)
-        {
-            divisor = s;
-        }
-        else
+        var own = Measures.All.FirstOrDefault(m => amounts.Value(m) > 0m);
+        if (own is null)
         {
             return null;
+        }
+
+        var divisor = amounts.Value(own);
+        if (divisor <= 0m)
+        {
+            return null; // величина меньше сотой доли копейки — делить не на что
         }
 
         // ЧЕТЫРЕ ЗНАКА (решение пользователя). Прежде округляли до двух: тысяча спичек за
@@ -1064,91 +1093,66 @@ public sealed partial class AccessReferenceRepository
     /// чужого вторая сторона приходит позже — получением по названиям (без синхронизации) либо
     /// ответом контрагента (с синхронизацией), — и до сих пор цена там не писалась вовсе
     /// (замечено пользователем). Правило то же, что у своих: отдали ТОЛЬКО ДЕНЬГИ, получили
-    /// неденежное — плата (в основной валюте, за вычетом сдачи) делится между полученными
-    /// партиями поровну, и каждому названию пишется цена за единицу — действующим значением в
-    /// справочник и строкой в «Архив цен». Во всех прочих случаях не пишется ничего.
+    /// неденежное в отношении один к одному — цена за единицу записывается в справочник и архив.
     ///
     /// Зовётся В ТРАНЗАКЦИИ сделки: цена появляется (или нет) вместе с самой операцией.
     /// Неизвестный курс хоть одних денег — цены нет: выдумывать курс Система не вправе.
     /// </summary>
     /// <param name="paid">Отданное: ссылка справочника и номинал.</param>
     /// <param name="received">Полученное: ссылка справочника и величины.</param>
+    /// <remarks>Величины — по всем измерителям (перегрузка прежней тройкой снята, этап 6 «новых измерителей»,
+    /// 02.10.2026: она теряла объём, длину и площадь).</remarks>
     private void WritePurchasePriceTx(OleDbConnection conn, OleDbTransaction tx,
         IReadOnlyList<(int ObjRef, decimal Sum)> paid,
-        IReadOnlyList<(int ObjRef, int Qty, double Mass, decimal Sum)> received,
+        IReadOnlyList<(int ObjRef, Amounts A)> received,
         DateTime moment, string? mainCurrency, int blockId)
     {
-        if (!AutoPriceEnabled || paid.Count == 0 || received.Count == 0)
+        if (!AutoPriceEnabled || paid.Count != 1 || received.Count != 1)
         {
             return;
         }
 
-        var rates = ResolveMoneyRates(conn, tx,
-            paid.Select(p => p.ObjRef).Concat(received.Select(r => r.ObjRef)), mainCurrency);
+        var payment = paid[0];
+        var goods = received[0];
+        var rates = ResolveMoneyRates(conn, tx, new[] { payment.ObjRef, goods.ObjRef }, mainCurrency);
+        if (rates.ContainsKey(payment.ObjRef) && rates.ContainsKey(goods.ObjRef))
+        {
+            TryWriteCurrencyExchangePrice(conn, tx, payment.ObjRef, payment.Sum, goods.ObjRef,
+                goods.A.Value(Measures.Sum), moment, mainCurrency, blockId);
+            return;
+        }
 
-        // Расплатились не деньгами (или не только деньгами) — цены нет.
-        if (!paid.All(p => rates.ContainsKey(p.ObjRef)))
+        if (!rates.TryGetValue(payment.ObjRef, out var rate) || rate is not decimal known
+            || UnitPriceFromCost(Math.Abs(payment.Sum) * known, goods.A.Abs()) is not decimal unitPrice
+            || unitPrice <= 0m)
         {
             return;
         }
 
-        var pool = 0m;
-        foreach (var p in paid)
+        var name = ReadCatalogName(conn, tx, goods.ObjRef).Trim();
+        if (name.Length > 0)
         {
-            if (rates[p.ObjRef] is not decimal rate)
-            {
-                return;   // курс этих денег не задан
-            }
+            WritePriceTx(conn, tx, name, unitPrice, moment, blockId);
+        }
+    }
 
-            pool += Math.Abs(p.Sum) * rate;
+    private bool TryWriteCurrencyExchangePrice(OleDbConnection conn, OleDbTransaction tx,
+        int paidRef, decimal paidSum, int receivedRef, decimal receivedSum,
+        DateTime moment, string? mainCurrency, int blockId, bool allowReverse = true)
+    {
+        if (paidRef == receivedRef || paidSum == 0m || receivedSum == 0m
+            || ReadPriceInfo(conn, tx, new[] { paidRef, receivedRef }, mainCurrency) is not { } info
+            || !info.TryGetValue(paidRef, out var paid) || !paid.Money
+            || !info.TryGetValue(receivedRef, out var received) || !received.Money
+            || paid.Main == received.Main || (!allowReverse && !paid.Main))
+        {
+            return false;
         }
 
-        // Сдача — полученные деньги: их покупатель не потратил.
-        foreach (var r in received)
-        {
-            if (!rates.TryGetValue(r.ObjRef, out var rate))
-            {
-                continue;
-            }
-
-            if (rate is not decimal known)
-            {
-                return;
-            }
-
-            pool -= Math.Abs(r.Sum) * known;
-        }
-
-        var goods = received.Where(r => !rates.ContainsKey(r.ObjRef)).ToList();
-        if (pool <= 0m || goods.Count == 0)
-        {
-            return;
-        }
-
-        // По названию: число партий и их величины — плата делится между партиями поровну,
-        // цена считается от итога (как у своих).
-        var bought = new Dictionary<int, (int Count, int Qty, double Mass, decimal Sum)>();
-        foreach (var g in goods)
-        {
-            bought.TryGetValue(g.ObjRef, out var acc);
-            bought[g.ObjRef] = (acc.Count + 1, acc.Qty + Math.Abs(g.Qty), acc.Mass + Math.Abs(g.Mass),
-                acc.Sum + Math.Abs(g.Sum));
-        }
-
-        foreach (var (objRef, acc) in bought)
-        {
-            var share = pool * acc.Count / goods.Count;
-            if (UnitPriceFromCost(share, acc.Qty, acc.Mass, acc.Sum) is not decimal unitPrice || unitPrice <= 0m)
-            {
-                continue;
-            }
-
-            var name = ReadCatalogName(conn, tx, objRef).Trim();
-            if (name.Length > 0)
-            {
-                WritePriceTx(conn, tx, name, unitPrice, moment, blockId);
-            }
-        }
+        var foreignRef = paid.Main ? receivedRef : paidRef;
+        var rate = paid.Main ? Math.Abs(paidSum / receivedSum) : Math.Abs(receivedSum / paidSum);
+        WritePriceTx(conn, tx, ReadCatalogName(conn, tx, foreignRef).Trim(), rate, moment, blockId);
+        return true;
     }
 
     /// <summary>
@@ -1162,22 +1166,36 @@ public sealed partial class AccessReferenceRepository
     /// Числа — по измерителю: у объекта с массой или номиналом делителем служит он, а не количество
     /// (у составного рядом с количеством лежит масса частей).
     /// </summary>
+    /// <remarks>Перегрузка прежней тройкой снята (этап 6 «новых измерителей», 02.10.2026).</remarks>
     private void WritePlannedExchangePrices(OleDbConnection conn, OleDbTransaction tx, int counterpartyId,
-        IReadOnlyList<(int ObjRef, int Qty, double Mass, decimal Sum)> given,
-        IReadOnlyList<(int ObjRef, int Qty, double Mass, decimal Sum)> taken,
+        IReadOnlyList<(int ObjRef, Amounts A)> given,
+        IReadOnlyList<(int ObjRef, Amounts A)> taken,
         DateTime moment, string? mainCurrency, int blockId)
     {
-        static (int, int, double, decimal) ByMeasure((int ObjRef, int Qty, double Mass, decimal Sum) x)
-            => x.Mass > 0d ? (x.ObjRef, 0, x.Mass, 0m) : x.Sum > 0m ? (x.ObjRef, 0, 0d, x.Sum) : x;
+        // Измеритель — первый показатель больше нуля из НЕШТУЧНЫХ в порядке перечня (масса,
+        // номинал, объём, …); нет такого — как есть (количество).
+        static (int ObjRef, Amounts A) ByMeasure((int ObjRef, Amounts A) x)
+            => Measures.All.FirstOrDefault(m => !m.IsPiece && x.A.Value(m) > 0m) is { } own
+                ? (x.ObjRef, Amounts.Single(own, x.A[own]))
+                : x;
+
+        if (AutoPriceEnabled && given.Count == 1 && taken.Count == 1
+            && TryWriteCurrencyExchangePrice(conn, tx, given[0].ObjRef, given[0].A.Value(Measures.Sum),
+                taken[0].ObjRef, taken[0].A.Value(Measures.Sum), moment, mainCurrency, blockId))
+        {
+            return;
+        }
 
         var givenGoods = given.Select(ByMeasure).ToList();
         var takenGoods = taken.Select(ByMeasure).ToList();
 
-        WritePurchasePriceTx(conn, tx, given.Select(g => (g.ObjRef, g.Sum)).ToList(), takenGoods, moment, mainCurrency, blockId);
+        WritePurchasePriceTx(conn, tx, given.Select(g => (g.ObjRef, g.A.Value(Measures.Sum))).ToList(),
+            takenGoods, moment, mainCurrency, blockId);
 
         if (IsOwnSubjectTx(conn, tx, counterpartyId))
         {
-            WritePurchasePriceTx(conn, tx, taken.Select(t => (t.ObjRef, t.Sum)).ToList(), givenGoods, moment, mainCurrency, blockId);
+            WritePurchasePriceTx(conn, tx, taken.Select(t => (t.ObjRef, t.A.Value(Measures.Sum))).ToList(),
+                givenGoods, moment, mainCurrency, blockId);
         }
     }
 
@@ -1221,35 +1239,34 @@ public sealed partial class AccessReferenceRepository
             upd.ExecuteNonQuery();
         }
 
-        // СТРОКА ЖУРНАЛА ХРАНИТ ВСЕ ТРИ ЗНАЧЕНИЯ (см. ArchivePrice): цену и ДЕЙСТВУЮЩИЕ коэффициенты.
+        // СТРОКА ЖУРНАЛА ХРАНИТ ВСЕ ЗНАЧЕНИЯ (см. ArchivePrice): цену и ДЕЙСТВУЮЩИЕ коэффициенты.
         // Прежде коэффициенты оставались пустыми, а отчёт берёт последнюю строку целиком — и
-        // автоцена покупки молча стирала «К→М»/«М→К» (найдено тестами пользователя, 13.09.2026).
-        object km = DBNull.Value, mk = DBNull.Value;
+        // автоцена покупки молча стирала коэффициенты (найдено тестами пользователя, 13.09.2026).
+        var factors = FactorValues.Empty;
         using (var sel = new OleDbCommand(
-                   $"SELECT {Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} FROM {Q(PriceCatalog.OwnerTable)} " +
+                   $"SELECT {Factors.ColumnsSql()} FROM {Q(PriceCatalog.OwnerTable)} " +
                    $"WHERE {Q(PriceCatalog.Owner)} = ?", conn, tx))
         {
             sel.Parameters.Add("?", OleDbType.VarWChar).Value = name;
             using var r = sel.ExecuteReader();
             if (r.Read())
             {
-                km = r[0] is null or DBNull ? DBNull.Value : Convert.ToDouble(r[0]);
-                mk = r[1] is null or DBNull ? DBNull.Value : Convert.ToDouble(r[1]);
+                factors = FactorValues.Read(r);
             }
         }
 
         using (var ins = new OleDbCommand(
                    $"INSERT INTO {Q(PriceCatalog.Archive)} " +
                    $"({Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Moment)}, {Q(PriceCatalog.Price)}, " +
-                   $"{Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)}, {Q(PriceCatalog.Block)}) VALUES (?, ?, ?, ?, ?, ?)", conn, tx))
+                   $"{Factors.ColumnsSql()}, {Q(PriceCatalog.Block)}, {Q(Operators.Column)}) VALUES (?, ?, ?, {Factors.PlaceholdersSql()}, ?, ?)", conn, tx))
         {
             ins.Parameters.Add("?", OleDbType.VarWChar).Value = name;
             ins.Parameters.Add("?", OleDbType.DBTimeStamp).Value = when;
             ins.Parameters.Add("?", OleDbType.Currency).Value = price;
-            ins.Parameters.Add("?", OleDbType.Double).Value = km;
-            ins.Parameters.Add("?", OleDbType.Double).Value = mk;
+            factors.AddParameters(ins);
             // Автоматическая строка — со ссылкой на блок, который её записал (см. PriceCatalog.Block).
             ins.Parameters.Add("?", OleDbType.Integer).Value = blockId;
+            ins.Parameters.Add("?", OleDbType.Integer).Value = Operators.CurrentValue;
             ins.ExecuteNonQuery();
         }
     }
@@ -1269,7 +1286,7 @@ public sealed partial class AccessReferenceRepository
     /// привязки — не ошибка, а обычная база без валют: там всякий объект неденежный.
     /// </summary>
     private Dictionary<int, (decimal? Price, bool Money, bool Main)>? ReadPriceInfo(
-        OleDbConnection conn, OleDbTransaction tx, IReadOnlyList<int> objRefs)
+        OleDbConnection conn, OleDbTransaction tx, IReadOnlyList<int> objRefs, string? mainCurrency = null)
     {
         var result = new Dictionary<int, (decimal? Price, bool Money, bool Main)>();
         var refs = objRefs.Where(r => r > 0).Distinct().ToList();
@@ -1278,31 +1295,18 @@ public sealed partial class AccessReferenceRepository
             return result;
         }
 
-        var currencyOf = new Dictionary<string, string>(StringComparer.CurrentCultureIgnoreCase);
-        if (FindExtraReference(PriceCatalog.OwnerTable, PriceCatalog.Owner) is { } link)
+        // Валюта — столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        Dictionary<string, string> currencyOf;
+        try
         {
-            try
-            {
-                using var cmd = new OleDbCommand(
-                    $"SELECT {Q(link.Field)}, {Q(CurrencyField)} FROM {Q(link.TableName)}", conn, tx);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    var owner = r[0] is null or DBNull ? string.Empty : (r[0].ToString() ?? string.Empty).Trim();
-                    var currency = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
-                    if (owner.Length > 0 && currency.Length > 0)
-                    {
-                        currencyOf[owner] = currency;
-                    }
-                }
-            }
-            catch
-            {
-                return null;   // столбца «Валюта» нет либо он недоступен — деньги неотличимы
-            }
+            currencyOf = ReadCurrencyByName(conn, tx);
+        }
+        catch
+        {
+            return null;   // столбца «Валюта» нет либо он недоступен — деньги неотличимы
         }
 
-        var main = (UserSettings.Current.MainCurrency ?? string.Empty).Trim();
+        var main = (mainCurrency ?? UserSettings.Current.MainCurrency ?? string.Empty).Trim();
         using (var cmd = new OleDbCommand(
             $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)} " +
             $"FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] IN ({string.Join(",", refs)})", conn, tx))
@@ -1398,10 +1402,12 @@ public sealed partial class AccessReferenceRepository
     /// <paramref name="info"/> читается ОДИН РАЗ НА ОПЕРАЦИЮ (см. <see cref="ReadPriceInfo"/>):
     /// он стоит отдельного соединения, а выходов у операции бывает много.
     /// </summary>
+    /// <remarks>Величины — по всем измерителям (перегрузка прежними тройками снята, этап 6 «новых
+    /// измерителей», 02.10.2026: она теряла объём, длину и площадь).</remarks>
     private void WriteOperationPrices(OleDbConnection conn, OleDbTransaction tx,
         IReadOnlyDictionary<int, (decimal? Price, bool Money, bool Main)> info,
-        IReadOnlyList<(int ObjRef, int Qty, double Mass, decimal Sum)> inputs,
-        IReadOnlyList<(int Ref, bool NewName, int Qty, double Mass, decimal Sum)> outputs,
+        IReadOnlyList<(int ObjRef, Amounts A)> inputs,
+        IReadOnlyList<(int Ref, bool NewName, Amounts A)> outputs,
         bool inheritPrice, DateTime moment, int blockId)
     {
         // ПАРАМЕТР СИСТЕМЫ «ВЫСЧИТЫВАТЬ ЦЕНУ АВТОМАТИЧЕСКИ». Снят — Система цен не назначает
@@ -1435,7 +1441,7 @@ public sealed partial class AccessReferenceRepository
                 return;
             }
 
-            var (part, unknown) = CostOf(false, i.Qty, i.Mass, i.Sum, src.Price, 1m, src.Main);
+            var (part, unknown) = CostOf(false, i.A, src.Price, 1m, src.Main);
             if (unknown)
             {
                 return;
@@ -1445,10 +1451,9 @@ public sealed partial class AccessReferenceRepository
         }
 
         // Измеритель входа — только когда вход один: переносить цену (ж) есть откуда лишь
-        // тогда. У сборки и сплавления входов много, но им перенос и не нужен.
-        var inputKind = inputs.Count == 1
-            ? NumericTypeOf(inputs[0].Qty, inputs[0].Mass, inputs[0].Sum)
-            : -1;
+        // тогда. У сборки и сплавления входов много, но им перенос и не нужен. Измеритель —
+        // первый показатель больше нуля в порядке перечня (прежнее NumericTypeOf).
+        var inputKind = inputs.Count == 1 ? inputs[0].A.FirstPositiveOrQty() : null;
 
         var priced = new HashSet<int>();
         foreach (var o in fresh)
@@ -1465,8 +1470,8 @@ public sealed partial class AccessReferenceRepository
             }
 
             decimal? price;
-            var inherited = inheritPrice && inputKind >= 0
-                && inputKind == NumericTypeOf(o.Qty, o.Mass, o.Sum);
+            var inherited = inheritPrice && inputKind is not null
+                && ReferenceEquals(inputKind, o.A.FirstPositiveOrQty());
             if (inherited)
             {
                 price = info[inputs[0].ObjRef].Price;    // ж: измеритель тот же — цена та же
@@ -1477,7 +1482,7 @@ public sealed partial class AccessReferenceRepository
             }
             else
             {
-                price = UnitPriceFromCost(cost, o.Qty, o.Mass, o.Sum);
+                price = UnitPriceFromCost(cost, o.A);
             }
 
             // НОЛЬ ПЕРЕНОСИМ, НО НЕ ВЫЧИСЛЯЕМ. Записанный пользователем ноль — объявленная
@@ -1511,8 +1516,8 @@ public sealed partial class AccessReferenceRepository
     /// и задевали цены, вписанные пользователем позже, а название, у которого есть и другие
     /// объекты, не трогали вовсе, хотя цену ему назначила именно отменяемая операция.
     ///
-    /// ДЕЙСТВУЮЩИЕ ЗНАЧЕНИЯ СПРАВОЧНИКА — ПОСЛЕДНЯЯ УЦЕЛЕВШАЯ СТРОКА ЖУРНАЛА: цена и оба
-    /// коэффициента (строка хранит все три); не осталось ни одной — пусто, как у названия, которому
+    /// ДЕЙСТВУЮЩИЕ ЗНАЧЕНИЯ СПРАВОЧНИКА — ПОСЛЕДНЯЯ УЦЕЛЕВШАЯ СТРОКА ЖУРНАЛА: цена и все
+    /// коэффициенты (строка хранит их вместе); не осталось ни одной — пусто, как у названия, которому
     /// их не задавали. Названия, у которых удалять было нечего, не трогаются.
     ///
     /// Строки, записанные до появления ссылки (у них её нет), отмена больше не находит — их
@@ -1564,9 +1569,10 @@ public sealed partial class AccessReferenceRepository
             foreach (var owner in owners)
             {
                 // Действующие значения — из последней уцелевшей строки (нет её — пусто).
-                object price = DBNull.Value, km = DBNull.Value, mk = DBNull.Value;
+                object price = DBNull.Value;
+                var factors = FactorValues.Empty;
                 using (var cmd = new OleDbCommand(
-                    $"SELECT TOP 1 {Q(PriceCatalog.Price)}, {Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} " +
+                    $"SELECT TOP 1 {Q(PriceCatalog.Price)}, {Factors.ColumnsSql()} " +
                     $"FROM {Q(PriceCatalog.Archive)} " +
                     $"WHERE {Q(PriceCatalog.Owner)} = ? AND {Q(PriceCatalog.Moment)} IS NOT NULL " +
                     $"ORDER BY {Q(PriceCatalog.Moment)} DESC, [ID] DESC", conn, tx))
@@ -1576,19 +1582,17 @@ public sealed partial class AccessReferenceRepository
                     if (r.Read())
                     {
                         price = r[0] ?? DBNull.Value;
-                        km = r[1] ?? DBNull.Value;
-                        mk = r[2] ?? DBNull.Value;
+                        factors = FactorValues.Read(r);
                     }
                 }
 
                 using (var upd = new OleDbCommand(
                     $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(PriceCatalog.Price)} = ?, " +
-                    $"{Q(PriceCatalog.ToMass)} = ?, {Q(PriceCatalog.ToQty)} = ? " +
+                    $"{Factors.AssignmentsSql()} " +
                     $"WHERE {Q(PriceCatalog.Owner)} = ?", conn, tx))
                 {
                     upd.Parameters.Add("?", OleDbType.Currency).Value = price;
-                    upd.Parameters.Add("?", OleDbType.Double).Value = km;
-                    upd.Parameters.Add("?", OleDbType.Double).Value = mk;
+                    factors.AddParameters(upd);
                     upd.Parameters.Add("?", OleDbType.VarWChar).Value = owner;
                     upd.ExecuteNonQuery();
                 }
@@ -1635,7 +1639,7 @@ public sealed partial class AccessReferenceRepository
     /// Спрашивают по номеру САМОГО объекта, а не по номеру записи справочника: окно решения
     /// держит в руках присланный объект, а до справочника ему дела нет.
     /// </summary>
-    public (double? ToMass, double? ToQty)? FactorsOfObject(int objectId)
+    public FactorValues? FactorsOfObject(int objectId)
     {
         EnsureFactorColumns();
 
@@ -1643,19 +1647,12 @@ public sealed partial class AccessReferenceRepository
         {
             using var conn = OpenConnection();
             using var cmd = new OleDbCommand(
-                $"SELECT c.{Q(PriceCatalog.ToMass)}, c.{Q(PriceCatalog.ToQty)} " +
+                $"SELECT {Factors.ColumnsSql("c")} " +
                 $"FROM [Объекты] AS o INNER JOIN {Q(PriceCatalog.OwnerTable)} AS c " +
                 "ON o.[Объект] = c.[ID] WHERE o.[ID] = ?", conn);
             cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
             using var r = cmd.ExecuteReader();
-            if (!r.Read())
-            {
-                return null;
-            }
-
-            return (
-                r[0] is null or DBNull ? (double?)null : Convert.ToDouble(r[0]),
-                r[1] is null or DBNull ? (double?)null : Convert.ToDouble(r[1]));
+            return r.Read() ? FactorValues.Read(r) : null;
         }
         catch
         {
@@ -1668,13 +1665,14 @@ public sealed partial class AccessReferenceRepository
     ///
     /// Человек перевёл присланное в наш измеритель — значит, он назвал и коэффициент, пусть сам
     /// того и не заметив. Система вписывает его в справочник ПРАВКОЙ ЗАПИСИ, ровно как если бы
-    /// его ввели руками, и тем же порядком заносит в журнал: строка архива хранит цену и оба
-    /// коэффициента на свой момент.
+    /// его ввели руками, и тем же порядком заносит в журнал: строка архива хранит цену и все
+    /// коэффициенты на свой момент.
     ///
-    /// <paramref name="toMass"/> — который из двух: true — «К→М», false — «М→К».
-    /// Возвращает false, если писать было некуда (нет названия, нет столбцов).
+    /// <paramref name="factor"/> — который из перечня <see cref="Factors.All"/>; значение — от
+    /// собственного измерителя названия. Возвращает false, если писать было некуда (нет названия,
+    /// нет столбцов).
     /// </summary>
-    public bool SetObjectFactor(int objectId, bool toMass, double value, int? blockId = null)
+    public bool SetObjectFactor(int objectId, Factor factor, double value, int? blockId = null)
     {
         try
         {
@@ -1683,10 +1681,10 @@ public sealed partial class AccessReferenceRepository
             int refId;
             string name;
             decimal? price;
-            double? km, mk;
+            FactorValues factors;
             using (var cmd = new OleDbCommand(
                 $"SELECT c.[ID], c.{Q(PriceCatalog.Owner)}, c.{Q(PriceCatalog.Price)}, " +
-                $"c.{Q(PriceCatalog.ToMass)}, c.{Q(PriceCatalog.ToQty)} " +
+                $"{Factors.ColumnsSql("c")} " +
                 $"FROM [Объекты] AS o INNER JOIN {Q(PriceCatalog.OwnerTable)} AS c " +
                 "ON o.[Объект] = c.[ID] WHERE o.[ID] = ?", conn))
             {
@@ -1700,11 +1698,10 @@ public sealed partial class AccessReferenceRepository
                 refId = Convert.ToInt32(r[0]);
                 name = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
                 price = r[2] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[2]);
-                km = r[3] is null or DBNull ? (double?)null : Convert.ToDouble(r[3]);
-                mk = r[4] is null or DBNull ? (double?)null : Convert.ToDouble(r[4]);
+                factors = FactorValues.Read(r);
             }
 
-            WriteFactor(conn, refId, name, price, km, mk, toMass, value, blockId);
+            WriteFactor(conn, refId, name, price, factors, factor, value, blockId);
             return true;
         }
         catch
@@ -1718,7 +1715,7 @@ public sealed partial class AccessReferenceRepository
     /// ищется по названию: у названия, которое заводит сама операция («Изменить» в новый формат),
     /// объекта до записи нет. Возвращает false, если такого названия нет.
     /// </summary>
-    public bool SetNameFactor(string name, bool toMass, double value, int? blockId = null)
+    public bool SetNameFactor(string name, Factor factor, double value, int? blockId = null)
     {
         try
         {
@@ -1730,9 +1727,9 @@ public sealed partial class AccessReferenceRepository
             }
 
             decimal? price;
-            double? km, mk;
+            FactorValues factors;
             using (var cmd = new OleDbCommand(
-                $"SELECT {Q(PriceCatalog.Price)}, {Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} " +
+                $"SELECT {Q(PriceCatalog.Price)}, {Factors.ColumnsSql()} " +
                 $"FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] = ?", conn))
             {
                 cmd.Parameters.Add("?", OleDbType.Integer).Value = refId.Value;
@@ -1743,11 +1740,10 @@ public sealed partial class AccessReferenceRepository
                 }
 
                 price = r[0] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[0]);
-                km = r[1] is null or DBNull ? (double?)null : Convert.ToDouble(r[1]);
-                mk = r[2] is null or DBNull ? (double?)null : Convert.ToDouble(r[2]);
+                factors = FactorValues.Read(r);
             }
 
-            WriteFactor(conn, refId.Value, name.Trim(), price, km, mk, toMass, value, blockId);
+            WriteFactor(conn, refId.Value, name.Trim(), price, factors, factor, value, blockId);
             return true;
         }
         catch
@@ -1805,7 +1801,7 @@ public sealed partial class AccessReferenceRepository
     }
 
     /// <summary>Коэффициенты перевода названия (null — названия в справочнике нет).</summary>
-    public (double? ToMass, double? ToQty)? FactorsOfName(string name)
+    public FactorValues? FactorsOfName(string name)
     {
         EnsureFactorColumns();
 
@@ -1818,12 +1814,10 @@ public sealed partial class AccessReferenceRepository
             }
 
             using var cmd = new OleDbCommand(
-                $"SELECT {Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] = ?", conn);
+                $"SELECT {Factors.ColumnsSql()} FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] = ?", conn);
             cmd.Parameters.Add("?", OleDbType.Integer).Value = refId;
             using var r = cmd.ExecuteReader();
-            return r.Read()
-                ? (r[0] is null or DBNull ? null : Convert.ToDouble(r[0]), r[1] is null or DBNull ? null : Convert.ToDouble(r[1]))
-                : null;
+            return r.Read() ? FactorValues.Read(r) : null;
         }
         catch
         {
@@ -1831,31 +1825,21 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    /// <summary>Правка коэффициента в записи справочника плюс строка журнала со всеми тремя значениями.</summary>
+    /// <summary>Правка коэффициента в записи справочника плюс строка журнала с ценой и всеми коэффициентами.</summary>
     private void WriteFactor(OleDbConnection conn, int refId, string name, decimal? price,
-        double? km, double? mk, bool toMass, double value, int? blockId)
+        FactorValues factors, Factor factor, double value, int? blockId)
     {
-        var column = toMass ? PriceCatalog.ToMass : PriceCatalog.ToQty;
         using (var cmd = new OleDbCommand(
-            $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(column)} = ? WHERE [ID] = ?", conn))
+            $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(factor.Column)} = ? WHERE [ID] = ?", conn))
         {
             cmd.Parameters.Add("?", OleDbType.Double).Value = value;
             cmd.Parameters.Add("?", OleDbType.Integer).Value = refId;
             cmd.ExecuteNonQuery();
         }
 
-        if (toMass)
-        {
-            km = value;
-        }
-        else
-        {
-            mk = value;
-        }
-
         if (name.Length > 0)
         {
-            ArchivePrice(name, price, km, mk, moment: null, blockId);
+            ArchivePrice(name, price, factors.With(factor, value), moment: null, blockId);
         }
     }
 
@@ -1888,10 +1872,11 @@ public sealed partial class AccessReferenceRepository
         {
             var owner = GetColumnNames(PriceCatalog.OwnerTable);
             var archive = GetColumnNames(PriceCatalog.Archive);
-            var whole = owner.Any(c => string.Equals(c, PriceCatalog.ToMass, StringComparison.OrdinalIgnoreCase))
-                        && owner.Any(c => string.Equals(c, PriceCatalog.ToQty, StringComparison.OrdinalIgnoreCase))
-                        && archive.Any(c => string.Equals(c, PriceCatalog.ToMass, StringComparison.OrdinalIgnoreCase))
-                        && archive.Any(c => string.Equals(c, PriceCatalog.ToQty, StringComparison.OrdinalIgnoreCase));
+            // Целая схема: все столбцы коэффициентов в обеих таблицах (после очистки базы их приходится вернуть).
+            bool Whole(IEnumerable<string> columns)
+                => Factors.All.All(f => columns.Any(c => string.Equals(c, f.Column, StringComparison.OrdinalIgnoreCase)));
+
+            var whole = Whole(owner) && Whole(archive);
             if (whole)
             {
                 return;
@@ -1906,92 +1891,93 @@ public sealed partial class AccessReferenceRepository
     }
 
     /// <summary>
-    /// СТЕРЕТЬ КОЭФФИЦИЕНТ, СТАВШИЙ БЕССМЫСЛЕННЫМ (решение пользователя).
+    /// СТЕРЕТЬ КОЭФФИЦИЕНТЫ, СТАВШИЕ БЕССМЫСЛЕННЫМИ (решение пользователя).
     ///
     /// Название можно завести в справочнике ЗАРАНЕЕ, когда объектов под ним ещё нет, — тогда
-    /// измеритель не определён, и Система позволяет вписать оба коэффициента. Но вот заведён
-    /// первый объект, измеритель определился, и один из двух оказался ни к чему: у штучного
-    /// «М→К» дал бы количество из количества, у весового «К→М» — массу из массы. Оставить его
-    /// значило бы держать в справочнике заведомую бессмыслицу, которая рано или поздно попадёт
-    /// в расчёт.
+    /// измеритель не определён, и Система позволяет вписать любой коэффициент. Но вот заведён
+    /// первый объект, измеритель определился, и часть коэффициентов оказалась ни к чему: значение
+    /// считается от собственного измерителя, и пара без него (у штучного — «М↔О», у объёмного —
+    /// «К↔М») не значит ничего. Оставить их значило бы держать в справочнике заведомую
+    /// бессмыслицу, которая рано или поздно попадёт в расчёт.
     ///
-    /// Стирается ОБЫЧНЫМ ПОРЯДКОМ: правка записи справочника плюс строка журнала со всеми
-    /// тремя значениями — так же, как если бы поле очистил человек.
+    /// Стирается ОБЫЧНЫМ ПОРЯДКОМ: правка записи справочника плюс строка журнала с ценой и всеми
+    /// коэффициентами — так же, как если бы поля очистил человек.
     ///
-    /// У ДЕНЕЖНОГО объекта осмысленны оба (из номинала не выводится ни то ни другое), поэтому
-    /// у него не стирается ничего.
+    /// У ДЕНЕЖНОГО объекта не применим НИ ОДИН (этап 4 «новых измерителей», решение пользователя:
+    /// деньги не переводятся ни во что; прежде у него оставлялись оба) — стираются все.
     /// </summary>
     public void DropMeaninglessFactor(int objectRef, int? blockId = null)
+        => DropMeaninglessFactors(new[] { objectRef }, blockId);
+
+    /// <summary>
+    /// То же для многих названий: одно соединение для чтения, очистки и истории. Формат читается вместе с коэффициентами,
+    /// пакетами до 200 названий. Названия без коэффициентов (почти все) дальше не трогаются.
+    /// </summary>
+    public void DropMeaninglessFactors(IEnumerable<int> objectRefs, int? blockId = null)
     {
+        var refs = objectRefs.Where(r => r > 0).Distinct().ToList();
+        if (refs.Count == 0)
+        {
+            return;
+        }
+
         EnsureFactorColumns();
 
         try
         {
             using var conn = OpenConnection();
 
-            string name;
-            decimal? price;
-            double? km, mk;
-            using (var cmd = new OleDbCommand(
-                $"SELECT {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)}, " +
-                $"{Q(PriceCatalog.ToMass)}, {Q(PriceCatalog.ToQty)} " +
-                $"FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] = ?", conn))
+            var rows = new List<(int Id, string Name, decimal? Price, FactorValues Factors, int Format)>();
+            foreach (var chunk in refs.Chunk(200))
             {
-                cmd.Parameters.Add("?", OleDbType.Integer).Value = objectRef;
+                using var cmd = new OleDbCommand(
+                    $"SELECT [ID], {Q(PriceCatalog.Owner)}, {Q(PriceCatalog.Price)}, {Factors.ColumnsSql()}, {Q(ObjectTraits.Format)} " +
+                    $"FROM {Q(PriceCatalog.OwnerTable)} WHERE [ID] IN ({string.Join(", ", chunk)})", conn);
                 using var r = cmd.ExecuteReader();
-                if (!r.Read())
+                while (r.Read())
                 {
-                    return;
+                    var factors = FactorValues.Read(r);
+                    // Пусто и стирать нечего — не тревожим ни справочник, ни журнал.
+                    if (!factors.IsEmpty)
+                    {
+                        rows.Add((Convert.ToInt32(r["ID"]),
+                            r[PriceCatalog.Owner] is null or DBNull ? string.Empty : (r[PriceCatalog.Owner].ToString() ?? string.Empty).Trim(),
+                            r[PriceCatalog.Price] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[PriceCatalog.Price]),
+                            factors, TraitValue(r[ObjectTraits.Format])));
+                    }
+                }
+            }
+
+            foreach (var (objectRef, name, price, factors, format) in rows)
+            {
+                // ИЗМЕРИТЕЛЬ НАЗВАНИЯ — ПО ЭТАЛОНУ (решение пользователя, 11.09.2026): формат записан в
+                // «Справочнике объектов» первым же объектом и не меняется. Объекты не перебираем.
+                // Формат ещё не известен — определять не по чему, и трогать нечего.
+                if (Measures.ByFormat(format) is not { } own)
+                {
+                    continue;
                 }
 
-                name = r[0] is null or DBNull ? string.Empty : (r[0].ToString() ?? string.Empty).Trim();
-                price = r[1] is null or DBNull ? (decimal?)null : Convert.ToDecimal(r[1]);
-                km = r[2] is null or DBNull ? (double?)null : Convert.ToDouble(r[2]);
-                mk = r[3] is null or DBNull ? (double?)null : Convert.ToDouble(r[3]);
-            }
+                // У абстрактного коэффициентов нет вовсе: в другие форматы он не переводится (04.10.2026).
+                var kept = ObjectTraits.IsQuantityLike(format) ? FactorValues.Empty : factors.OnlyApplicable(own);
+                var extra = Factors.All.Where(f => factors[f] is not null && kept[f] is null).ToList();
+                if (extra.Count == 0)
+                {
+                    continue;
+                }
 
-            // Пусто и стирать нечего — не тревожим ни справочник, ни журнал.
-            if (km is null && mk is null)
-            {
-                return;
-            }
+                using (var cmd = new OleDbCommand(
+                    $"UPDATE {Q(PriceCatalog.OwnerTable)} SET " +
+                    string.Join(", ", extra.Select(f => $"{Q(f.Column)} = NULL")) + " WHERE [ID] = ?", conn))
+                {
+                    cmd.Parameters.Add("?", OleDbType.Integer).Value = objectRef;
+                    cmd.ExecuteNonQuery();
+                }
 
-            // ИЗМЕРИТЕЛЬ НАЗВАНИЯ — ПО ЭТАЛОНУ (решение пользователя, 11.09.2026): формат записан в
-            // «Справочнике объектов» первым же объектом и не меняется. Объекты не перебираем.
-            var measure = ObjectTraits.MeasureOfFormat(ReadTraits(conn, null, objectRef).Format);
-
-            // Объектов ещё нет либо все пустые — определять не по чему, и трогать нечего.
-            var extra = measure switch
-            {
-                0 when mk is not null => PriceCatalog.ToQty,
-                1 when km is not null => PriceCatalog.ToMass,
-                _ => null
-            };
-
-            if (extra is null)
-            {
-                return;
-            }
-
-            using (var cmd = new OleDbCommand(
-                $"UPDATE {Q(PriceCatalog.OwnerTable)} SET {Q(extra)} = NULL WHERE [ID] = ?", conn))
-            {
-                cmd.Parameters.Add("?", OleDbType.Integer).Value = objectRef;
-                cmd.ExecuteNonQuery();
-            }
-
-            if (measure == 0)
-            {
-                mk = null;
-            }
-            else
-            {
-                km = null;
-            }
-
-            if (name.Length > 0)
-            {
-                ArchivePrice(name, price, km, mk, moment: null, blockId);
+                if (name.Length > 0)
+                {
+                    ArchivePrice(conn, name, price, kept, moment: null, blockId);
+                }
             }
         }
         catch

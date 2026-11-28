@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,10 +15,10 @@ public sealed partial class BreakdownSideViewModel : ObservableObject
     private const string TblPhaseValues = "Значения фазы";
 
     private readonly IReferenceRepository _repo;
-    private readonly int[] _operationIds;
+    private int[] _operationIds;
 
     /// <summary>Сторона передачи-получения: пустая означает «эта половина не наша».</summary>
-    private readonly bool _emptySideIsTruth;
+    private bool _emptySideIsTruth;
 
     public BreakdownSideViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         int operationId, bool isExpense, string header, int[]? scopeOperationIds = null,
@@ -72,15 +70,29 @@ public sealed partial class BreakdownSideViewModel : ObservableObject
     /// (замечено пользователем: «в Стало не нужно показывать доходы»). Своя сторона узнаётся
     /// по объектам: они отобраны по субъекту, и пустая сторона — это чужая.
     /// </summary>
-    public bool ShowPhases => HasPhaseCharacteristics && ShowPhasesInTab
-        && (!_emptySideIsTruth || HasObjects);
+    public bool ShowPhases => ShowPhasesInTab && OwnPhases;
+
+    /// <summary>Свойства этой фазы есть и принадлежат субъекту (у передачи-получения – только своя сторона).</summary>
+    public bool OwnPhases => HasPhaseCharacteristics && (!_emptySideIsTruth || HasObjects);
 
     /// <summary>Есть ли у этой фазы операции объекты (для скрытия неиспользуемого ярлыка).</summary>
     public bool HasObjects => (Objects.View?.Count ?? 0) > 0;
 
-    public void Load()
+    /// <summary>Другая операция в том же окне (листание «Детализации», 20.10.2026): сторона и её список остаются, Load перечитывает.</summary>
+    public void Retarget(int operationId, int[]? scopeOperationIds, bool emptySideIsTruth)
     {
-        BuildPhases();
+        _operationIds = scopeOperationIds is { Length: > 0 } ? scopeOperationIds : new[] { operationId };
+        _emptySideIsTruth = emptySideIsTruth;
+        Objects.Retarget(operationId, scopeOperationIds, emptySideIsTruth);
+        OnPropertyChanged(nameof(ShowPhases));
+        OnPropertyChanged(nameof(OwnPhases));
+    }
+
+    public void Load(bool includePhaseFields = true)
+    {
+        // В исправлении и отмене фазы уже прочитаны хозяином окна и показаны в его таблице.
+        if (includePhaseFields) BuildPhases();
+        else PhasesView = null;
         Objects.Load();
     }
 
@@ -133,6 +145,22 @@ public sealed partial class BreakdownSideViewModel : ObservableObject
             var table = new DataTable();
             table.Columns.Add("Поле", typeof(string));
             table.Columns.Add("Значение", typeof(string));
+
+            // Участники хранятся как ключи субъектов в служебных полях фазы.
+            // В детализации показываем имя и ту же подпись, что в окне выполнения.
+            foreach (var party in _repo.GetPhaseFields(IsExpense, includeHidden: true).Where(f => DealParty.IsParty(f.Name)))
+            {
+                if (!byField.TryGetValue(party.Id, out var value) || string.IsNullOrWhiteSpace(value)) continue;
+                var caption = party.Name.Trim() switch
+                {
+                    DealParty.Senders => "Отправитель",
+                    DealParty.Receivers => "Получатель",
+                    DealParty.Consumers => "Потребитель",
+                    _ => party.Name
+                };
+                var name = int.TryParse(value, out var subjectId) ? _repo.GetSubjectById(subjectId)?.Name ?? value : value;
+                table.Rows.Add(caption, name);
+            }
 
             foreach (var f in _repo.GetPhaseFields(IsExpense))
             {

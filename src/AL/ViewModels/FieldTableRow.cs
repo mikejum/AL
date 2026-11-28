@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 
 namespace AL.ViewModels;
 
@@ -30,8 +27,8 @@ public sealed class FieldTableRow : IFieldRow
 
     /// <summary>
     /// Поле по НОМЕРУ столбца — по нему привязаны ячейки («[3]»). Именно по номеру, а не по
-    /// названию: в названиях полей встречаются и стрелки («К→М»), и скобки, а путь привязки
-    /// такие знаки разбирает по-своему.
+    /// названию: в названиях полей встречаются и стрелки («К↔М»), и скобки, а путь привязки
+    /// такие знаки разбирает по-своему. ⚠️ Ссылок из кода нет – только пути привязок (не удалять).
     /// </summary>
     public FieldEntry? this[int index]
         => index >= 0 && index < Fields.Count ? Fields[index] : null;
@@ -41,6 +38,8 @@ public sealed class FieldTableRow : IFieldRow
         => columnHeader is null
             ? null
             // Заголовок может быть сокращением («Рв» у «Рабочего времени», см. FieldTable).
-            : Fields.FirstOrDefault(f => string.Equals(f.Name, columnHeader, StringComparison.OrdinalIgnoreCase)
+            : Fields.FirstOrDefault(f => (f.FieldGroup == ActionPriceFields.Group && columnHeader is "Цена" or "Курс")
+                || string.Equals(f.Name, columnHeader, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(AL.Data.ObjectStorage.FieldCaption(f.Name), columnHeader, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(AL.Views.TraitTooltipConverter.ShortOf(f.Name), columnHeader, StringComparison.OrdinalIgnoreCase));
 }

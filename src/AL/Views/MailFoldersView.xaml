@@ -20,7 +20,7 @@
                 <!-- Подписи над таблицей нет (решение пользователя): окно и так называется
                      «Индивидуальные настройки», а в таблице — контрагент и его папка. -->
 
-                <DataGrid ItemsSource="{Binding Rows}" IsReadOnly="True"
+                <DataGrid views:GridStatePersistence.Key="Папки корреспонденции" ItemsSource="{Binding Rows}" IsReadOnly="True"
                           AutoGenerateColumns="False"
                           CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
                           HeadersVisibility="Column" GridLinesVisibility="All"
@@ -31,7 +31,7 @@
                         <DataGridTextColumn Header="{views:Loc Контрагент}" Binding="{Binding Counterparty}"
                                             Width="Auto" MinWidth="160" />
                         <DataGridTextColumn Header="{views:Loc Папка}" Binding="{Binding Folder}"
-                                            Width="*" MinWidth="220" />
+                                            Width="320" MinWidth="220" />
                     </DataGrid.Columns>
                 </DataGrid>
             </DockPanel>
@@ -46,7 +46,7 @@
         <!-- «Назад» — слева, как во всех встроенных окнах. Записывать тут нечего: общая папка
              сохраняется сразу, а индивидуальные только показываются. -->
         <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnBack" />
         </DockPanel>
 

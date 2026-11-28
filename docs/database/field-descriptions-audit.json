@@ -1,0 +1,2223 @@
+{
+  "CheckedAt": "2026-11-01T17:35:26.4401278+03:00",
+  "ReadOnly": true,
+  "Databases": [
+    {
+      "Path": "C:\\Users\\user\\Desktop\\AL\\AL_test\\base.accdb",
+      "TableCount": 25,
+      "FieldCount": 140,
+      "WithDescription": 140,
+      "WithoutDescription": 0,
+      "Tables": [
+        {
+          "Name": "Архив документов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер извещения в этой базе.",
+              "HasDescription": true
+            },
+            {
+              "Name": "№ у отправителя",
+              "Type": 4,
+              "Description": "Номер извещения в журнале отправителя. У нашего совпадает с ID.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Момент создания",
+              "Type": 8,
+              "Description": "Когда извещение создано (с точностью до секунды).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Отправитель",
+              "Type": 10,
+              "Description": "Имя стороны, выписавшей извещение.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Получатель",
+              "Type": 10,
+              "Description": "Имя стороны, которой извещение адресовано.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Получен",
+              "Type": 1,
+              "Description": "Да – извещение получено от контрагента; нет – выписано в этой базе.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Текст",
+              "Type": 12,
+              "Description": "Полный текст извещения. Файл после загрузки удаляется, текст хранится здесь.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": "Привязка к операции: у нашего извещения – блок передачи, у полученного – блок оформленного по нему получения (пусто – не оформлено).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Архив коэффициентов пар",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Вид",
+              "Type": 10,
+              "Description": "Вид коэффициента пары: К↔М, К↔П, К↔О, К↔Д или К↔К.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 4,
+              "Description": "Исходный объект пары – ключ записи «Справочника объектов».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Итоговый объект",
+              "Type": 4,
+              "Description": "Итоговый объект пары – ключ записи «Справочника объектов».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Значение",
+              "Type": 7,
+              "Description": "Значение коэффициента пары с этого момента; пусто – пара удалена.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Зарегистрировано",
+              "Type": 8,
+              "Description": "Момент записи значения (с точностью до минуты).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": "Операционный блок, записавший значение; пусто – правка в окне «Коэффициенты». Отмена блока удаляет его строки.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Архив цен",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 10,
+              "Description": "Название объекта (текстом, как в «Справочнике объектов»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Цена",
+              "Type": 5,
+              "Description": "Цена единицы объекта на момент записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Зарегистрировано",
+              "Type": 8,
+              "Description": "Момент, с которого действует значение.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": "Ссылка на блок операций, записавший значение. Пусто – значение введено пользователем.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔П",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и площадью на момент записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔О",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и объёмом на момент записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔Д",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и длиной на момент записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Оператор",
+              "Type": 4,
+              "Description": "Оператор, записавший строку журнала цен (ключ «Операторов»); пусто – запись до регистрации.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Группы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Фаза",
+              "Type": 4,
+              "Description": "Ссылка на фазу операции (таблица «Фаза»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "Ссылка на объект, поступивший или выбывший в этой фазе (таблица «Объекты»).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Доп справочники",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер допсправочника: его таблица зовётся «Доп справочник ID».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Владелец",
+              "Type": 10,
+              "Description": "Справочник, поле которого расширяется. Им может быть и другой допсправочник.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Поле владельца, к значениям которого заведён допсправочник.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": "Имя таблицы допсправочника.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Значения операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": "Ссылка на операцию (таблица «Операции»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 4,
+              "Description": "Ссылка на свойство операции (таблица «Поля операции»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Значение",
+              "Type": 12,
+              "Description": "Значение свойства (текст).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Значения фазы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Фаза",
+              "Type": 4,
+              "Description": "Ссылка на фазу (таблица «Фаза»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 4,
+              "Description": "Ссылка на свойство фазы (таблица «Поля фазы»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Значение",
+              "Type": 12,
+              "Description": "Значение свойства (текст).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Коэффициенты пар",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Вид",
+              "Type": 10,
+              "Description": "Вид коэффициента пары: К↔М, К↔П, К↔О, К↔Д или К↔К.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 4,
+              "Description": "Исходный объект пары – ключ записи «Справочника объектов».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Итоговый объект",
+              "Type": 4,
+              "Description": "Итоговый объект пары – ключ записи «Справочника объектов».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Значение",
+              "Type": 7,
+              "Description": "Сколько единиц собственного измерителя итогового объекта даёт единица собственного измерителя исходного; для обратного направления – обратное число.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Объекты",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер объекта.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": "Ссылка на субъекта, которому принадлежит объект (таблица «Справочник субъектов»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Дата создания",
+              "Type": 8,
+              "Description": "Момент поступления объекта; у планового объекта – его срок.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "Ссылка на название объекта в «Справочнике объектов». Там же хранятся свойства названия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Количество",
+              "Type": 4,
+              "Description": "Числовой измеритель штучного объекта. У объекта заполнен один из трёх измерителей: количество, масса или сумма.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Масса",
+              "Type": 7,
+              "Description": "Числовой измеритель весового объекта.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Сумма",
+              "Type": 5,
+              "Description": "Номинал: числовой измеритель денежного объекта.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Труд",
+              "Type": 7,
+              "Description": "Труд, часы: разность «Потребленного времени» и «Отработанного времени» (Пв минус Ов); бывает и отрицательным. Не измеритель, а дополнительная величина.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Потребленное время",
+              "Type": 7,
+              "Description": "Потребленное время (Пв), часы: труд, принятый объектом как предметом труда; только накапливается. Переходит на части и преемников вместе с «Отработанным временем».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Отработанное время",
+              "Type": 7,
+              "Description": "Отработанное время (Ов), часы: труд, отданный объектом как орудием труда (у субъекта – выполненная им работа); только накапливается. Переходит на части и преемников вместе с «Потребленным временем».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Плановый",
+              "Type": 1,
+              "Description": "Да – плановый объект (предполагается в будущем); нет – фактический.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Наследует",
+              "Type": 4,
+              "Description": "Ссылка на прежнее состояние объекта (таблица «Объекты»). Заполняется при «Разобрать» и «Разложить» для прослеживания состава.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Дата выбытия",
+              "Type": 8,
+              "Description": "Момент выбытия объекта. Пусто – объект в наличии.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Контрагент",
+              "Type": 4,
+              "Description": "Ссылка на субъекта, с которым у планового объекта обязательство. Пусто – необязательство.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Зарезервировано",
+              "Type": 4,
+              "Description": "Ссылка на парный объект резерва (резерв ↔ основание). Пусто или 0 – объект свободен.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объём",
+              "Type": 7,
+              "Description": "Числовой измеритель объёмного объекта (сохраняется, как масса).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Длина",
+              "Type": 7,
+              "Description": "Числовой измеритель протяжённого объекта (сохраняется, как масса).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Площадь",
+              "Type": 7,
+              "Description": "Числовой измеритель плоского объекта (сохраняется, как масса).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Место хранения",
+              "Type": 10,
+              "Description": "Статья баланса объекта: 0 – Запасы, 1 – Потребители, 2 – Орудия труда, 3 – Работники, 4 – Предметы труда, 5 – Товары, 6 – Нематериальные активы, 7 – Использование невозможно. Пишется фиксацией транзакции действия; в «Изменить» правится выбором.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Оператор",
+              "Type": 4,
+              "Description": "Оператор, записавший объект (ключ «Операторов»); пусто – запись до регистрации либо служебная при запуске.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Операторы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ записи оператора (на него ссылаются поля «Оператор» в «Объектах» и «Архиве цен»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Логин",
+              "Type": 10,
+              "Description": "Имя, под которым оператор входит в Систему (уникальное, без учёта регистра).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Пароль",
+              "Type": 10,
+              "Description": "Не сам пароль, а его хэш с солью (PBKDF2-SHA256: «pbkdf2»); восстановить пароль по нему нельзя.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер операции.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Номер операции",
+              "Type": 4,
+              "Description": "Вид операции: 1 Добавить, 2 Собрать, 3 Разрезать, 4 Разделить, 5 Разобрать, 6 Сплавить, 7 Расплавить, 8 Разложить, 9 Изменить, 10 Актуализировать, 11 Передать, 14 Удалить, 15 Рабочее время, 16 Исправить, 17 Отменить, 20 Авто-соединение.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Комментарий",
+              "Type": 12,
+              "Description": "Комментарий к операции.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Создание",
+              "Type": 4,
+              "Description": "Кем создана операция: 0 – пользователем, 1 – Системой (служебная авто-операция). Пусто считается 0.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Плановая",
+              "Type": 1,
+              "Description": "Да – плановая операция (момент операции позже момента регистрации); нет – фактическая.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": "Ссылка на блок: все операции одного действия пользователя.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Актуальность",
+              "Type": 4,
+              "Description": "Ссылка на исправленную копию операции («Исправить текст»). Пусто – действующая версия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Инициатор",
+              "Type": 4,
+              "Description": "Ссылка на субъекта, от имени которого проведена операция. По нему операция – «своя» либо «на стороне».",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Операционные блоки",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер блока.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Дата регистрации",
+              "Type": 8,
+              "Description": "Момент регистрации действия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Действие",
+              "Type": 4,
+              "Description": "Действие пользователя: 1 Добавить, 2 Собрать, 3 Разрезать, 4 Разделить, 5 Разобрать, 6 Сплавить, 7 Расплавить, 8 Разложить, 9 Изменить, 10 Актуализировать, 11 Передать, 12 Обменять, 13 Одолжить, 14 Удалить, 15 Рабочее время, 16 Исправить, 17 Отменить.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Пользовательские измерители",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ строки.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "Объект (ссылка на «Объекты»), у которого записано число пользовательского измерителя.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Пользовательское числовое поле объектов: ключ «таблица допсправочника.столбец» (например, «Доп справочник 7.Калории»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Число",
+              "Type": 7,
+              "Description": "Величина пользовательского измерителя у объекта; переходит по операциям, как масса (решение пользователя, 09.10.2026).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Поля операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер свойства.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название поля",
+              "Type": 10,
+              "Description": "Название свойства операции.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": "Порядок показа свойства.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Поля фазы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер свойства.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Расходы",
+              "Type": 1,
+              "Description": "Да – свойство фазы расхода; нет – фазы прихода.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название поля",
+              "Type": 10,
+              "Description": "Название свойства фазы.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": "Порядок показа свойства внутри своей фазы.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Порядок полей",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": "Таблица, к которой относится поле.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Имя поля.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": "Место поля среди столбцов таблицы.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Связи с субъектами",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ строки связи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Свойство",
+              "Type": 10,
+              "Description": "Ссылочное поле «Свойств объектов»: «таблица.столбец» (столбец LONG «Справочника объектов»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "Ключ объекта («Объекты»), связанного с субъектом. Строка выбывшего объекта остаётся его историей.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": "Ключ субъекта («Справочник субъектов») – своего, чужого или работника.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Синонимы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Поле, к значениям которого относится синоним.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Значение",
+              "Type": 10,
+              "Description": "Основное значение.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Синоним",
+              "Type": 10,
+              "Description": "Другая запись того же значения; при вводе заменяется основным.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Скрытые поля",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер записи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": "Таблица скрытого поля.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Имя скрытого поля.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Словари полей",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер словаря: его таблица зовётся «Словарь ID».",
+              "HasDescription": true
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": "Поле, для которого ведётся словарь.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": "Таблица, которой принадлежит поле.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Справочник объектов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер названия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 12,
+              "Description": "Название объекта. Название в Системе уникально.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Цена",
+              "Type": 5,
+              "Description": "Действующая цена единицы объекта (в основной валюте).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Сч",
+              "Type": 4,
+              "Description": "Счётность: 0 – не известен, 1 – элементарный, 2 – составной. Задаётся при первой записи объекта и дальше не меняется.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Вщ",
+              "Type": 4,
+              "Description": "Вещественность: 0 – не известен, 1 – простой, 2 – сложный. Задаётся при первой записи объекта и дальше не меняется.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Фт",
+              "Type": 4,
+              "Description": "Формат: 0 – не известен, 1 – штучный, 2 – весовой, 3 – денежный, 4 – объёмный, 5 – протяжённый, 6 – плоский. Задаётся при первой записи объекта и дальше не меняется.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔П",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и площадью: единиц другого измерителя пары на единицу собственного измерителя названия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔О",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и объёмом: единиц другого измерителя пары на единицу собственного измерителя названия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "М↔Д",
+              "Type": 7,
+              "Description": "Коэффициент перевода между массой и длиной: единиц другого измерителя пары на единицу собственного измерителя названия.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Валюта",
+              "Type": 10,
+              "Description": "Валюта денежного объекта (текст из словаря поля «Валюта»); непустая – объект денежный. Служебное поле, в операциях не показывается (решение пользователя, 05.10.2026; прежде – столбец допсправочника «Названия»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": "Субъект, которым является объект субъектного формата («Фт» = 8): ключ «Справочника субъектов». Название такого объекта – имя субъекта и меняется только из «Свойств субъектов». Пусто – обычное название.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Статья",
+              "Type": 3,
+              "Description": "Статья баланса названия: 0 – Запасы, 1 – Потребители, 2 – Орудия труда, 3 – Работники, 4 – Предметы труда, 5 – Товары, 6 – Нематериальные активы. Одна на название; у планового объекта при показе – «Нельзя использовать» (7, не пишется). Пишется фиксацией транзакции действия (неизменные, выбор «Изменить», резервирование, начисление труда – всему названию; наследование – у названия со статьёй «Запасы»). (16–17.10.2026)",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Справочник субъектов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер субъекта.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Имя",
+              "Type": 12,
+              "Description": "Имя субъекта.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Группа",
+              "Type": 4,
+              "Description": "Группа субъекта: 0 – «свой» (учёт ведётся в этой базе), 1 – «чужой» контрагент, 2 – работник (операции как с чужим, всегда без синхронизации).",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Фаза",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер фазы.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": "Ссылка на операцию, к которой относится фаза (таблица «Операции»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Расход",
+              "Type": 1,
+              "Description": "Да – фаза расхода (объекты выбывают); нет – фаза прихода (объекты поступают).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Актуальность",
+              "Type": 4,
+              "Description": "Ссылка на исправленную копию фазы («Исправить текст»). Пусто – действующая версия.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Фифо",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Номер партии.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "Ссылка на кучу, в которой лежит партия (таблица «Объекты»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Исток",
+              "Type": 4,
+              "Description": "Ссылка на исходный объект, из которого пришла партия (таблица «Объекты»).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Создан",
+              "Type": 8,
+              "Description": "Момент поступления исходного объекта: по нему партии выбывают первыми (ФИФО) либо последними (ЛИФО).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Количество",
+              "Type": 4,
+              "Description": "Величина партии у штучной кучи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Масса",
+              "Type": 7,
+              "Description": "Величина партии у весовой кучи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Номинал",
+              "Type": 5,
+              "Description": "Величина партии у денежной кучи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Выбыл",
+              "Type": 8,
+              "Description": "Момент выбытия партии. Пусто – партия лежит в куче.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объём",
+              "Type": 7,
+              "Description": "Величина партии у объёмной кучи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Длина",
+              "Type": 7,
+              "Description": "Величина партии у протяжённой кучи.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Площадь",
+              "Type": 7,
+              "Description": "Величина партии у плоской кучи.",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Шаблоны",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "Ключ записи; порядок шаблонов в списке – порядок ключей.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": "Операция-образец – ключ записи «Операций» (основная, пользовательская операция блока; блок устанавливается по ней).",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 10,
+              "Description": "Название шаблона (уникальное).",
+              "HasDescription": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Path": "C:\\Users\\user\\AppData\\Local\\AL\\base_test.accdb",
+      "TableCount": 32,
+      "FieldCount": 179,
+      "WithDescription": 22,
+      "WithoutDescription": 157,
+      "Tables": [
+        {
+          "Name": "Амортизация",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Орудие труда",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Предмет труда",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Начало периода",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Конец периода",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Сумма",
+              "Type": 5,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Отмена",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Рв",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Архив документов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "№ у отправителя",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Момент создания",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Отправитель",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Получатель",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Получен",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Текст",
+              "Type": 12,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Архив коэффициентов пар",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Вид",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Итоговый объект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Значение",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Зарегистрировано",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Архив цен",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Цена",
+              "Type": 5,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Зарегистрировано",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔П",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔О",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔Д",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Оператор",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Выполненная работа",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Изготовитель",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Предмет труда",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Рв",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Сумма",
+              "Type": 5,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Отмена",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Группы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Фаза",
+              "Type": 4,
+              "Description": "ссылка на фазу",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "ссылка на объект",
+              "HasDescription": true
+            }
+          ]
+        },
+        {
+          "Name": "Доп справочники",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Владелец",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Единицы измерения",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Измеритель",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Валюта",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Соотношение",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Основная",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Текущая",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Единицы названий",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Единица",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Значения операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Значение",
+              "Type": 12,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Значения фазы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Фаза",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Значение",
+              "Type": 12,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Коэффициенты пар",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Вид",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Итоговый объект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Значение",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Объекты",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": "ссылка на субъекта",
+              "HasDescription": true
+            },
+            {
+              "Name": "Дата создания",
+              "Type": 8,
+              "Description": "дата и время изменения объекта",
+              "HasDescription": true
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": "ссылка на объект",
+              "HasDescription": true
+            },
+            {
+              "Name": "Количество",
+              "Type": 4,
+              "Description": "числовая характеристика",
+              "HasDescription": true
+            },
+            {
+              "Name": "Масса",
+              "Type": 7,
+              "Description": "числовая характеристика",
+              "HasDescription": true
+            },
+            {
+              "Name": "Сумма",
+              "Type": 5,
+              "Description": "числовая характеристика",
+              "HasDescription": true
+            },
+            {
+              "Name": "Плановый",
+              "Type": 1,
+              "Description": "да - плановый; нет - фактический",
+              "HasDescription": true
+            },
+            {
+              "Name": "Наследует",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Дата выбытия",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Контрагент",
+              "Type": 4,
+              "Description": "ссылка на субъекта",
+              "HasDescription": true
+            },
+            {
+              "Name": "Зарезервировано",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Объём",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Длина",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Площадь",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Место хранения",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Труд",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Потребленное время",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Отработанное время",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Первая версия",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Оператор",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Операторы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Логин",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Пароль",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Номер операции",
+              "Type": 4,
+              "Description": "1 - добавить. 2 - соединить. 3 - разделить. 4 - смешать. 5 - разложить. 6 - изменить. 7 - изменить взаимно. 8 - удалить.",
+              "HasDescription": true
+            },
+            {
+              "Name": "Комментарий",
+              "Type": 12,
+              "Description": "комментарий к операции",
+              "HasDescription": true
+            },
+            {
+              "Name": "Создание",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Плановая",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Блок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Актуальность",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Инициатор",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Операционные блоки",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Дата регистрации",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Действие",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Пользовательские измерители",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Число",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Поля операции",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название поля",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Поля фазы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Расходы",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название поля",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Порядок полей",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Порядок",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Связи с субъектами",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Свойство",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Синонимы",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Значение",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Синоним",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Скрытые поля",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Словари полей",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Поле",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Таблица",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Словарь 40",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Валюта",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Словарь 41",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Место хранения",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Словарь 42",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Расходы",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Справочник объектов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Название",
+              "Type": 12,
+              "Description": "название объекта",
+              "HasDescription": true
+            },
+            {
+              "Name": "Сч",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Вщ",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Фт",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Валюта",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Субъект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Статья",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Цена",
+              "Type": 5,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔П",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔О",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "М↔Д",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Справочник субъектов",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Имя",
+              "Type": 12,
+              "Description": "имя субъекта",
+              "HasDescription": true
+            },
+            {
+              "Name": "Группа",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Свои настройки",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Входящие",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Исходящие",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Принимать под другим названием",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Создавать свойства",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Синхронизировать учёт",
+              "Type": 1,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Фаза",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": "идентификатор таблицы",
+              "HasDescription": true
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": "ссылка на операцию",
+              "HasDescription": true
+            },
+            {
+              "Name": "Расход",
+              "Type": 1,
+              "Description": "да - причина; нет - следствие",
+              "HasDescription": true
+            },
+            {
+              "Name": "Актуальность",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Фифо",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Объект",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Исток",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Создан",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Количество",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Масса",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Номинал",
+              "Type": 5,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Выбыл",
+              "Type": 8,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Объём",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Длина",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Площадь",
+              "Type": 7,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        },
+        {
+          "Name": "Шаблоны",
+          "Fields": [
+            {
+              "Name": "ID",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Операция",
+              "Type": 4,
+              "Description": null,
+              "HasDescription": false
+            },
+            {
+              "Name": "Название",
+              "Type": 10,
+              "Description": null,
+              "HasDescription": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

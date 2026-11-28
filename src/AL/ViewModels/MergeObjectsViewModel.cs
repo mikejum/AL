@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -13,6 +11,9 @@ namespace AL.ViewModels;
 /// </summary>
 public class MergeObjectsViewModel : CurrentObjectsViewModel
 {
+    /// <summary>Абстрактный объект не собирают и не сплавляют (решение пользователя, 04.10.2026).</summary>
+    protected override bool AllowsAbstract => false;
+
     private readonly IShellHost _shell;
 
     public MergeObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
@@ -33,10 +34,7 @@ public class MergeObjectsViewModel : CurrentObjectsViewModel
     protected override int? LockedPlanned => PlannedNotObligation;
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
-    public override string MenuTitle => "2. Собрать в целое";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
+    public override string MenuTitle => "1. Собрать в целое";
 
     // Денежные объекты (правила г/д): соединять/сплавлять их нельзя. Наследник «Сплавить»
     // (MixObjectsViewModel) получает запрет автоматически.
@@ -95,6 +93,12 @@ public class MergeObjectsViewModel : CurrentObjectsViewModel
     /// </summary>
     protected virtual bool ConfirmBeforeEditor(IReadOnlyList<int> ids) => true;
 
+    /// <summary>Окно выполнения – со списком «Собрать в целое» / «Сплавить/Смешать» (зовёт «Соединить» новой кнопки, 27.10.2026).</summary>
+    public bool SwitchableEditor { get; set; }
+
+    /// <summary>План с фактом в одном выборе – кнопка притушена, в правом меню действия нет (11.10.2026).</summary>
+    protected override bool SamePlannedKindOnly => true;
+
     /// <summary>
     /// Открыть окно соединения/смешивания для выбранных строк (не менее <see cref="MinSources"/>
     /// объектов). Возвращает true, если операция выполнена (окно выбора нужно очистить).
@@ -112,6 +116,11 @@ public class MergeObjectsViewModel : CurrentObjectsViewModel
         // объект выбыл бы, а взамен появился бы только план — вещь, которой в действительности
         // нет. То же правило уже действует в «Изменить», «Удалить», передаче и обмене.
         if (!EnsureSamePlannedKind(rows))
+        {
+            return false;
+        }
+
+        if (RejectNegativeSelection(rows))
         {
             return false;
         }
@@ -139,10 +148,15 @@ public class MergeObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new MergeOperationViewModel(Repo, AppState, Dialog, _shell, ids, MixMode);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        MergeOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new MergeOperationViewModel(Repo, AppState, Dialog, _shell, ids, MixMode) { CanSwitchMode = SwitchableEditor };
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         // Объекты прочитаны — последний вопрос перед окном операции (у «Сплавить» — о потере структуры).

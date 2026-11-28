@@ -20,7 +20,10 @@ namespace AL.ViewModels;
 /// объекта» (решение пользователя, 25.09.2026; для строк списка то же правило – по «Дате выбытия»).
 /// </param>
 public sealed record DraggedObject(int Id, bool Composite, bool Complex, bool Planned,
-    bool Negative = false, bool Obligation = false, bool Departed = false)
+    bool Negative = false, bool Obligation = false, bool Departed = false,
+    // НАЗВАНИЕ – для запретов по формату (абстрактный, субъектный; 05.10.2026): «Я сам» из дерева не предлагается
+    // действиям, в которые он не вступает.
+    string? Name = null, bool Money = false)
 {
     /// <summary>Формат переноса — свой, чтобы не путать с переносом строк таблицы.</summary>
     public const string DragFormat = "AL.DraggedObject";

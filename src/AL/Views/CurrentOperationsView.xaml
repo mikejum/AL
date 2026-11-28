@@ -67,10 +67,7 @@
                       ToolTip="{views:Loc Выполнено пользователем}"
                       Data="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z">
                     <Path.Visibility>
-                        <MultiBinding Converter="{StaticResource DefaultIcon}" ConverterParameter="0">
-                            <Binding Path="[Создание]" />
-                            <Binding Source="{StaticResource VmProxy}" Path="Data.AppSettings.ShowUserTypeIcon" />
-                        </MultiBinding>
+                        <Binding Path="[Создание]" Converter="{StaticResource DefaultIcon}" ConverterParameter="0" />
                     </Path.Visibility>
                 </Path>
                 <!-- 1: авто-создание -->
@@ -80,7 +77,7 @@
                       Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
                 <!-- 2: создан на стороне (стрелка влево) -->
                 <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
-                      ToolTip="{views:Loc Выполнено контрагентом}"
+                      ToolTip="{views:Loc Выполнено «своим»}"
                       Visibility="{Binding Path=[Создание], Converter={StaticResource IntToVis}, ConverterParameter=2}"
                       Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
                 </Grid>
@@ -105,10 +102,7 @@
                 <Grid Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center"
                       ToolTip="{views:Loc Фактическая операция}">
                     <Grid.Visibility>
-                        <MultiBinding Converter="{StaticResource DefaultIcon}" ConverterParameter="notrue">
-                            <Binding Path="[Плановая]" />
-                            <Binding Source="{StaticResource VmProxy}" Path="Data.AppSettings.ShowNonPlannedIcon" />
-                        </MultiBinding>
+                        <Binding Path="[Плановая]" Converter="{StaticResource DefaultIcon}" ConverterParameter="notrue" />
                     </Grid.Visibility>
                     <Ellipse Stroke="#999999" StrokeThickness="1.5" Fill="Transparent" />
                     <Ellipse Width="5" Height="5" Fill="#999999"
@@ -126,6 +120,26 @@
         <DataTemplate x:Key="FormValueText">
             <TextBlock Text="{Binding Value}" Padding="8,0,8,0" VerticalAlignment="Center" />
         </DataTemplate>
+        <DataTemplate x:Key="UndoStatusIconCell">
+            <Path Width="21" Height="19" Stretch="Uniform"
+                  HorizontalAlignment="Center" VerticalAlignment="Center">
+                <Path.Style>
+                    <Style TargetType="Path">
+                        <Setter Property="Fill" Value="Black" />
+                        <Setter Property="Data" Value="{StaticResource IconEyeOpen}" />
+                        <Setter Property="ToolTip" Value="{views:Loc Без отмены}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding [Отмена]}" Value="True">
+                                <Setter Property="Fill" Value="#FF1744" />
+                                <Setter Property="Data" Value="{StaticResource IconEyeOff}" />
+                                <Setter Property="ToolTip" Value="{views:Loc Отмена или исправление}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Path.Style>
+            </Path>
+        </DataTemplate>
+
         <!-- Тип операции: 0 — человек, 1 — машинка, 2 — стрелка влево. -->
         <DataTemplate x:Key="FormIcon_Creation">
             <Grid HorizontalAlignment="Left" VerticalAlignment="Center" Margin="8,0,8,0">
@@ -138,7 +152,7 @@
                       Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=1}"
                       Data="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zM5 11l1.5-4.5h11L19 11H5z" />
                 <Path Width="18" Height="18" Stretch="Uniform" Fill="#555555"
-                      ToolTip="{views:Loc Выполнено контрагентом}"
+                      ToolTip="{views:Loc Выполнено «своим»}"
                       Visibility="{Binding IconValue, Converter={StaticResource IntToVis}, ConverterParameter=2}"
                       Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
             </Grid>
@@ -165,13 +179,8 @@
             </Grid>
         </DataTemplate>
 
-        <!-- Пункт списка номеров: цифра, а подсказкой — название операции. Так не нужно
-             держать соответствие номеров в голове. -->
-        <DataTemplate x:Key="NumberChoiceItem">
-            <TextBlock Text="{Binding Text}" MinWidth="24" />
-        </DataTemplate>
-
-        <!-- ПУНКТ ОТБОРА ПО ДЕЙСТВИЮ: на кнопке — номер, в списке — номер и название
+        <!-- ПУНКТ ОТБОРА ПО ДЕЙСТВИЮ И ПО НОМЕРУ ОПЕРАЦИИ (номер – с 11.10.2026, прежде одна цифра
+             и название подсказкой): на кнопке — номер, в списке — номер и название
              (решение пользователя). Свёрнутая кнопка стои́т в одном ряду с прочими отборами и
              обязана быть такой же узкой; а выбирают по названию — держать в голове семнадцать
              номеров человек не должен.
@@ -180,20 +189,23 @@
              завёрнут в ComboBoxItem, а на кнопке — нет. Отсюда привязка к предку-ComboBoxItem:
              нашёлся — мы в списке, название показываем; не нашёлся — привязка не разрешается,
              и берётся запасное значение «спрятать». -->
+        <!-- В раскрытом списке – одной строкой, как в тексте: «Все», «1. Добавить» (решение пользователя, 17.10.2026; прежде номер и
+             название – двумя столбцами, номер без точки). На кнопке – только номер (Text). -->
         <DataTemplate x:Key="ActionChoiceItem">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding Text}" MinWidth="24" />
-                <TextBlock Text="{Binding Name, Converter={StaticResource Loc}}" Margin="8,0,0,0"
-                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem},
-                                        Path=IsVisible, Converter={StaticResource BoolToVis},
-                                        FallbackValue=Collapsed}" />
-            </StackPanel>
+            <Grid>
+                <TextBlock x:Name="Short" Text="{Binding Text}" />
+                <TextBlock x:Name="Full" Text="{Binding Caption}" Visibility="Collapsed" />
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}, Path=IsVisible}" Value="True">
+                    <Setter TargetName="Short" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Full" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
-        <!-- Подсказка с названием операции — НА ВСЕЙ СТРОКЕ списка, а не на цифре: иначе
-             она появлялась, только когда курсор попадал точно на цифру. -->
+        <!-- Строка списка во всю ширину. Подсказки с названием больше нет: название написано в самом пункте (17.10.2026). -->
         <Style x:Key="NumberChoiceRow" TargetType="ComboBoxItem">
-            <Setter Property="ToolTip" Value="{Binding Name}" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
 
@@ -212,8 +224,35 @@
                           Visibility="{Binding IsUndo, Converter={StaticResource TrueToVis}}"
                           Data="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z" />
                 </Grid>
-                <TextBlock Text="{Binding Text}" VerticalAlignment="Center" />
+                <!-- Подпись – только в раскрытом списке (там пункт внутри ComboBoxItem), на кнопке –
+                     один значок; как у отборов списков объектов (FilterChoiceIcon). -->
+                <TextBlock Text="{Binding Text, Converter={StaticResource Loc}}" VerticalAlignment="Center" Margin="2,0,2,0"
+                           Visibility="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem},
+                                        Path=IsVisible, Converter={StaticResource BoolToVis},
+                                        FallbackValue=Collapsed}" />
             </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="UndoChoiceIcon">
+            <StackPanel Orientation="Horizontal" ToolTip="{Binding Text, Converter={StaticResource Loc}}">
+                <Path x:Name="Eye" Width="18" Height="18" Stretch="Uniform"
+                      Fill="Black" Data="{StaticResource IconEyeOpen}" />
+                <TextBlock x:Name="Caption" Text="{Binding Text, Converter={StaticResource Loc}}"
+                           VerticalAlignment="Center" Margin="4,0,2,0" Visibility="Collapsed" />
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ComboBoxItem}, Path=IsVisible}" Value="True">
+                    <Setter TargetName="Caption" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Value}" Value="{x:Null}">
+                    <Setter TargetName="Eye" Property="Visibility" Value="Collapsed" />
+                    <Setter TargetName="Caption" Property="Margin" Value="0" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Value}" Value="True">
+                    <Setter TargetName="Eye" Property="Fill" Value="#FF1744" />
+                    <Setter TargetName="Eye" Property="Data" Value="{StaticResource IconEyeOff}" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
 
         <local:FormValueTemplateSelector x:Key="FormValueSelector" />
@@ -231,14 +270,77 @@
                          кнопки», кнопки своё забирали, а полю доставался остаток — крестик
                          наезжал на набранное (замечено пользователем). -->
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{views:Loc Тип:}" VerticalAlignment="Center" Margin="0,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterKind, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по типу: кем сделана операция}"
+                                  ItemsSource="{Binding KindChoices}"
+                                  ItemTemplate="{StaticResource KindChoiceIcon}"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FilterKind, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="{views:Loc Отм:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterUndo, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ItemsSource="{Binding UndoChoices}"
+                                  ItemTemplate="{StaticResource UndoChoiceIcon}"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FilterUndo, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="{views:Loc Пл:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterPlanned, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор: плановые операции}"
+                                  ItemsSource="{Binding PlannedChoices}"
+                                  ItemTemplate="{StaticResource FilterChoiceIcon}"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding FilterPlanned, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="№:" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterNumber, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по номеру операции}"
+                                  ItemsSource="{Binding OperationNumbers}"
+                                  ItemTemplate="{StaticResource ActionChoiceItem}"
+                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
+                                  SelectedValuePath="Number"
+                                  SelectedValue="{Binding FilterNumber, Mode=TwoWay}" />
+                    </Border>
+
+                    <TextBlock Text="{views:Loc Дейст:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                               Foreground="{DynamicResource App.Foreground}" />
+                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            BorderBrush="{Binding FilterAction, Converter={StaticResource FilterHighlight}}">
+                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                  ToolTip="{views:Loc Отбор по действию}"
+                                  ItemsSource="{Binding ActionNumbers}"
+                                  ItemTemplate="{StaticResource ActionChoiceItem}"
+                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
+                                  SelectedValuePath="Number"
+                                  SelectedValue="{Binding FilterAction, Mode=TwoWay}" />
+                    </Border>
+
                     <!-- Подписи у поля нет: поле-календарь и поле времени говорят сами за
                          себя, а освободившееся место отдано строке поиска. -->
                     <!-- ЖЁЛТАЯ РАМКА, КОГДА МОМЕНТ СДВИНУТ против умолчания — как у значковых
                          отборов с заданным критерием (то же в списках объектов). -->
                     <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                            Margin="16,0,0,0"
                             BorderBrush="{Binding DateFilterChanged, Converter={StaticResource ChangedMark}}">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <local:DateBox SelectedDate="{Binding FilterDate, Mode=TwoWay}"
@@ -267,66 +369,6 @@
                             </Canvas>
                         </Viewbox>
                     </Button>
-
-                    <!-- ОТБОР ПО ДЕЙСТВИЮ — ПЕРЕД НОМЕРОМ ОПЕРАЦИИ. Порядок не случаен: сначала
-                         человек совершает ДЕЙСТВИЕ, потом Система записывает по нему ОПЕРАЦИИ, —
-                         и полоса отбора читается в том же порядке.
-
-                         Действие принадлежит БЛОКУ, а не строке списка, поэтому столбца у него
-                         здесь нет: в строке-операции он читался бы как её свойство. Отбор же
-                         законен — он сужает список по связанному факту, как отбор по дате
-                         регистрации, которая тоже блочная. -->
-                    <TextBlock Text="{views:Loc Дейст.:}" VerticalAlignment="Center" Margin="16,0,6,0"
-                               Foreground="{DynamicResource App.Foreground}" />
-                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
-                            BorderBrush="{Binding FilterAction, Converter={StaticResource FilterHighlight}}">
-                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                  ToolTip="{views:Loc Отбор по действию: что затеял человек}"
-                                  ItemsSource="{Binding ActionChoices}"
-                                  ItemTemplate="{StaticResource ActionChoiceItem}"
-                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
-                                  SelectedValuePath="Number"
-                                  SelectedValue="{Binding FilterAction, Mode=TwoWay}" />
-                    </Border>
-
-                    <!-- Отбор по номеру, типу (кем сделана) и планированию. Пустое значение
-                         возвращает список в прежний вид. -->
-                    <TextBlock Text="№:" VerticalAlignment="Center" Margin="16,0,6,0"
-                               Foreground="{DynamicResource App.Foreground}" />
-                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
-                            BorderBrush="{Binding FilterNumber, Converter={StaticResource FilterHighlight}}">
-                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                  ToolTip="{views:Loc Отбор по номеру операции}"
-                                  ItemsSource="{Binding OperationNumbers}"
-                                  ItemTemplate="{StaticResource NumberChoiceItem}"
-                                  ItemContainerStyle="{StaticResource NumberChoiceRow}"
-                                  SelectedValuePath="Number"
-                                  SelectedValue="{Binding FilterNumber, Mode=TwoWay}" />
-                    </Border>
-
-                    <TextBlock Text="{views:Loc Тип:}" VerticalAlignment="Center" Margin="16,0,6,0"
-                               Foreground="{DynamicResource App.Foreground}" />
-                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
-                            BorderBrush="{Binding FilterKind, Converter={StaticResource FilterHighlight}}">
-                        <ComboBox Width="64" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                  ToolTip="{views:Loc Отбор по типу: кем сделана операция}"
-                                  ItemsSource="{Binding KindChoices}"
-                                  ItemTemplate="{StaticResource KindChoiceIcon}"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding FilterKind, Mode=TwoWay}" />
-                    </Border>
-
-                    <TextBlock Text="{views:Loc Пл:}" VerticalAlignment="Center" Margin="16,0,6,0"
-                               Foreground="{DynamicResource App.Foreground}" />
-                    <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
-                            BorderBrush="{Binding FilterPlanned, Converter={StaticResource FilterHighlight}}">
-                        <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                  ToolTip="{views:Loc Отбор: плановые операции}"
-                                  ItemsSource="{Binding PlannedChoices}"
-                                  ItemTemplate="{StaticResource FilterChoiceIcon}"
-                                  SelectedValuePath="Value"
-                                  SelectedValue="{Binding FilterPlanned, Mode=TwoWay}" />
-                    </Border>
                 </StackPanel>
 
                 <!-- Поиск + кнопки. Структура — как в «Остатки и обороты» (там крестик
@@ -394,6 +436,24 @@
                         </Canvas></Viewbox>
                     </Button>
                 </Grid>
+                <Button Grid.Column="2" Width="120" Padding="0,7" Margin="12,0,0,0" VerticalAlignment="Center"
+                        Content="{views:Loc Показать}"
+                        Command="{Binding DataContext.ShowOnDemandCommand, RelativeSource={RelativeSource AncestorType=Window}}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding SupportsOnDemand}" Value="True" />
+                                        <Condition Binding="{Binding DataContext.OnDemandLoad, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </Grid>
         </Border>
 
@@ -405,46 +465,40 @@
                     MinWidth="120" Padding="16,7"
                     VerticalAlignment="Center" Click="OnDecode"
                     ToolTip="{views:Loc Детализация операции}"
-                    Visibility="{Binding ShowBreakdownButton, Converter={StaticResource BoolToVis}}" />
+                    Visibility="{Binding ShowOwnBreakdownButton, Converter={StaticResource BoolToVis}}" />
+            <!-- «3. ВЫБРАТЬ ОПЕРАЦИЮ» (07.10.2026): кнопка с выпадающей частью – «Исправить текст», «Отменить операцию». -->
+            <local:ActionSplitButton DockPanel.Dock="Right" Host="{Binding Host}" Run="OnAction"
+                                     Visibility="{Binding IsHosted, Converter={StaticResource BoolToVis}}" />
             <!-- Действие над выбранной операцией («Исправить») — только на своём экране. -->
-            <Button DockPanel.Dock="Right" Content="{Binding ActionText, Converter={StaticResource Loc}}" local:ActionButton.IsAction="True"
+            <Button ToolTip="Ctrl+Enter" DockPanel.Dock="Right" Content="{Binding ActionText, Converter={StaticResource Loc}}" local:ActionButton.IsAction="True"
                     MinWidth="120" Padding="16,7" VerticalAlignment="Center" Click="OnAction"
-                    Visibility="{Binding ShowActionButton, Converter={StaticResource BoolToVis}}" />
+                    Visibility="{Binding ShowOwnActionButton, Converter={StaticResource BoolToVis}}" />
             <!-- Навигация — СЛЕВА (единый шаблон). -->
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,10,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="0,0,10,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
 
                 <!-- К ДОКУМЕНТУ СДЕЛКИ (решение пользователя): архив на документе, по которому
                      записан блок выделенной операции. Стои́т У ПЕРЕКЛЮЧАТЕЛЯ РЕЖИМОВ (просьба
                      09.09.2026): прежде значок был в хвосте, за навигацией по записям, и с ней
                      не связан. -->
-                <!-- ПОСМОТРЕТЬ ЦЕНУ (решение пользователя, 13.09.2026): «Архив цен» с выделенными
-                     строками, которые записал блок выделенной операции. Значок — ценник, как у
-                     «Посмотреть цену» в списках объектов; стоит ПЕРЕД «Посмотреть документ». -->
-                <Button Margin="0,0,4,0" Click="OnOpenPrices"
-                        ToolTip="{views:Loc Посмотреть цену}" ToolTipService.ShowOnDisabled="True">
+                <!-- «Посмотреть цену» (архив цен блока операции) снят (решение пользователя, 07.10.2026). -->
+                <!-- Документы – только при синхронизированном учёте с «чужими» (решение пользователя, 09.10.2026). -->
+                <Button Click="OnOpenDocument" Margin="0,0,27,0"
+                        ToolTip="{views:Loc Посмотреть извещение}" ToolTipService.ShowOnDisabled="True">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                <DataTrigger Binding="{Binding AppSettings.SyncWithCounterparties}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding SelectedHasNotice}" Value="False">
                                     <Setter Property="IsEnabled" Value="False" />
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
-                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
-                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
-                                    c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
-                                    0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
-                                    0,-0.55 -0.23,-1.06 -0.59,-1.42 z
-                                    M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
-                                    M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
-                </Button>
-                <Button Style="{StaticResource IconButton}" Click="OnOpenDocument" Margin="0,0,27,0"
-                        ToolTip="{views:Loc Посмотреть документ}">
                     <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
                         <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               StrokeThickness="1.8" StrokeLineJoin="Round"
@@ -476,6 +530,7 @@
                               Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
                 </Button>
 
+
             </StackPanel>
           </DockPanel>
         </Border>
@@ -483,14 +538,14 @@
         <Grid>
             <DataGrid x:Name="Grid"
                       local:RowFit.Enabled="True"
+                      EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling"
                       Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
                       ItemsSource="{Binding View}"
                       SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                       AutoGenerateColumns="True"
                       AutoGeneratingColumn="OnAutoGeneratingColumn"
                       AutoGeneratedColumns="OnColumnsGenerated"
-                      PreviewMouseLeftButtonDown="OnGridMouseDown"
-                      PreviewMouseMove="OnGridMouseMove"
                       SelectionChanged="OnGridSelectionChanged"
                       IsVisibleChanged="OnGridVisibleChanged"
                       MouseDoubleClick="OnGridDoubleClick"
@@ -514,7 +569,7 @@
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}" IsReadOnly="True" Width="Auto" MinWidth="60"
                                         ElementStyle="{StaticResource ListFieldNameCell}" />
-                    <!-- Последний столбец растягивается до края окна, если есть место.
+                    <!-- Последний столбец – до края окна (FillLastColumn), тянется в обе стороны.
                          Значение — текст или значок (по типу поля). -->
                     <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="80"
                                             CellTemplateSelector="{StaticResource FormValueSelector}" />

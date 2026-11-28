@@ -14,6 +14,9 @@ public sealed class DatabaseOptions
     /// <summary>Пароль базы (если задан). Пусто — без пароля.</summary>
     public string Password { get; set; } = string.Empty;
 
+    /// <summary>SHA-256 исходной базы, поставляемой рядом с готовой программой.</summary>
+    public string? SeedSha256 { get; set; }
+
     /// <summary>Описание таблиц-справочников.</summary>
     public Dictionary<string, ReferenceTableOptions> Tables { get; set; } = new();
 }
@@ -35,7 +38,4 @@ public sealed class ReferenceTableOptions
 
     /// <summary>Поле-ссылка в таблице ReferencedByTable (например «Субъект»).</summary>
     public string ReferencedByColumn { get; set; } = string.Empty;
-
-    /// <summary>Сообщение при попытке удалить используемую запись.</summary>
-    public string InUseMessage { get; set; } = "Удаление запрещено: запись используется в базе";
 }

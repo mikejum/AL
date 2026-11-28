@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -36,7 +32,12 @@ public sealed class DictionaryPanelFieldValuesTests : IDisposable
         public bool IsModalActive => false;
         public int ModalGeneration => 0;
         public bool IsMenuBlocked => false;
-        public bool? ShowModal(object content, bool blocksMenu = true) => true;
+                public Action<object>? OnShow { get; init; }
+        public bool? ShowModal(object content, bool blocksMenu = true)
+        {
+            OnShow?.Invoke(content);
+            return true;
+        }
         public void CloseModal(bool? result) { }
         public void CloseAllModals() { }
     }
@@ -65,13 +66,8 @@ public sealed class DictionaryPanelFieldValuesTests : IDisposable
         // Словарь поля: основная валюта (как при запуске и после очистки).
         _db.Repo.AddCurrencyToDictionary("Рубли");
 
-        // Записи: денежный объект в долларах в допсправочнике «Названия».
+        // Записи: денежный объект в долларах – «Валюта» в самом справочнике объектов (05.10.2026).
         _db.Repo.InsertReturningId("Справочник объектов",
-            new Dictionary<string, object?> { ["Название"] = "Наличность" });
-        _db.Repo.EnsureObjectCurrencyField();
-        var link = _db.Repo.FindExtraReference("Справочник объектов", "Название")
-                   ?? throw new InvalidOperationException("нет допсправочника «Названия»");
-        _db.Repo.InsertReturningId(link.TableName,
             new Dictionary<string, object?> { ["Название"] = "Наличность", ["Валюта"] = "Доллары" });
 
         List<string> values = new();
@@ -94,4 +90,33 @@ public sealed class DictionaryPanelFieldValuesTests : IDisposable
         Assert.Contains("Доллары", values);
         Assert.Equal(values.Count, values.Distinct().Count());
     }
-}
+    [Fact]
+    public void Название_позволяет_добавить_значение_через_словарь()
+    {
+        const string value = "Новое название из словаря";
+        UiThread.Run(() =>
+        {
+            var opened = false;
+            var shell = new Shell { OnShow = content =>
+            {
+                opened = true;
+                var panel = Assert.IsType<AL.Views.TabbedAddPanel>(content);
+                Assert.Single(panel.Records).Fields.Single(f => f.Name == "Значение").Value = value;
+                typeof(AL.Views.TabbedAddPanel).GetMethod("OnOk",
+                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .Invoke(panel, new object[] { panel, new System.Windows.RoutedEventArgs() });
+            } };
+            var vm = new ReferenceNavViewModel(_db.Repo, new Dialog(), shell,
+                "Справочник объектов", "Справочник объектов", () => null!) { OpensAsPage = true };
+            vm.Load();
+            vm.Selected = Find(vm.Roots[0], "Название");
+            Assert.Equal("Название", vm.Selected.Name);
+            vm.SetActivePanel(ReferenceNavViewModel.NavPanel.Dictionary);
+            Assert.True(vm.CanAddHere);
+            Assert.True(vm.AddHereCommand.CanExecute(null));
+            vm.AddHereCommand.Execute(null);
+            Assert.True(opened);
+            Assert.Contains(value, vm.NodeValues);
+        });
+        Assert.Contains(value, _db.Repo.GetFieldDictionaryValues("Название"));
+    }}

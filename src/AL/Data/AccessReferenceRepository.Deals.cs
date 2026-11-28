@@ -1,84 +1,37 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 using AL.Services.Exchange;
 
 namespace AL.Data;
 
+/// <summary>Объект, фактически отданный «чужому» в блоке (основа извещения, см. DealFlow.SendForBlock).</summary>
+public sealed record GivenItem(int GiverId, string GiverName, int CounterpartyId, string CounterpartyName,
+    int ObjectId, string Name, Amounts Amounts, DateTime Moment);
+
 /// <summary>
-/// АРХИВ ДОКУМЕНТОВ СДЕЛОК (см. <see cref="DealArchive"/>, «Протокол обмена документами.md»).
-/// Только хранение: запись, чтение, статусы, поиск по теме и по номеру с отправителем.
-/// Правила смены статусов и исполнение сделки — в службе DealFlow.
+/// АРХИВ ИЗВЕЩЕНИЙ (см. <see cref="DealArchive"/>). Только хранение: запись, чтение, привязка к блоку. Правила – в
+/// службе DealFlow.
 /// </summary>
 public sealed partial class AccessReferenceRepository
 {
-    /// <summary>Гарантировать таблицу архива (создаётся при первом обращении, как реестр словарей).</summary>
-    private void EnsureDealArchive()
-    {
-        try
-        {
-            var tables = GetTableNames();
-            if (tables.Any(t => string.Equals(t, DealArchive.Table, StringComparison.OrdinalIgnoreCase)))
-            {
-                // СТОЛБЕЦ «БЛОК» ДОПИСЫВАЕТСЯ В ГОТОВУЮ ТАБЛИЦУ (появился 07.09.2026): архивы,
-                // заведённые раньше, его не имеют. Столбец «Ответ на отправителя» старых таблиц
-                // не трогаем — он просто не читается.
-                var have = GetColumnNames(DealArchive.Table);
-                if (!have.Any(c => string.Equals(c, DealArchive.Block, StringComparison.OrdinalIgnoreCase)))
-                {
-                    ExecuteDdl($"ALTER TABLE {Q(DealArchive.Table)} ADD COLUMN {Q(DealArchive.Block)} LONG");
-                }
-
-                return;
-            }
-
-            ExecuteDdl($"CREATE TABLE {Q(DealArchive.Table)} ("
-                       + $"{Q(DealArchive.Id)} AUTOINCREMENT PRIMARY KEY, "
-                       + $"{Q(DealArchive.Theme)} GUID, "
-                       + $"{Q(DealArchive.SenderNumber)} LONG, "
-                       + $"{Q(DealArchive.Created)} DATETIME, "
-                       + $"{Q(DealArchive.ReplyNumber)} LONG, "
-                       + $"{Q(DealArchive.Block)} LONG, "
-                       + $"{Q(DealArchive.Sender)} TEXT(255), "
-                       + $"{Q(DealArchive.Receiver)} TEXT(255), "
-                       + $"{Q(DealArchive.Action)} TEXT(50), "
-                       + $"{Q(DealArchive.Kind)} TEXT(50), "
-                       + $"{Q(DealArchive.Received)} YESNO, "
-                       + $"{Q(DealArchive.Status)} TEXT(50), "
-                       + $"{Q(DealArchive.Text)} MEMO)");
-        }
-        catch
-        {
-            // не удалось создать — переписка не заработает, сообщит первая же запись
-        }
-    }
 
     /// <inheritdoc />
-    public int SaveDealDocument(DealDocument doc, bool received, string status)
+    public int SaveDealDocument(DealDocument doc, bool received, int? block = null)
     {
-        EnsureDealArchive();
         using var conn = OpenConnection();
 
-        // ТЕКСТ У СВОЕГО ДОКУМЕНТА ПИШЕТСЯ ВТОРЫМ ХОДОМ: номер документа — это ID строки, а он
-        // известен только после вставки; текст же обязан нести тот же номер, что и файл.
+        // ТЕКСТ У СВОЕГО ИЗВЕЩЕНИЯ ПИШЕТСЯ ВТОРЫМ ХОДОМ: номер — это ID строки, а он известен только после вставки;
+        // текст же обязан нести тот же номер, что и файл.
         using (var ins = new OleDbCommand(
-                   $"INSERT INTO {Q(DealArchive.Table)} ({Q(DealArchive.Theme)}, {Q(DealArchive.SenderNumber)}, "
-                   + $"{Q(DealArchive.Created)}, {Q(DealArchive.ReplyNumber)}, "
-                   + $"{Q(DealArchive.Sender)}, {Q(DealArchive.Receiver)}, {Q(DealArchive.Action)}, "
-                   + $"{Q(DealArchive.Kind)}, {Q(DealArchive.Received)}, {Q(DealArchive.Status)}, {Q(DealArchive.Text)}) "
-                   + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", conn))
+                   $"INSERT INTO {Q(DealArchive.Table)} ({Q(DealArchive.SenderNumber)}, {Q(DealArchive.Created)}, "
+                   + $"{Q(DealArchive.Block)}, {Q(DealArchive.Sender)}, {Q(DealArchive.Receiver)}, "
+                   + $"{Q(DealArchive.Received)}, {Q(DealArchive.Text)}) VALUES (?, ?, ?, ?, ?, ?, ?)", conn))
         {
-            ins.Parameters.Add("?", OleDbType.Guid).Value = doc.Theme;
             ins.Parameters.Add("?", OleDbType.Integer).Value = received ? doc.Number : 0;
             ins.Parameters.Add("?", OleDbType.Date).Value = Sec(doc.Created);
-            ins.Parameters.Add("?", OleDbType.Integer).Value = doc.ReplyTo is { } r ? r.Number : (object)DBNull.Value;
+            ins.Parameters.Add("?", OleDbType.Integer).Value = block is > 0 ? block.Value : DBNull.Value;
             ins.Parameters.Add("?", OleDbType.VarWChar).Value = doc.Sender;
             ins.Parameters.Add("?", OleDbType.VarWChar).Value = doc.Receiver;
-            ins.Parameters.Add("?", OleDbType.VarWChar).Value = doc.Action;
-            ins.Parameters.Add("?", OleDbType.VarWChar).Value = doc.Kind;
             ins.Parameters.Add("?", OleDbType.Boolean).Value = received;
-            ins.Parameters.Add("?", OleDbType.VarWChar).Value = status;
             ins.Parameters.Add("?", OleDbType.LongVarWChar).Value = received ? DealFormat.ToText(doc) : string.Empty;
             ins.ExecuteNonQuery();
         }
@@ -104,9 +57,17 @@ public sealed partial class AccessReferenceRepository
     }
 
     /// <inheritdoc />
+    public bool DeletePendingDealDocument(int id)
+    {
+        using var conn = OpenConnection();
+        using var cmd = new OleDbCommand($"DELETE FROM {Q(DealArchive.Table)} WHERE [ID] = ? " +
+            $"AND {Q(DealArchive.Received)} = True AND ({Q(DealArchive.Block)} IS NULL OR {Q(DealArchive.Block)} <= 0)", conn);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = id;
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
     public void SetDealBlock(int id, int block)
     {
-        EnsureDealArchive();
         using var conn = OpenConnection();
         using var cmd = new OleDbCommand($"UPDATE {Q(DealArchive.Table)} SET {Q(DealArchive.Block)} = ? WHERE [ID] = ?", conn);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = block;
@@ -115,8 +76,51 @@ public sealed partial class AccessReferenceRepository
     }
 
     public DealRecord? FindDealByBlock(int block)
-        => ReadDeals($"SELECT * FROM {Q(DealArchive.Table)} WHERE {Q(DealArchive.Block)} = ?",
-            cmd => cmd.Parameters.Add("?", OleDbType.Integer).Value = block).FirstOrDefault();
+    {
+        using var conn = OpenConnection();
+        while (block > 0)
+        {
+            var current = block;
+            var direct = ReadDeals($"SELECT * FROM {Q(DealArchive.Table)} WHERE {Q(DealArchive.Block)} = ?",
+                cmd => cmd.Parameters.Add("?", OleDbType.Integer).Value = current, conn).FirstOrDefault();
+            if (direct is not null)
+            {
+                return direct;
+            }
+
+            using var cmd = new OleDbCommand("SELECT [Исходный блок сделки] FROM [Операционные блоки] WHERE [ID] = ?", conn);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = current;
+            var value = cmd.ExecuteScalar();
+            block = value is null or DBNull ? 0 : Convert.ToInt32(value);
+            if (block >= current)
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Отправленное извещение остаётся документом исходной сделки. Новый блок ссылается на неё.</summary>
+    private void LinkDealReplacementTx(OleDbConnection conn, OleDbTransaction tx, int? originalOperationId, int newBlock)
+    {
+        if (originalOperationId is not int operationId)
+        {
+            return;
+        }
+
+        var originalBlock = CascadeBlockOf(conn, operationId, tx);
+        using var cmd = new OleDbCommand(
+            "UPDATE [Операционные блоки] SET [Исходный блок сделки] = ? WHERE [ID] = ?", conn, tx);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = originalBlock;
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = newBlock;
+        if (originalBlock <= 0 || originalBlock >= newBlock || cmd.ExecuteNonQuery() != 1)
+        {
+            throw new InvalidOperationException("Не удалось связать исправленную сделку с исходной.");
+        }
+
+        MoveReceivedDocumentTx(conn, tx, originalBlock, newBlock);
+    }
 
     /// <summary>Самый новый блок операций (null — блоков нет). Нужен, чтобы после записи найти новый.</summary>
     public int? NewestBlockId()
@@ -137,6 +141,22 @@ public sealed partial class AccessReferenceRepository
         return v is null or DBNull ? null : Convert.ToInt32(v);
     }
 
+    /// <summary>Блоки, записанные после блока с этим ID, по возрастанию.</summary>
+    public IReadOnlyList<int> BlocksAfter(int id)
+    {
+        var list = new List<int>();
+        using var conn = OpenConnection();
+        using var cmd = new OleDbCommand("SELECT [ID] FROM [Операционные блоки] WHERE [ID] > ? ORDER BY [ID]", conn);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = id;
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(Convert.ToInt32(r[0]));
+        }
+
+        return list;
+    }
+
     /// <summary>Блок операции (null — операции нет).</summary>
     public int? BlockOfOperation(int operationId)
     {
@@ -147,24 +167,76 @@ public sealed partial class AccessReferenceRepository
         return v is null or DBNull ? null : Convert.ToInt32(v);
     }
 
-    public void SetDealStatus(int id, string status)
+    /// <inheritdoc />
+    public IReadOnlyList<GivenItem> GetGivenInBlock(int blockId)
     {
-        EnsureDealArchive();
+        var result = new List<GivenItem>();
+        var (_, receiversField) = GetDealPartyFieldIds();
+        if (receiversField <= 0)
+        {
+            return result;
+        }
+
         using var conn = OpenConnection();
-        using var cmd = new OleDbCommand($"UPDATE {Q(DealArchive.Table)} SET {Q(DealArchive.Status)} = ? WHERE [ID] = ?", conn);
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = status;
-        cmd.Parameters.Add("?", OleDbType.Integer).Value = id;
-        cmd.ExecuteNonQuery();
+
+        // ФАЗЫ РАСХОДА БЛОКА С ПОЛУЧАТЕЛЕМ: сторону сделки пишет только фактическая передача (см. WriteDealParty), так
+        // что плановая отдача сюда не попадает – обещание не накладная.
+        var phases = new List<(int Phase, int Counterparty)>();
+        using (var cmd = new OleDbCommand(
+                   "SELECT f.[ID], v.[Значение] FROM ([Фаза] AS f INNER JOIN [Операции] AS op ON f.[Операция] = op.[ID]) "
+                   + "INNER JOIN [Значения фазы] AS v ON v.[Фаза] = f.[ID] "
+                   + "WHERE op.[Блок] = ? AND f.[Расход] = True AND v.[Поле] = ?", conn))
+        {
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = blockId;
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = receiversField;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                if (int.TryParse(r[1]?.ToString(), out var cp) && cp > 0)
+                {
+                    phases.Add((Convert.ToInt32(r[0]), cp));
+                }
+            }
+        }
+
+        var names = new Dictionary<int, string>();
+        string SubjectName(int id)
+        {
+            if (!names.TryGetValue(id, out var n))
+            {
+                using var c = new OleDbCommand("SELECT [Имя] FROM [Справочник субъектов] WHERE [ID] = ?", conn);
+                c.Parameters.Add("?", OleDbType.Integer).Value = id;
+                n = c.ExecuteScalar()?.ToString()?.Trim() ?? string.Empty;
+                names[id] = n;
+            }
+
+            return n;
+        }
+
+        foreach (var (phase, counterparty) in phases)
+        {
+            using var cmd = new OleDbCommand(
+                "SELECT o.*, s.[Название] AS [__name] FROM ([Группы] AS g INNER JOIN [Объекты] AS o ON g.[Объект] = o.[ID]) "
+                + "INNER JOIN [Справочник объектов] AS s ON o.[Объект] = s.[ID] WHERE g.[Фаза] = ? ORDER BY o.[ID]", conn);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = phase;
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var giver = r["Субъект"] is null or DBNull ? 0 : Convert.ToInt32(r["Субъект"]);
+                var moment = r["Дата выбытия"] is null or DBNull ? DateTime.MinValue : Convert.ToDateTime(r["Дата выбытия"]);
+                result.Add(new GivenItem(giver, string.Empty, counterparty, string.Empty, Convert.ToInt32(r["ID"]),
+                    r["__name"]?.ToString()?.Trim() ?? string.Empty, Amounts.Read(r), moment));
+            }
+        }
+
+        return result
+            .Select(g => g with { GiverName = SubjectName(g.GiverId), CounterpartyName = SubjectName(g.CounterpartyId) })
+            .ToList();
     }
 
     /// <inheritdoc />
     public IReadOnlyList<DealRecord> GetDealDocuments()
         => ReadDeals($"SELECT * FROM {Q(DealArchive.Table)} ORDER BY [ID] DESC", null);
-
-    /// <inheritdoc />
-    public IReadOnlyList<DealRecord> GetThemeDocuments(Guid theme)
-        => ReadDeals($"SELECT * FROM {Q(DealArchive.Table)} WHERE {Q(DealArchive.Theme)} = ? ORDER BY [ID]",
-            cmd => cmd.Parameters.Add("?", OleDbType.Guid).Value = theme);
 
     /// <inheritdoc />
     public DealRecord? FindDealDocument(string sender, int number)
@@ -175,7 +247,7 @@ public sealed partial class AccessReferenceRepository
             return null;
         }
 
-        // Наш документ — по ID (это и есть его номер), полученный — по номеру отправителя.
+        // Наше извещение — по ID (это и есть его номер), полученное — по номеру отправителя.
         var found = ReadDeals(
             $"SELECT * FROM {Q(DealArchive.Table)} WHERE {Q(DealArchive.Sender)} = ? AND "
             + $"(({Q(DealArchive.Received)} = True AND {Q(DealArchive.SenderNumber)} = ?) "
@@ -198,31 +270,25 @@ public sealed partial class AccessReferenceRepository
         return found.Count > 0 ? found[0] : null;
     }
 
-    private IReadOnlyList<DealRecord> ReadDeals(string sql, Action<OleDbCommand>? bind)
+    private IReadOnlyList<DealRecord> ReadDeals(string sql, Action<OleDbCommand>? bind, OleDbConnection? existing = null)
     {
-        EnsureDealArchive();
         var list = new List<DealRecord>();
         try
         {
-            using var conn = OpenConnection();
-            using var cmd = new OleDbCommand(sql, conn);
+            using var owned = existing is null ? OpenConnection() : null;
+            using var cmd = new OleDbCommand(sql, existing ?? owned!);
             bind?.Invoke(cmd);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 list.Add(new DealRecord(
                     Convert.ToInt32(r[DealArchive.Id]),
-                    r[DealArchive.Theme] is Guid g ? g : Guid.Empty,
                     r[DealArchive.SenderNumber] is null or DBNull ? 0 : Convert.ToInt32(r[DealArchive.SenderNumber]),
                     r[DealArchive.Created] is null or DBNull ? DateTime.MinValue : Convert.ToDateTime(r[DealArchive.Created]),
-                    r[DealArchive.ReplyNumber] is null or DBNull ? null : Convert.ToInt32(r[DealArchive.ReplyNumber]),
                     r[DealArchive.Block] is null or DBNull ? null : Convert.ToInt32(r[DealArchive.Block]),
                     r[DealArchive.Sender]?.ToString() ?? string.Empty,
                     r[DealArchive.Receiver]?.ToString() ?? string.Empty,
-                    r[DealArchive.Action]?.ToString() ?? string.Empty,
-                    r[DealArchive.Kind]?.ToString() ?? string.Empty,
                     r[DealArchive.Received] is not (null or DBNull) && Convert.ToBoolean(r[DealArchive.Received]),
-                    r[DealArchive.Status]?.ToString() ?? string.Empty,
                     r[DealArchive.Text]?.ToString() ?? string.Empty));
             }
         }

@@ -1,4 +1,3 @@
-using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -29,6 +28,19 @@ public static class RowFit
 
     public static void SetEnabled(DependencyObject o, bool v) => o.SetValue(EnabledProperty, v);
     public static bool GetEnabled(DependencyObject o) => (bool)o.GetValue(EnabledProperty);
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DataGrid, object> Paused = new();
+
+    /// <summary>
+    /// ПРИОСТАНОВИТЬ ПОДГОНКУ (граница таблиц окна выбора тянется, 09.10.2026): подгонка идёт тактом позже каждого изменения
+    /// размера, и при перетаскивании таблица прыгала дважды за шаг – «моргала». На время перетаскивания таблица занимает всё
+    /// место (ограничение снято), по отпусканию – одна подгонка (<see cref="Resume"/>).
+    /// </summary>
+    public static void Pause(DataGrid grid)
+    {
+        Paused.AddOrUpdate(grid, new object());
+        grid.MaxHeight = double.PositiveInfinity;
+    }
 
     private static void OnEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -72,7 +84,7 @@ public static class RowFit
         // Откладываем на «пустой» такт: к этому моменту разметка и полосы прокрутки готовы.
         grid.Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (grid.Parent is not FrameworkElement parent)
+            if (grid.Parent is not FrameworkElement parent || Paused.TryGetValue(grid, out _))
             {
                 return;
             }

@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -19,8 +16,9 @@ namespace AL.ViewModels;
 /// операции «Соединить»). Любая из сторон может быть пустой — это односторонняя
 /// передача или получение.
 /// </summary>
-public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAware
+public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAware, IGiveWindow
 {
+    private readonly OperationInputFeedback _inputFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
@@ -40,8 +38,8 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     protected readonly IDialogService _dialog;
     private readonly IShellHost _shell;
     protected readonly int _subjectId;
-    protected readonly int _counterpartyId;
-    protected readonly string _counterpartyName;
+    protected int _counterpartyId;
+    protected string _counterpartyName;
     private readonly string _subjectName;
     private readonly IReadOnlyList<int> _givenIds;
     private readonly IReadOnlyList<int> _takenIds;
@@ -88,10 +86,15 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         _takenIds = takenIds;
         _operationNumber = operationNumber;
         _catalog = new ObjectCatalogFields(repo, dialog);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(HeaderText)) OnPropertyChanged(nameof(ShownHeaderText));
+            if (e.PropertyName == nameof(CommitText)) OnPropertyChanged(nameof(ShownOkText));
+        };
 
         // Режим просмотра каждого ярлыка — как пользователь оставил в прошлый раз.
-        _beforeIsFormMode = UserSettings.Current.GetFormMode(BeforeModeKey, fallback: true);
-        _afterIsFormMode = UserSettings.Current.GetFormMode(AfterModeKey, fallback: true);
+        _beforeIsFormMode = givenIds.Count == 1 || UserSettings.Current.GetFormMode(BeforeModeKey, fallback: true);
+        _afterIsFormMode = takenIds.Count == 1 || UserSettings.Current.GetFormMode(AfterModeKey, fallback: true);
     }
 
     public IShellHost Shell => _shell;
@@ -111,9 +114,16 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// </summary>
     // Передача — второе окно (объекты и контрагент выбраны в одном окне); обмен — третье
     // (свои объекты → объекты контрагента → это).
-    public virtual string HeaderText => IsOneWayTransfer || DeferWrite
-        ? AL.Services.Lang.F("2. Передать контрагенту «{0}»", _counterpartyName)
-        : AL.Services.Lang.F("3. Обменяться с контрагентом «{0}»", _counterpartyName);
+    private bool DeletesInstead => IsOneWayTransfer && !DeferWrite && GiveSwitch is not { Collects: true }
+        && !CorrectionOperationId.HasValue && _counterpartyName.Length == 0;
+
+    public virtual string HeaderText => DeletesInstead ? "2. Удалить объекты" : CorrectionOperationId.HasValue ? "2. Исправить" : FinalCommit
+        ? AL.Services.Lang.T("4. Передать (в рамках обмена)")
+        : DeferWrite || GiveSwitch?.Chosen == GiveKind.Exchange
+        ? AL.Services.Lang.T("2. Передать (в рамках обмена)")
+        : IsOneWayTransfer
+        ? AL.Services.Lang.T("2. Передать")
+        : AL.Services.Lang.T("3. Обменяться");
 
 
     /// <summary>Глава помощи: передача (11) → «Передать», обмен (12) → «Обменять».</summary>
@@ -129,7 +139,9 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         // ⚠️ «ДАЛЬШЕ», А НЕ «ПЕРЕДАТЬ» (решение пользователя). При отложенной записи это окно
         // ничего не совершает — оно первое из двух, и надпись обязана говорить правду: за ним
         // идёт окно полученного, и только там обмен состоится.
-        => DeferWrite ? "Дальше"
+        => DeletesInstead ? "Удалить" : CorrectionOperationId.HasValue ? "Исправить" : GiveSwitch is { } give ? give.ButtonText
+            : FinalCommit ? "Выполнить"
+            : DeferWrite ? "Дальше"
             : IsOneWayTransfer ? "Передать"
             : "Обменяться";
 
@@ -147,7 +159,67 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// </summary>
     public bool DeferWrite { get; init; }
 
+    public string TemplateName { get; set; } = string.Empty;
+    internal TemplateSaving.Pending DeferredTemplate { get; set; } = TemplateSaving.Pending.None;
+
+    /// <summary>Итоговое окно обмена из «Добавить» (получение уже собрано).</summary>
+    public bool FinalCommit { get; init; }
+
+    /// <summary>
+    /// ОКНО ПЕРЕДАЧИ «УДАЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): кнопка-список «Передать», «Обменять», «Дать в долг» (и другие окна – «Выплатить
+    /// зарплату», «Потребить»). «Обменять», «Дать в долг» – окно только собирает отдаваемое (как <see cref="DeferWrite"/>).
+    /// </summary>
+    private GiveSwitch? _giveSwitch;
+    public GiveSwitch? GiveSwitch
+    {
+        get => _giveSwitch;
+        set
+        {
+            if (!SetProperty(ref _giveSwitch, value)) return;
+            OnPropertyChanged(nameof(HasGiveSwitch));
+            OnPropertyChanged(nameof(CommitText));
+            OnPropertyChanged(nameof(HeaderText));
+        }
+    }
+
+    /// <summary>Стрелка кнопки-списка «Удалить» видна.</summary>
+    public bool HasGiveSwitch => GiveSwitch is not null;
+    // Общая форма выбытия использует те же таблицы для передачи, зарплаты и потребления.
+    public string ShownHeaderText => HeaderText;
+    public string ShownOkText => CommitText;
+
+    public void ChooseGive(GiveKind kind)
+    {
+        if (GiveSwitch is not { } sw)
+        {
+            return;
+        }
+
+        if (sw.Choose(kind))
+        {
+            _shell.CloseModal(false);
+            return;
+        }
+
+        OnPropertyChanged(nameof(CommitText));
+        OnPropertyChanged(nameof(HeaderText));
+    }
+
+    /// <summary>
+    /// ПЕРЕДАЧА УЖЕ ОФОРМЛЕНА ПРЕДЫДУЩИМ ОКНОМ («Дать в долг» новой кнопки, 27.10.2026): её свойства – отсюда, внизу один ярлык – второе
+    /// действие (срок возврата), как в окне обмена.
+    /// </summary>
+    public ExchangeSideInput? PresetOwnSide { get; init; }
+    internal double PresetGivenWork { get; init; }
+    internal int? PresetGivenToolId { get; init; }
+
+    /// <summary>Таблица первого (единственного при <see cref="PresetOwnSide"/>) ярлыка действия.</summary>
+    public List<FieldEntry> FirstFields => PresetOwnSide is null ? Fields : CounterpartyFields;
+
     /// <summary>Что собрано окном при <see cref="DeferWrite"/> (null — не собрано).</summary>
+    public int RecipientId => _counterpartyId;
+    public string RecipientName => _counterpartyName;
+
     public IReadOnlyList<MergePartInput>? CollectedGiven { get; private set; }
 
     /// <summary>Свойства передающей стороны, собранные окном при <see cref="DeferWrite"/>.</summary>
@@ -172,16 +244,17 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// таблица свойств и так понятна.</summary>
     public bool ShowFieldsSectionHeader => false;
 
-    /// <summary>Показывать счётчик «Всего объектов». В передаче убран.</summary>
-    public bool ShowObjectCount => !IsOneWayTransfer;
-
     /// <summary>Ярлык «Было»: передаваемые объекты текущего субъекта.</summary>
     public ObservableCollection<MergePartRowViewModel> BeforeRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures).</summary>
+    public ShownMeasures Shown { get; } = new();
 
     /// <inheritdoc />
     public void RefreshWorkTime()
     {
         var show = AL.Services.UserSettings.Current.ShowWorkTime;
+        Labour.SetVisible(show);
         foreach (var row in BeforeRows)
         {
             row.ShowWorkRow(show);
@@ -209,6 +282,46 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// в базу не идёт (записывать нечего) — он существует ради единообразия окна.
     /// </summary>
     public List<FieldEntry> CounterpartyFields { get; } = new();
+
+    /// <summary>«Работа выполнена» – строка нижней таблицы стороны получения (см. Load).</summary>
+    public LabourField Labour { get; } = new();
+
+    /// <summary>Строка «Работа выполнена» поставлена.</summary>
+    public bool LabourShown => _labourHost is not null;
+
+    /// <summary>Таблица строки «Работа выполнена»: у чистой передачи – своя («Передача»), иначе – получения.</summary>
+    private List<FieldEntry>? _labourHost;
+
+    /// <summary>Чистая передача: получать нечего – Рв на передаваемое (решение пользователя, 04.10.2026).</summary>
+    public bool GivesOnly => (IsOneWayTransfer || DeferWrite) && _takenIds.Count == 0;
+
+    /// <summary>Рв передаваемого – для записи передачи (WriteActual, ExchangePlanned).</summary>
+    protected internal double GivenWork { get; private set; }
+
+    /// <summary>Прочитать «Работа выполнена» (строки нет – ноль); ошибка – на ярлык получения, сообщение.</summary>
+    protected bool TryReadLabour(out double work)
+    {
+        work = 0d;
+        if (!LabourShown)
+        {
+            return true;
+        }
+
+        if (Labour.TryRead(out work, out var error))
+        {
+            return true;
+        }
+
+        ShowActionOf(_labourHost ?? CounterpartyFields);
+        _dialog.ShowMessage(error ?? "Ошибочное значение трудового времени.");
+        return false;
+    }
+
+    /// <summary>
+    /// Вписанное Рв – на полученное сделкой: ОТКЛАДЫВАЕТСЯ ДО ЗАПИСИ и пишется в её транзакции (решение пользователя,
+    /// 08.10.2026: все записи действия – одной транзакцией; прежде – отдельно после сделки). Звать перед записью сделки.
+    /// </summary>
+    protected void StageReceivedWork(double work) => _repo.StageReceivedWork(_subjectId, work);
 
     // ==================== СВОЙСТВА ФАЗ — ПО УЧАСТНИКАМ ====================
     //
@@ -244,7 +357,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// «деньги за вещь» одно из действий называется «Оплата». Замена — только надпись ярлыка:
     /// набор полей, разбор и запись остаются теми же.
     /// </summary>
-    public string OwnFieldsHeader => _ownHeaderOverride ?? OwnFieldsBaseHeader;
+    public string OwnFieldsHeader => PresetOwnSide is null ? _ownHeaderOverride ?? OwnFieldsBaseHeader : CounterpartyFieldsHeader;
 
     public string CounterpartyFieldsHeader => _counterpartyHeaderOverride ?? CounterpartyFieldsBaseHeader;
 
@@ -269,7 +382,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// передача. Прежде внизу показывались ярлыки «Передача»/«Получение», и щелчок по «Получению»
     /// переводил верх на скрытый «Станет» — пустая область без подписи.
     /// </summary>
-    public bool ShowTakeTab => !IsOneWayTransfer && !DeferWrite;
+    public bool ShowTakeTab => !IsOneWayTransfer && !DeferWrite && PresetOwnSide is null;
 
     /// <summary>
     /// Числа стороны «Станет» не правятся. У «Одолжить» — потому что возвращают ровно то, что
@@ -285,14 +398,6 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// ЧЬИ свойства, и когда сторон две, выбор есть.
     /// </summary>
     public bool ShowActionTabs => ShowTakeTab;
-
-    /// <summary>
-    /// Заголовки ярлыков УЧАСТНИКОВ (под ярлыком действия): роль и имя. Роль впереди — под
-    /// ярлыком видно, ЧЬЯ это фаза, а не просто чьё имя.
-    /// </summary>
-    public string SubjectSideHeader => AL.Services.Lang.F("Субъект: {0}", _subjectName);
-
-    public string CounterpartySideHeader => AL.Services.Lang.F("Контрагент: {0}", _counterpartyName);
 
     /// <summary>Подписи ярлыков — стандартные «Было»/«Станет».</summary>
     public string BeforeHeader => "Было";
@@ -356,23 +461,6 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         }
     }
 
-    // ==================== ЯРЛЫК УЧАСТНИКА — ОДИН НА ОБА ДЕЙСТВИЯ ====================
-    //
-    // ВЫБРАН УЧАСТНИК, А НЕ НОМЕР ЯРЛЫКА. Ярлыки участников идут в РАЗНОМ ПОРЯДКЕ: в «Передаче»
-    // первым стои́т субъект (он отдаёт), в «Получении»/«Возврате» — контрагент (отдаёт он).
-    // Общий НОМЕР ярлыка связал бы «Субъекта» одного действия с «Контрагентом» другого: перейдя
-    // с «Передачи» на «Получение», пользователь оказывался бы у чужой фазы. Поэтому общим
-    // сделан УЧАСТНИК, а номер ярлыка у каждого действия свой (см. ниже).
-    //
-    // ПО УМОЛЧАНИЮ — СУБЪЕКТ (требование пользователя: «это же его база»). Прежде второе
-    // действие открывалось на «Контрагенте» — просто потому, что он там первый по счёту.
-
-    /// <summary>Ярлык участника — субъект (тот, чей учёт открыт).</summary>
-    public const int SideSubject = 0;
-
-    /// <summary>Ярлык участника — контрагент.</summary>
-    public const int SideCounterparty = 1;
-
     // ЧУЖОЙ ВЕДЁТ СЕБЯ КАК СВОЙ (решение пользователя): вещь уходит сразу, окно говорит
     // «Передать». Разница со своим прячется в записи: половина контрагента не пишется, потому
     // что его базы у нас нет (см. MirrorlessSkip). Согласование с чужим — документами, из окна
@@ -408,33 +496,6 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// </summary>
     public virtual bool ShowCounterpartySide => false;
 
-    private int _sideTab = SideSubject;
-
-    /// <summary>Номер ярлыка участника в «Передаче»: субъект там первый.</summary>
-    public int GiveSideIndex => _sideTab == SideCounterparty ? 1 : 0;
-
-    /// <summary>Номер ярлыка участника в «Получении»/«Возврате»: там первым стои́т контрагент,
-    /// поэтому номера обратные.</summary>
-    public int TakeSideIndex => _sideTab == SideCounterparty ? 0 : 1;
-
-    /// <summary>
-    /// Выбрать участника (оба действия переходят на его ярлык). Зовётся из окна при щелчке по
-    /// ярлыку участника – в любом из двух действий, с уже приведённым к участнику номером.
-    /// </summary>
-    public void SelectSide(int side)
-    {
-        // Ярлыка контрагента может не быть вовсе (одалживание чужому) — тогда участник один.
-        var value = side == SideCounterparty && ShowCounterpartySide ? SideCounterparty : SideSubject;
-        if (_sideTab == value)
-        {
-            return;
-        }
-
-        _sideTab = value;
-        OnPropertyChanged(nameof(GiveSideIndex));
-        OnPropertyChanged(nameof(TakeSideIndex));
-    }
-
     /// <summary>Строка, в ячейку которой нужно вернуть курсор после сообщения (или null).</summary>
     public MergePartRowViewModel? PendingFocusRow { get; private set; }
 
@@ -459,7 +520,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     // при нажатии кнопки.
 
     /// <summary>Показать сообщение и попросить курсор в неладное поле. Всегда false — для «return Fail(…)».</summary>
-    protected bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    protected bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     protected static FieldEntry? Field(List<FieldEntry> fields, string name)
@@ -472,7 +533,8 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// </summary>
     protected static FieldEntry? NumberField(MergePartRowViewModel row)
     {
-        var numeric = new[] { row.QtyField, row.MassField, row.SumField }
+        // По перечню измерителей (К, М, Н, О, Д, П; этап 3 «новых измерителей», 27.09.2026).
+        var numeric = Measures.All.Select(row.FieldOf)
             .Where(f => !f.IsReadOnly)
             .ToList();
 
@@ -561,6 +623,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
 
     /// <summary>Текущий объект ярлыка «Стало» в режиме формы.</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AfterFormFields))]
     private MergePartRowViewModel? _afterCurrent;
 
     /// <summary>
@@ -583,14 +646,20 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     {
         var names = new System.Collections.Generic.List<string>
         {
-            "Фт", "Составной", "Сложный", "Плановый", "Название", "Количество", "Масса", "Сумма"
+            "Фт", "Составной", "Сложный", "Плановый", "Название"
         };
+
+        // Числовые поля – показываемые измерители окна (этап 6 «новых измерителей», 02.10.2026):
+        // К, М, Н всегда, О, Д, П – по правилу показа; имена – как у полей строк (Номинал, не Сумма).
+        names.AddRange(Shown.All.Select(m => m.Field));
 
         if (AL.Services.UserSettings.Current.ShowWorkTime)
         {
-            names.Add(AL.Data.WorkTimeRule.Column);
+            names.Add(AL.Data.Labor.ConsumedShort);   // Пв и Ов вместо Труда (16.10.2026)
+            names.Add(AL.Data.Labor.SpentShort);
         }
 
+        names.Add("Контрагент");
         names.AddRange(CatalogPropertyColumns);
 
         return names
@@ -669,6 +738,12 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     [RelayCommand(CanExecute = nameof(CanGoForwardAfter))]
     private void LastAfter() => MoveAfter(AfterRows.Count - 1);
 
+
+    internal void RefreshRestoredRows()
+    {
+        MoveBefore(_beforeIndex);
+        MoveAfter(_afterIndex);
+    }
 
     /// <summary>
     /// Выбросить текущий объект из операции — корзина в панели навигации, та же, что в
@@ -764,7 +839,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Ошибка при считывании информации.\n{ex.Message}");
+            _dialog.ShowError($"Ошибка при считывании информации. {ex.Message}");
             return false;
         }
 
@@ -774,12 +849,14 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             return false;
         }
 
-        if (givenInfos.Concat(takenInfos).Any(o => !o.Available))
+        if (CorrectionOperationId is null && givenInfos.Concat(takenInfos).Any(o => !o.Available))
         {
             _dialog.ShowMessage("Один из объектов выбыл: операция с ним невозможна.");
             return false;
         }
 
+        // О, Д, П – по правилу показа: включены либо есть у объектов обеих сторон (MeasureDisplay).
+        Shown.Update(givenInfos.Concat(takenInfos).Select(i => i.Amounts));
         FillRows(BeforeRows, givenInfos);
 
         // «ОДОЛЖИТЬ»: СТОРОНА «СТАНЕТ» — ЭТО ВОЗВРАТ, и числа там не правятся. Объекты те же
@@ -901,6 +978,11 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         FillCommon(CounterpartyFields, SecondActionNumber != 0 ? SecondActionNumber : SideOp(gave: false),
             SecondActionComment.Length > 0 ? SecondActionComment : null);
 
+        // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 04.10.2026) – на стороне ПОЛУЧЕНИЯ: Рв относится на полученное
+        // (фактическое либо обязательство). У чистой передачи получать нечего – строки нет; у первого окна обмена с
+        // чужим без синхронизации (DeferWrite) полученное вписывается следующим окном – строка там.
+        // ЧИСТАЯ ПЕРЕДАЧА (решение пользователя, 04.10.2026) – строка в таблице «Передача», Рв – на передаваемое. Строка ставится ниже, после свойств фазы.
+
         // «Передача»: отдаёт субъект (расход), получает контрагент (приход). Умолчания приходной
         // фазы — от ЕГО операции (зеркальной): за контрагента здесь не пишут.
         FillPhase(GiveExpenseFields, isExpense: true, ownDefaults);
@@ -924,8 +1006,28 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         // TakeExpenseFields строятся по-прежнему (FillPhase кладёт в них значения из
         // «Умолчаний») и по-прежнему уходят в запись (см. ReadSide) — их просто не показывают
         // и не дают править.
+        if (IsOneWayTransfer || DeferWrite)
+        {
+            var party = new FieldEntry { Name = "Получатель", Value = _counterpartyName,
+                IsCounterpartyChoice = true,
+                Suggestions = ObjectCounterpartyField.Suggestions(_repo), FieldGroup = "phaseExpense" };
+            party.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(FieldEntry.Value)) return;
+                _counterpartyName = ObjectCounterpartyField.ReadName(party.Value);
+                UpdateReserveMark();
+                OnPropertyChanged(nameof(HeaderText));
+                OnPropertyChanged(nameof(CommitText));
+            };
+            GiveExpenseFields.Add(party);
+        }
         Fields.AddRange(GiveExpenseFields);
         CounterpartyFields.AddRange(TakeIncomeFields);
+
+        // «Работа выполнена» – ПОСЛЕДНЕЙ строкой, за свойствами операции и фазы (решение пользователя, 07.10.2026; прежде
+        // стояла перед ними).
+        _labourHost = GivesOnly ? Fields : CounterpartyFields;
+        Labour.AddTo(_labourHost, ownDefaults);
 
         // Базовые (подставленные) значения времени операции — для распознавания «пользователь
         // не правил» при выравнивании регистрации (см. ReadSide).
@@ -985,6 +1087,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         foreach (var row in BeforeRows)
         {
             row.Reserved = row.ReservedInBase || (planned && row.PlannedStatus == 0);
+            // «Было» показывает контрагента исходного объекта, а не будущего обязательства.
         }
     }
 
@@ -996,7 +1099,8 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         {
             MergePartRowViewModel row = null!;
             row = new MergePartRowViewModel(
-                info.Id, info.Name, info.Quantity, info.Mass, info.Sum,
+                // Величины по всем измерителям (К, М, Н, О, Д, П).
+                info.Id, info.Name, info.Amounts,
                 // Пересчитывать при правке нечего: стоимость отменена, цена считается при записи.
                 // А вот СЛЕДИТЬ за правкой нужно: в «Одолжить» сторона возврата повторяет взятую
                 // часть (см. OnRowNumbersChanged). Обмену и передаче отзываться не на что.
@@ -1013,7 +1117,11 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
                 // с «Контрагентом»).
                 workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime,
                 lockNumbers: lockNumbers, currencyNames: CurrencyNames, withPlanned: true);
-            row.SetFlags(info.Composite, info.Complex);
+            row.ValidNumber = _inputFeedback.Reset;
+                row.SetFlags(info.Composite, info.Complex);
+            row.CounterpartyField.Value = info.CounterpartyId == 0 ? string.Empty
+                : _repo.GetSubjectById(info.CounterpartyId)?.Name ?? string.Empty;
+            row.SourceLabor = info.Labor;   // Пв и Ов вместо Труда (16.10.2026)
             row.ForbidCutIfComposite();   // составной при изъятии части не режется
             // «Пл» — разряд объекта: тот же расчёт, что во всех списках (у планового объекта
             // «Дата создания» — это СРОК, и прошедший срок означает просрочку).
@@ -1026,8 +1134,8 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             // Обе стороны — существующие объекты (свои и контрагента): свойства из
             // справочника, только просмотр. Новых имён здесь не бывает, поэтому запись в
             // справочник не нужна.
-            row.SetCatalogProps(_catalog.BuildReadOnlyFields(info.Name));
-            target.Add(row);
+            row.SetCatalogProps(_catalog.BuildReadOnlyFields(info.Name, info.Id));
+            target.Add(Shown.Attach(row));
         }
     }
 
@@ -1060,10 +1168,9 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         _counterpartyHeaderOverride = null;
 
         // ДЕНЕЖНЫЙ ОБЪЕКТ — по тому же признаку, что и везде (см. SplitObjectsViewModel.IsMoneyInfo):
-        // есть номинал и нет ни количества, ни массы. Номинал сверяется с нулём на неравенство:
-        // у обязательства он отрицательный.
-        static bool IsMoney(MergeObjectInfo o)
-            => (o.Sum ?? 0m) != 0m && (o.Quantity ?? 0) == 0 && Math.Abs(o.Mass ?? 0d) < 1e-9;
+        // есть номинал и нет ни одного натурального показателя (количество, масса, объём, длина,
+        // площадь). Номинал сверяется с нулём на неравенство: у обязательства он отрицательный.
+        static bool IsMoney(MergeObjectInfo o) => ObjectNumericRule.IsMoneyAmounts(o.Amounts);
 
         _dealNumber = _operationNumber;
 
@@ -1094,9 +1201,6 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     // ==================== Неверный ввод в таблицах объектов ====================
 
     private bool _hasInvalid;
-
-    /// <summary>Есть неисправленный неверный ввод — «ОК» и переход по ярлыкам блокируются.</summary>
-    public bool HasInvalid => _hasInvalid;
 
     /// <summary>
     /// Идёт фиксация правок перед сохранением. Включается в окне на PreviewMouseLeftButtonDown
@@ -1129,15 +1233,14 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             var m = _saveMessage;
             _saveMessage = null;
             _hasInvalid = false;
-            _dialog.ShowMessage(m);
+            _inputFeedback.Show(_dialog, PendingFocusField!, m);
         }
 
         return had;
     }
 
     /// <summary>
-    /// Откат значения и сообщение откладываются на очередь диспетчера, чтобы не менять
-    /// источник во время фиксации правки ячейки. Ярлык и ячейка запоминаются: окно
+    /// Указание на ошибку откладывается до фиксации правки ячейки. Ярлык и ячейка запоминаются: окно
     /// пересоздаётся при показе сообщения, и новое представление вернёт по ним курсор.
     /// При сохранении значение НЕ откатывается (иначе ввод пользователя затирался бы): поле
     /// помечается ошибочным, сообщение покажет <see cref="FinishSaveCommit"/>, курсор —
@@ -1145,37 +1248,17 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     /// </summary>
     private void ShowRowInvalid(MergePartRowViewModel row, FieldEntry field, Action revert, string message)
     {
-        if (_hasInvalid)
-        {
-            return;
-        }
-
+        if (_hasInvalid) return;
         _hasInvalid = true;
-        field.Invalid = true;
-
-        var tab = AfterRows.Contains(row) ? 1 : 0;
-        ActiveTab = tab;
+        _inputFeedback.Begin(field, message);
+        ActiveTab = AfterRows.Contains(row) ? 1 : 0;
         PendingFocusRow = row;
         PendingFocusField = field;
-
-        if (_saveCommitting)
-        {
-            _saveMessage ??= message;
-            return;
-        }
-
+        if (_saveCommitting) { _saveMessage ??= message; return; }
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
         {
-            try
-            {
-                revert();
-                ActiveTab = tab;
-                _dialog.ShowMessage(message);
-            }
-            finally
-            {
-                _hasInvalid = false;
-            }
+            try { _inputFeedback.Show(_dialog, field, message); }
+            finally { _hasInvalid = false; }
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
@@ -1239,6 +1322,13 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             regDate = opTime;
         }
 
+        var sourceIds = ReferenceEquals(fields, Fields) ? _givenIds : _takenIds;
+        if (!OperationTimeRule.ValidateRegistration(_repo, sourceIds, regDate, _dialog, Field(fields, FRegTime)))
+        {
+            ShowActionOf(fields);
+            return false;
+        }
+
         if (regDate > now)
         {
             _dialog.ShowMessage(
@@ -1264,7 +1354,21 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
 
     public virtual bool TryCommit()
     {
+        if (!_inputFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, Fields, CounterpartyFields,
+                BeforeRows.SelectMany(row => row.FormFields), AfterRows.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         ClearInvalidMarks();
+        if ((IsOneWayTransfer || DeferWrite) && !DeletesInstead)
+        {
+            var party = _repo.FindId("Справочник субъектов", "Имя", _counterpartyName);
+            if (party is null or DBNull || Convert.ToInt32(party) == _subjectId)
+            {
+                _dialog.ShowMessage("Выберите получателя, отличного от текущего субъекта.");
+                return false;
+            }
+            _counterpartyId = Convert.ToInt32(party);
+        }
 
         var now = AppClock.Now;
         now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
@@ -1283,6 +1387,15 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             return false;
         }
 
+        if (!TryReadLabour(out var addedWork))
+        {
+            return false;
+        }
+
+        // Чистая передача – Рв на передаваемое (в запись передачи), иначе – на полученное (после записи).
+        GivenWork = GivesOnly ? addedWork : 0d;
+        var receivedWork = GivesOnly ? 0d : addedWork;
+
         // Название, если его правили, не должно оказаться пустым.
         foreach (var r in BeforeRows.Concat(AfterRows))
         {
@@ -1294,13 +1407,24 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             }
         }
 
-        var given = BeforeRows
-            .Select(r => new MergePartInput(r.ObjectId, r.IsWhole, r.TakenQty, r.TakenMass, r.TakenSum, r.NewName))
-            .ToList();
+        // Части — по величинам всех измерителей (К, М, Н, О, Д, П).
+        var given = BeforeRows.Select(TransferPart).ToList();
 
         var taken = AfterRows
-            .Select(r => new MergePartInput(r.ObjectId, r.IsWhole, r.TakenQty, r.TakenMass, r.TakenSum, r.NewName))
+            .Select(r => MergePartInput.Of(r.ObjectId, r.IsWhole, r.Taken, r.NewName))
             .ToList();
+
+        if (!Labour.ToolChanged && !DeferWrite && CorrectionOperationId is int original && TransferInputsUnchanged(giveSide, addedWork, given))
+        {
+            var fields = Fields.Concat(GiveExpenseFields).Concat(GiveIncomeFields);
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original, giveSide.Comment ?? string.Empty, fields,
+                group => group switch
+                {
+                    "phaseExpense" => giveSide.ExpensePhaseValues,
+                    "phaseIncome" => giveSide.IncomePhaseValues,
+                    _ => giveSide.OperationValues
+                }, _subjectId);
+        }
 
         // ПЛАНОВАЯ Передача/Обмен (будущая дата: время операции больше регистрации хотя бы у
         // одной стороны) идёт ОТДЕЛЬНЫМ путём — ПАРЫ плановых объектов (−/+) у двух субъектов,
@@ -1319,8 +1443,13 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
 
         // ⚠️ СОБРАЛИ — И ХВАТИТ (см. DeferWrite). Пишет за нас тот, кто окно открыл: у обмена
         // без синхронизации следом идёт окно полученного, и обе половины ложатся разом.
-        if (DeferWrite)
+        if (DeferWrite || GiveSwitch is { Collects: true })
         {
+            if (GiveSwitch is { } switcher)
+            {
+                switcher.TemplateName = TemplateName;
+            }
+
             CollectedGiven = given;
             CollectedGiveSide = giveSide;
             return true;
@@ -1328,10 +1457,17 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
 
         try
         {
+            if (DeletesInstead)
+            {
+                _repo.DeleteObjectParts(given, giveSide.RegistrationDate, giveSide.OperationTime,
+                    giveSide.Comment, giveSide.ExpensePhaseValues, giveSide.OperationValues, addedWork);
+                return true;
+            }
+            StageReceivedWork(receivedWork);   // пишется в транзакции сделки (08.10.2026)
             if (planned)
             {
                 _repo.ExchangePlanned(_subjectId, _counterpartyId, given, taken, giveSide, takeSide,
-                    _operationNumber, UserSettings.Current.MainCurrency);
+                    _operationNumber, UserSettings.Current.MainCurrency, GivenWork, CorrectionOperationId);
             }
             else
             {
@@ -1340,10 +1476,23 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
 
             return true;
         }
+        catch (AL.Data.NoReserveForWorkException ex)
+        {
+            // Плановая передача без зарезервированного объекта – ничего не записано (решение пользователя, 04.10.2026).
+            ShowActionOf(_labourHost ?? Fields);
+            Labour.Field.Invalid = true;
+            _dialog.ShowMessage(ex.Message);
+            return false;
+        }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось выполнить операцию.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось выполнить операцию. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
     }
 
@@ -1367,7 +1516,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
     protected virtual int WriteActual(IReadOnlyList<MergePartInput> given, IReadOnlyList<MergePartInput> taken,
         ExchangeSideInput giveSide, ExchangeSideInput takeSide)
         => _repo.ExchangeObjects(_subjectId, _counterpartyId, given, taken, giveSide, takeSide,
-            DealNumber, UserSettings.Current.MainCurrency);
+            DealNumber, UserSettings.Current.MainCurrency, GivenWork, CorrectionOperationId);
 
     /// <summary>
     /// ДЕЙСТВИЕ, которое записывается блоком: «Передать» (11), «Обменять» (12), «Дать в долг»

@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -74,20 +71,13 @@ public sealed record BalanceReportParams(
     /// </summary>
     bool HideZeroValues = false,
     /// <summary>
-    /// ПОКАЗЫВАТЬ ЛИ ПУСТОЕ ЗНАЧЕНИЕ ПОДПИСЬЮ «(н/з)». Снят — пустое значение выводится
-    /// пустотой: подпись стои́т в каждой строке развёрнутого отчёта и в шапке перекрёстного,
-    /// и, когда пустых значений много, отчёт из неё одной и состоит. Поставлен по умолчанию:
-    /// пустая клетка сама по себе не говорит, ЧЕМ она пуста — значения нет или строки нет.
-    /// </summary>
-    bool ShowUnset = true,
-    /// <summary>
     /// На какой момент брать цену: false — на ТЕКУЩИЙ момент Системы («Параметры системы»),
     /// true — на КОНЕЦ ПЕРИОДА отчёта. Цена берётся из «Архива цен» — последняя запись не позже
     /// этого момента.
     /// </summary>
     bool PriceAtPeriodEnd = false,
     // Коэффициенты перевода для «Количества» и «Массы»: false — современные, true — на конец
-    // периода отчёта (см. PriceCatalog: «К→М» даёт массу, «М→К» — количество).
+    // периода отчёта (см. Factor: значение – от собственного измерителя названия).
     bool UseFactors = false,
     bool FactorAtPeriodEnd = false,
     // ===== Иконочные фильтры настройки отчёта (как на панели операций) =====
@@ -105,7 +95,7 @@ public sealed record BalanceReportParams(
     int? FilterObjectType = null,
     /// <summary>Отбор «Рз» (резервирование): null — не отбирать, false — свободные,
     /// true — зарезервированные (решение пользователя, 12.09.2026).</summary>
-    bool? FilterReserve = null,
+    int? FilterReserve = null,
     /// <summary>Отбор по количеству: null — не отбирать; «&lt;=1» / «&gt;1».</summary>
     string? FilterQuantity = null,
     /// <summary>Считать БЕЗ просроченных плановых объектов: плановый объект, чья плановая дата
@@ -118,10 +108,9 @@ public sealed record BalanceReportParams(
     /// даже если срок его ещё не подошёл.
     /// </summary>
     bool PlannedByArrival = false,
-    /// <summary>Развернуть отчётную иерархию в строки: показать ВСЕ уровни сразу отступным
-    /// списком (родитель, ниже — его дети с отступом), а не листать по одному уровню. Это только
-    /// форма показа — вычисления остатков/оборотов те же.</summary>
-    bool ExpandRows = false,
+    /// <summary>Дерево строк раскрыто целиком с самого начала – ПО УМОЛЧАНИЮ (решение пользователя, 21.10.2026; с 15.10.2026 отчёт
+    /// открывался свёрнутым до верхнего уровня). false – свёрнуто (так зовут только тесты).</summary>
+    bool TreeAllExpanded = true,
     /// <summary>Свойства, ВЫНЕСЕННЫЕ В ЗАГОЛОВОК (перекрёстный отчёт): их значения становятся
     /// столбцами (вложенно, до двух уровней), а строки — обычная иерархия. Пусто — обычный отчёт.</summary>
     IReadOnlyList<CharacteristicKey>? ColumnHierarchy = null,
@@ -162,11 +151,91 @@ public sealed record BalanceReportParams(
     /// ОТЧЁТНОГО ПЕРИОДА по его конец: январь – за январь, февраль – за январь и февраль. Касается
     /// только оборотов; без промежутков ни на что не влияет.
     /// </summary>
-    bool TurnoverCumulative = false);
+    bool TurnoverCumulative = false,
+    /// <summary>
+    /// ЧИСЛОВОЕ ПОЛЕ «ИЗНОС» (решение пользователя, 01.10.2026): только у фактических объектов,
+    /// зарезервированных НЕОБЯЗАТЕЛЬСТВОМ (будущее «Удалить»), и только в остатках. Износ на момент
+    /// остатка = P1 / (P1 + P2): P1 – от поступления партии до момента остатка, P2 – от него до срока
+    /// необязательства (предполагаемого выбытия). См. WearRule.
+    /// </summary>
+    bool UseWear = false,
+    /// <summary>
+    /// СТОИМОСТЬ С УЧЁТОМ ИЗНОСА (решение пользователя, 01.10.2026): стоимость объекта (сперва с трудом,
+    /// если отмечено) уменьшается на его износ – см. WearRule. Только вместе с <see cref="UseCost"/>.
+    /// </summary>
+    bool UseCostWear = false,
+    /// <summary>
+    /// ЧИСЛОВЫЕ ПОЛЯ «ОБЪЁМ», «ДЛИНА», «ПЛОЩАДЬ» (этап 6 «новых измерителей», 02.10.2026): как «Масса» –
+    /// сумма по остаткам и оборотам; пустое у объекта заполняется переводом по прямому коэффициенту.
+    /// </summary>
+    bool UseVolume = false,
+    bool UseLength = false,
+    bool UseArea = false,
+    /// <summary>
+    /// ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ (решение пользователя, 05.10.2026; тест 155): числовые поля объектов
+    /// (категория-путь и имя поля, см. NumericField). Значение у объекта – значение поля у его названия
+    /// (текущее, без истории) × собственная величина объекта; столбцы ведут себя как «Масса». null – нет.
+    /// </summary>
+    IReadOnlyList<CharacteristicKey>? UserMeasures = null,
+    /// <summary>
+    /// ЕДИНИЦЫ ОТЧЁТА (решение пользователя, 06.10.2026): код измерителя → единица, в которой показывать его столбец
+    /// (величины в базе – в основной единице, показ делится на соотношение). null либо нет измерителя – основная.
+    /// </summary>
+    IReadOnlyDictionary<int, AL.Data.MeasureUnit>? Units = null,
+    /// <summary>
+    /// ЕДИНИЦЫ ПОЛЬЗОВАТЕЛЬСКИХ ИЗМЕРИТЕЛЕЙ (решение пользователя, 09.10.2026): по номеру в <see cref="UserMeasures"/>; null либо
+    /// нет номера – основная (имя поля).
+    /// </summary>
+    IReadOnlyList<AL.Data.MeasureUnit?>? UserUnits = null,
+    /// <summary>
+    /// «ПРИБЫЛЬ/УБЫТОК» (решение пользователя, 11.10.2026): прирост Труда за промежуток – Труд на конец минус Труд на начало;
+    /// характеризует обороты, в остатках – крестик. Во времени.
+    /// </summary>
+    bool UseProfit = false,
+    /// <summary>Единица времени «Прибыли/Убытка» (null – основная, часы).</summary>
+    AL.Data.MeasureUnit? ProfitUnit = null,
+    /// <summary>
+    /// «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» (решение пользователя, 12.10.2026): одно название – один объект, независимо от прочего
+    /// (куч, количества, плана, резерва, знака). Остатки – число названий в наличии, обороты – прирост.
+    /// </summary>
+    bool UseNameCount = false,
+    /// <summary>
+    /// «НЕ ПОКАЗЫВАТЬ ВЕТВИ С ПУСТЫМ ЗНАЧЕНИЕМ» (решение пользователя, 12.10.2026; Shift+Пробел): строка со значением «(н/з)» на
+    /// любом уровне иерархии прячется ВМЕСТЕ СО ВСЕМ, ЧТО НИЖЕ. Итоги строк выше прежние – прячется только показ. У склейки
+    /// уровней ветвь пуста, когда пусты все её поля. Не путать с <see cref="HideEmpty"/>: та прячет пустую строку, лишь если и
+    /// ниже одни н/з.
+    /// </summary>
+    bool HideEmptyBranches = false,
+    /// <summary>Числовые поля «Потребленное время» (Пв) и «Отработанное время» (Ов) – накопители Труда (решение пользователя,
+    /// 14.10.2026): складываются по остаткам и оборотам, в единице времени Труда.</summary>
+    bool UseConsumed = false,
+    bool UseSpent = false,
+    /// <summary>Единицы Ов и Пв – свои списки единиц времени (14.10.2026); null – текущая.</summary>
+    AL.Data.MeasureUnit? SpentUnit = null,
+    AL.Data.MeasureUnit? ConsumedUnit = null,
+    /// <summary>Пресет периода настройки («Текущий год», «По умолчанию»…; null либо «Произвольный» – даты) – для строки состояния
+    /// отчёта (19.10.2026).</summary>
+    string? PeriodPreset = null)
+{
+    /// <summary>Показывается ли поле измерителя.</summary>
+    public bool Uses(AL.Data.Measure m) => m.Code switch
+    {
+        0 => UseQty,
+        1 => UseMass,
+        2 => UseSum,
+        3 => UseVolume,
+        4 => UseLength,
+        _ => UseArea
+    };
+}
 
 /// <summary>Столбец таблицы отчёта: ключ данных и двухстрочная шапка группы + поле.</summary>
 public sealed record ReportColumn(string Key, string GroupLine1, string GroupLine2, string FieldCaption, bool RightAlign,
-    string ComboLine = "");
+    string ComboLine = "", string UnitLine = "")
+{
+    /// <summary>Поле одной строкой (выгрузка, форма): «Масса (тонна)».</summary>
+    public string FieldWithUnit(string field) => UnitLine.Length == 0 ? field : $"{field} ({UnitLine})";
+}
 
 /// <summary>
 /// Столбец ЗНАЧЕНИЙ в режиме «Форма»: ключ данных и подпись — значение строки отчёта
@@ -197,7 +266,7 @@ public sealed record ReportPathItem(string Name, string Value, int Level, bool I
 /// Группировка — по текущему свойству иерархии; провал добавляет критерий [Свойства] = [значение].
 /// У свойств-фаз остатка нет (в их строках — крестик): фаза характеризует только оборот.
 /// </summary>
-public sealed partial class BalanceReportViewModel : ObservableObject, IExportableView
+public sealed partial class BalanceReportViewModel : ObservableObject, IExportableView, AL.Views.IRowTree
 {
     private readonly IReferenceRepository _repo;
     private readonly IShellHost _shell;
@@ -213,7 +282,6 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// <summary>Движения (приход/расход) до конечной даты — источник для группировок.</summary>
     private readonly DataTable _source;
 
-    private readonly List<(string Name, string Value)> _drill = new();
     private readonly DataTable _display = new();
 
     /// <summary>Все строки текущего уровня (без учёта строки поиска).</summary>
@@ -265,21 +333,30 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// столбцов. Пересчитываются в Rebuild.</summary>
     private List<string[]> _combos = new();
 
-    /// <summary>Притушить неактивные элементы навигатора (счётчик уровней, строку пути) в
-    /// развёрнутом режиме: проваливания и пути там нет.</summary>
-    public double NavDim => _p.ExpandRows ? 0.4 : 1.0;
+    /// <summary>Сообщение, когда построение отчёта прервано клавишей Escape («Трассировка»).</summary>
+    public const string EscapeCancelledMessage = EscapeCancel.Message;
 
     public BalanceReportViewModel(IReferenceRepository repo, IShellHost shell, IDialogService dialog,
         BalanceReportParams p,
-        IReadOnlyList<(string Name, string Value)>? initialDrill = null,
         string? initialSearch = null,
-        string? reportName = null)
+        string? reportName = null, bool rememberView = true)
     {
+        using var build = ReportBuild.Scope();
+        ReportBuild.Check();
         _repo = repo;
         _shell = shell;
         _dialog = dialog;
+        _rememberView = rememberView;
+        // Прежнее значение «Рз» «Зарезервировано» (сохранённые отчёты) – это теперь оба вида резерва.
+        p = p with
+        {
+            // Критерий по группе («Отправитель = Чужие», 18.10.2026) – имена её субъектов (AL.Data.GroupFilter).
+            Hierarchy = p.Hierarchy.Select(ReserveAnyKind).Select(k => AL.Data.GroupFilter.Expand(repo, k)).ToList(),
+            ColumnHierarchy = p.ColumnHierarchy?.Select(ReserveAnyKind).Select(k => AL.Data.GroupFilter.Expand(repo, k)).ToList()
+        };
         _p = p;
         _reportName = reportName ?? string.Empty;
+        Chart.RememberAs(ReportViewMemory.Key(ReportViewMemory.BalanceChartKind, _reportName));
         // Мир и прочие иконочные отборы — из фильтров настройки отчёта (мир «Плановый»
         // заменил прежний параметр системы). Пусто в «Плановый» — оба мира.
         // Характеристики движений нужны и по СТРОКАМ (иерархия), и по СТОЛБЦАМ (вынесенные в
@@ -304,9 +381,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var blockNo = 0;
         foreach (var h in p.Hierarchy)
         {
+            AL.Services.ReportBuild.Check();
             var size = 1 + (h.Attached?.Count ?? 0);
             for (var k = 0; k < size; k++)
             {
+                AL.Services.ReportBuild.Check();
                 _blockStart[levelAt + k] = levelAt;
                 _blockLast[levelAt + k] = levelAt + size - 1;
                 _blockNo[levelAt + k] = blockNo;
@@ -321,88 +400,69 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         var allChars = _levels.Concat(_columnLines).ToList();
 
-        _source = repo.GetBalanceData(p.SubjectIds, p.To, allChars,
-            p.FilterPlanned, p.FilterComposite, p.FilterComplex, p.FilterObjectType, p.FilterQuantity,
-            // Резервирование выключено – отбор «Рз» не применяется, даже сохранённый в отчёте
-            // (решение пользователя, 17.09.2026).
-            CurrentObjectsViewModel.ReserveEnabled ? p.FilterReserve : null,
-            // «Без просроченных»: порог — ТЕКУЩИЙ момент (не дата отчёта). Плановые объекты с
-            // плановой датой раньше него в подсчёт не идут.
-            p.ExcludeOverdue ? AppClock.Now : (DateTime?)null,
-            // Цена для «Стоимости»: на текущий момент Системы либо на конец периода отчёта —
-            // как выбрано в настройке. «Стоимость» выключена — момент не передаём вовсе, и
-            // цены не читаются (лишние запросы к базе).
-            //
-            // ВАЛЮТА ОТЧЁТА: выбранная в настройке, иначе основная из «Параметров системы».
-            // Объекты в ней идут по номиналу; для прочих цена (она в основной валюте)
-            // делится на цену валюты отчёта p.ReportCurrencyPrice.
-            string.IsNullOrWhiteSpace(p.ReportCurrency)
-                ? UserSettings.Current.MainCurrency
-                : p.ReportCurrency,
-            p.UseCost ? (p.PriceAtPeriodEnd ? p.To : AppClock.Now) : (DateTime?)null,
-            p.UseRegistrationMoment,
-            p.ReportCurrencyPrice,
-            // Основная валюта — отдельно от валюты отчёта: её деньги идут по номиналу,
-            // делённому на цену валюты отчёта (пока валюта основная, своя цена ей не нужна).
-            UserSettings.Current.MainCurrency,
-            // ЦЕНА ТРУДА — только когда её попросили учесть в стоимости И стоимость вообще
-            // показывается: иначе прибавлять не к чему.
-            p.UseCost && p.UseWorkCost ? UserSettings.Current.WorkTimePrice : null,
-            // КОЭФФИЦИЕНТЫ ПЕРЕВОДА — только когда показывается то, что ими считают:
-            // «Количество» или «Масса». Момент свой (см. FactorAtPeriodEnd); не показываются
-            // оба — не читаем и коэффициентов, это лишние запросы к базе.
-            p.UseFactors && (p.UseQty || p.UseMass)
-                ? (p.FactorAtPeriodEnd ? p.To : AppClock.Now)
-                : (DateTime?)null,
-            // «Считать плановые по моменту операции»: порог — ТЕКУЩИЙ момент. Плановый объект,
-            // чей момент операции (срок) позже него, в отчёт не идёт: он ещё и не обещан к
-            // этому дню (решение пользователя, 10.09.2026).
-            p.PlannedByArrival ? AppClock.Now : (DateTime?)null);
-
-        // Восстановление пути (провала) при открытии сохранённого отчёта.
-        if (initialDrill is not null)
+        // ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ (решение пользователя, 05.10.2026): значение числового поля у
+        // названия приходит обычным столбцом свойства – тем же разбором зависимых справочников.
+        _userMeasures = (p.UserMeasures ?? (IReadOnlyList<CharacteristicKey>)Array.Empty<CharacteristicKey>())
+            .Select(k => new CharacteristicKey(k.Category, k.Name)).ToList();
+        foreach (var um in _userMeasures)
         {
-            _drill.AddRange(initialDrill);
-
-            // СОХРАНЁННЫЙ ПУТЬ СВЕРЯЕМ С ИЕРАРХИЕЙ. Звенья пути подписаны именами уровней; если
-            // иерархию с тех пор правили (свойство убрали, переставили, склеили или расклеили),
-            // звено пришлось бы на ЧУЖОЙ уровень — и отчёт молча открылся бы пустым, отобранный
-            // по значению не того свойства. Держим путь до первого расхождения.
-            var kept = 0;
-            while (kept < _drill.Count && kept < _levels.Count
-                   && string.Equals(_drill[kept].Name, DisplayName(_levels[kept]),
-                       System.StringComparison.Ordinal))
+            AL.Services.ReportBuild.Check();
+            var key = CharacteristicKey.ColumnKey(um.Category, um.Name);
+            if (!allChars.Any(c => CharacteristicKey.ColumnKey(c.Category, c.Name) == key))
             {
-                kept++;
-            }
-
-            while (_drill.Count > kept)
-            {
-                _drill.RemoveAt(_drill.Count - 1);
-            }
-
-            // ПРОВАЛ НЕ ГЛУБЖЕ САМОЙ ИЕРАРХИИ. Иерархию сохранённого отчёта могли с тех пор
-            // укоротить, а путь остался прежним: провалившись «ниже последнего уровня», отчёт
-            // открывался пустым — показывать на такой глубине нечего, а сообщения об этом нет.
-            while (_drill.Count > 0 && _drill.Count >= _levels.Count)
-            {
-                _drill.RemoveAt(_drill.Count - 1);
-            }
-
-            // ПРОВАЛ НЕ ОСТАНАВЛИВАЕТСЯ ПОСРЕДИ СКЛЕЙКИ: её уровни показываются одной строкой, и
-            // провалиться в половину блока нельзя.
-            while (_drill.Count > 0 && _drill.Count < _levels.Count
-                   && BlockStart(_drill.Count) != _drill.Count)
-            {
-                _drill.RemoveAt(_drill.Count - 1);
+                allChars.Add(um);
             }
         }
 
+        _source = repo.GetBalanceData(p.SubjectIds, p.To, allChars,
+                p.FilterPlanned, p.FilterComposite, p.FilterComplex, p.FilterObjectType, p.FilterQuantity,
+                // Резервирование выключено – отбор «Рз» не применяется, даже сохранённый в отчёте
+                // (решение пользователя, 17.09.2026).
+                CurrentObjectsViewModel.ReserveEnabled ? p.FilterReserve : null,
+                // «Без просроченных»: порог — ТЕКУЩИЙ момент (не дата отчёта). Плановые объекты с
+                // плановой датой раньше него в подсчёт не идут.
+                p.ExcludeOverdue ? AppClock.Now : (DateTime?)null,
+                // Цена для «Стоимости»: на текущий момент Системы либо на конец периода отчёта —
+                // как выбрано в настройке. «Стоимость» выключена — момент не передаём вовсе, и
+                // цены не читаются (лишние запросы к базе).
+                //
+                // ВАЛЮТА ОТЧЁТА: выбранная в настройке, иначе основная из «Параметров системы».
+                // Объекты в ней идут по номиналу; для прочих цена (она в основной валюте)
+                // делится на цену валюты отчёта p.ReportCurrencyPrice.
+                string.IsNullOrWhiteSpace(p.ReportCurrency)
+                    ? UserSettings.Current.MainCurrency
+                    : p.ReportCurrency,
+                p.UseCost ? (p.PriceAtPeriodEnd ? p.To : AppClock.Now) : (DateTime?)null,
+                p.UseRegistrationMoment,
+                p.ReportCurrencyPrice,
+                // Основная валюта — отдельно от валюты отчёта: её деньги идут по номиналу,
+                // делённому на цену валюты отчёта (пока валюта основная, своя цена ей не нужна).
+                UserSettings.Current.MainCurrency,
+                // ЦЕНЫ ТРУДА НЕТ (решение пользователя, 10.10.2026): «Стоимость с учётом рабочего времени» снята – средняя цена часа
+                // была профанацией.
+                null,
+                // КОЭФФИЦИЕНТЫ ПЕРЕВОДА — только когда показывается то, что ими считают:
+                // неденежный измеритель (К, М, О, Д, П). Момент свой (см. FactorAtPeriodEnd); не показываются
+                // оба — не читаем и коэффициентов, это лишние запросы к базе.
+                p.UseFactors && AL.Data.Measures.All.Any(m => !m.IsMoney && p.Uses(m))
+                    ? (p.FactorAtPeriodEnd ? p.To : AppClock.Now)
+                    : (DateTime?)null,
+                // «Считать плановые по моменту операции»: порог — ТЕКУЩИЙ момент. Плановый объект,
+                // чей момент операции (срок) позже него, в отчёт не идёт: он ещё и не обещан к
+                // этому дню (решение пользователя, 10.09.2026).
+                p.PlannedByArrival ? AppClock.Now : (DateTime?)null,
+                wear: p.UseWear || (p.UseCost && p.UseCostWear),
+                // Числа пользовательских измерителей у объектов (09.10.2026) – столбцами «__um0», «__um1»…
+                userMeasureKeys: _userMeasures.Select(k => repo.UserMeasureKeyOf(k)).ToList());
+
+        ReportBuild.Check();
         Rebuild();
+        ReportBuild.Check();
 
         // Первая сборка позади: дальше окно уже на экране, и о превышении числа столбцов
         // сообщает сам отчёт (см. Rebuild). При первой сборке сообщение показывает тот, кто
         // открывает окно, — окна ещё нет.
+        if (_rememberView) IsFormMode = UserSettings.Current.GetViewMode(ReportViewMemory.Key(ReportViewMemory.BalanceMode, _reportName), 0) == 1;
         _shown = true;
 
         // Строку поиска ставим после построения — она отфильтрует уже готовые строки.
@@ -415,11 +475,9 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// <summary>Окно отчёта уже показано (первая сборка позади) — см. Rebuild.</summary>
     private bool _shown;
 
-    /// <summary>Текущий путь провала (сырые значения) — для сохранения отчёта.</summary>
-    public IReadOnlyList<(string Name, string Value)> DrillPath => _drill;
-
     /// <summary>Имя пользовательского отчёта (пусто — не сохранён).</summary>
     private readonly string _reportName;
+    private readonly bool _rememberView;
 
     /// <summary>
     /// НОМЕР — ПОРЯДКОВЫЙ НОМЕР ОКНА В ЦЕПОЧКЕ, а не номер пункта меню: «1. Общие параметры» →
@@ -432,11 +490,18 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// валюту могут нести несколько объектов с разными ценами, и «в долларах» не сказало бы,
     /// по какому именно доллару пересчитано.
     /// </summary>
-    public string HeaderText => AL.Services.Lang.F("3. Остатки и обороты ({0})",
+    public string HeaderText => AL.Services.Lang.F("4. Остатки и обороты ({0})",
             string.IsNullOrWhiteSpace(_reportName) ? AL.Services.Lang.T("без имени") : _reportName)
         + (_p.UseCost && !string.IsNullOrWhiteSpace(_p.ReportStandard)
             ? ": " + _p.ReportStandard!.Trim()
             : string.Empty);
+
+    /// <summary>
+    /// СТРОКА СОСТОЯНИЯ ОТЧЁТА – ПЕРИОД И ОТБОРЫ (решения пользователя, 19.10.2026): пресет – «Период = "Текущий год"»; «По умолчанию» –
+    /// «← 11-01-2023 12:37» (до текущего момента); произвольный – «10-12-2020 00:00 – 11-01-2023 12:37»; затем заданные отборы
+    /// («Сч = "составной"»), не заданные не пишутся.
+    /// </summary>
+    public string StatusText => BalanceReportStatus.Of(_p);
 
     // ==================== Поиск / сохранение ====================
 
@@ -506,6 +571,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var cols = new List<System.Data.DataColumn>();
         foreach (System.Data.DataColumn c in _display.Columns)
         {
+            AL.Services.ReportBuild.Check();
             if (c.ColumnName.Contains("__", System.StringComparison.Ordinal))
             {
                 continue;
@@ -517,9 +583,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var hit = new bool[_display.Rows.Count];
         for (var i = 0; i < _display.Rows.Count; i++)
         {
+            AL.Services.ReportBuild.Check();
             var row = _display.Rows[i];
             foreach (var c in cols)
             {
+                AL.Services.ReportBuild.Check();
                 if (row[c] is string cell && cell.Length > 0
                     && cell.IndexOf(text, System.StringComparison.CurrentCultureIgnoreCase) >= 0)
                 {
@@ -533,6 +601,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // подсветка). В обычном режиме отступов нет, и этот проход ничего не меняет.
         for (var i = 0; i < hit.Length && i < _rowIndent.Count; i++)
         {
+            AL.Services.ReportBuild.Check();
             if (!hit[i])
             {
                 continue;
@@ -541,6 +610,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             var depth = _rowIndent[i];
             for (var j = i - 1; j >= 0 && depth > 0; j--)
             {
+                AL.Services.ReportBuild.Check();
                 if (_rowIndent[j] < depth)
                 {
                     hit[j] = true;
@@ -551,6 +621,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         for (var i = 0; i < _display.Rows.Count; i++)
         {
+            AL.Services.ReportBuild.Check();
             _display.Rows[i][MatchColumn] = hit[i] ? 1 : 0;
         }
     }
@@ -566,7 +637,10 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var v = (SearchText ?? string.Empty).Trim();
         if (v.Length == 0)
         {
-            _display.DefaultView.RowFilter = string.Empty;
+            // Без поиска – только строки под раскрытыми ветвями; поиск находит и в свёрнутых.
+            _display.DefaultView.RowFilter = _display.Columns.Contains(TreeHiddenColumn)
+                ? $"[{TreeHiddenColumn}] = 0"
+                : string.Empty;
         }
         else if (!_display.Columns.Contains(MatchColumn))
         {
@@ -588,6 +662,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var byId = new Dictionary<int, ReportRow>(_allRows.Count);
         foreach (var r in _allRows)
         {
+            AL.Services.ReportBuild.Check();
             byId[r.Index] = r;
         }
 
@@ -595,6 +670,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         Rows.Clear();
         foreach (System.Data.DataRowView drv in _display.DefaultView)
         {
+            AL.Services.ReportBuild.Check();
             if (drv["__id"] is int id && byId.TryGetValue(id, out var rr))
             {
                 Rows.Add(rr);
@@ -611,78 +687,33 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
     // ==================== Режим «Форма» ====================
 
-    /// <summary>Таблица режима «Форма» — та же таблица отчёта, ПОВЁРНУТАЯ на бок.</summary>
-    private readonly DataTable _form = new();
-
-    public DataView FormView => _form.DefaultView;
-
     /// <summary>
-    /// Столбцы ЗНАЧЕНИЙ формы: по одному на строку отчёта, подпись — значение этой строки
-    /// («Я сам», «2026-08-15», …). Перед ними идут столбцы значений заголовка (см.
-    /// <see cref="FormNameColumns"/>) и два постоянных из разметки — «Фаза» и «Измеритель».
+    /// РЕЖИМ «ФОРМА» – ПОВЁРНУТАЯ ТАБЛИЦА, общий механизм отчётов (<see cref="TransposedForm"/>, 15.10.2026; прежде жил здесь). Строками
+    /// формы становятся столбцы отчёта, столбцами – его строки. Имена свойств прежние: на них опираются ссылки «Форм» (FormLinks).
     /// </summary>
-    public List<ReportFormColumn> FormColumns { get; } = new();
+    private readonly TransposedForm _form = new();
 
-    /// <summary>
-    /// СТОЛБЦЫ ЗНАЧЕНИЙ ЗАГОЛОВКА в форме — по одному на каждое свойство, вынесенное в
-    /// заголовок, включая приклеенные: «Название» и «Цена» становятся ДВУМЯ столбцами формы,
-    /// а не одним на двух строках. Пусто — отчёт не перекрёстный, заголовочных свойств нет.
-    /// </summary>
-    public List<ReportFormNameColumn> FormNameColumns { get; } = new();
+    /// <summary>Повёрнутая таблица – окну (общий механизм построения столбцов, TransposedFormGrid).</summary>
+    public TransposedForm Form => _form;
+
+    public DataView FormView => _form.View;
+
+    /// <summary>Столбцы ЗНАЧЕНИЙ формы: по одному на строку отчёта (см. <see cref="TransposedForm.Columns"/>).</summary>
+    public List<ReportFormColumn> FormColumns => _form.Columns;
+
+    /// <summary>Столбцы значений заголовка (перекрёстный отчёт; склейки – отдельными столбцами).</summary>
+    public List<ReportFormNameColumn> FormNameColumns => _form.NameColumns;
 
     /// <summary>Номер пересборки столбцов формы — по нему окно перестраивает сетку.</summary>
-    public int FormColumnsVersion { get; private set; }
+    public int FormColumnsVersion => _form.Version;
 
-    /// <summary>Глубина каждого столбца формы (по порядку <see cref="FormColumns"/>).</summary>
-    private int[] _formDepths = Array.Empty<int>();
+    /// <summary>Родство столбцов формы с текущим (см. <see cref="TransposedForm.Relations"/>).</summary>
+    public IReadOnlyList<int> FormRelations => _form.Relations;
 
-    /// <summary>
-    /// РОДСТВО СТОЛБЦОВ ФОРМЫ с текущим: 3 — сам текущий, 1 — родитель, 2 — прямой потомок,
-    /// 0 — остальные. Тот же приём и те же цвета, что у строк таблицы (см.
-    /// <see cref="ApplyLineageHighlight"/>): форма — повёрнутая таблица, и родство в ней
-    /// показывают столбцы. Список ЗАМЕНЯЕТСЯ целиком: по смене ссылки перерисовываются
-    /// привязки всех ячеек.
-    /// </summary>
-    public IReadOnlyList<int> FormRelations { get; private set; } = Array.Empty<int>();
-
-    /// <summary>
-    /// Текущий столбец формы (номер среди <see cref="FormColumns"/>; -1 — курсор не в столбце
-    /// значений). Ставится по текущей ЯЧЕЙКЕ: иначе столбец не определить — выделение в
-    /// таблице строчное.
-    /// </summary>
+    /// <summary>Текущий столбец формы (номер среди <see cref="FormColumns"/>; -1 – курсор не в столбце значений).</summary>
     public void SetFormColumn(int index)
     {
-        var rel = new int[FormColumns.Count];
-        if (index >= 0 && index < rel.Length && index < _formDepths.Length)
-        {
-            rel[index] = 3;
-            var depth = _formDepths[index];
-
-            // Только ОДИН уровень в каждую сторону — как у строк таблицы: прямые потомки идут
-            // следом, пока глубина больше своей; родитель — ближайший слева уровнем выше.
-            for (var j = index + 1; j < rel.Length && j < _formDepths.Length && _formDepths[j] > depth; j++)
-            {
-                if (_formDepths[j] == depth + 1)
-                {
-                    rel[j] = 2;
-                }
-            }
-
-            for (var k = index - 1; k >= 0 && k < _formDepths.Length; k--)
-            {
-                if (_formDepths[k] < depth)
-                {
-                    if (_formDepths[k] == depth - 1)
-                    {
-                        rel[k] = 1;
-                    }
-
-                    break;
-                }
-            }
-        }
-
-        FormRelations = rel;
+        _form.SetColumn(index);
         OnPropertyChanged(nameof(FormRelations));
 
         // ВЫБРАННАЯ СТРОКА ОТЧЁТА — ЭТО И ЕСТЬ ТЕКУЩИЙ СТОЛБЕЦ ФОРМЫ. Тогда счётчик записей и
@@ -727,96 +758,50 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         RebuildForm();
     }
 
+    /// <summary>Таблица «Формы» для ссылок листа форм (15.10.2026): собрать, если не собрана или устарела.</summary>
+    public void EnsureFormTable()
+    {
+        if (_formStale || (FormColumns.Count == 0 && Rows.Count > 0))
+        {
+            _formStale = false;
+            RebuildForm();
+        }
+    }
+
     private void RebuildForm()
     {
         // Сетка, теряя строки, сбрасывает выделение и обнуляет FormRowIndex — запоминаем ДО.
-        // Строк в форме от поиска обычно не меняется (они по измерителям, а не по строкам
-        // отчёта), и терять запись из-за каждой набранной буквы незачем.
         var keepRow = FormRowIndex;
 
-        _form.Rows.Clear();
-        _form.Columns.Clear();
-        FormColumns.Clear();
-        FormNameColumns.Clear();
+        // ПО СТОЛБЦУ НА КАЖДУЮ СТРОКУ ШАПКИ (склейки – разными столбцами); столбцы значений – строки отчёта с глубиной уровня.
+        _form.Begin(ComboHeaderNames(), Rows.Select(r => ((r.BlockLabel ?? string.Empty),
+            r.Index >= 0 && r.Index < _rowIndent.Count ? _rowIndent[r.Index] : 0)).ToList());
 
-        // ПО СТОЛБЦУ НА КАЖДУЮ СТРОКУ ШАПКИ: со склейкой «Название» и «Цена» — два разных
-        // столбца формы, без склеек — один, как и было. Список тот же самый, по которому
-        // складывается метка комбинации, — столбцов ровно столько, сколько в ней строк.
-        foreach (var n in ComboHeaderNames())
-        {
-            _form.Columns.Add(n.Key, typeof(string));
-            FormNameColumns.Add(n);
-        }
-
-        _form.Columns.Add("phase", typeof(string));
-        _form.Columns.Add("measure", typeof(string));
-
-        _formDepths = new int[Rows.Count];
-        FormRelations = new int[Rows.Count];   // прежняя подсветка к новым столбцам не относится
-
-        for (var i = 0; i < Rows.Count; i++)
-        {
-            var key = "v" + i.ToString(CultureInfo.InvariantCulture);
-            _form.Columns.Add(key, typeof(string));
-
-            // Подпись — без отступа СЛЕВА: он показывает подчинение СТРОК, а здесь строки стали
-            // столбцами. Но саму ГЛУБИНУ теряем не совсем: в развёрнутом режиме подписи
-            // повторяются («(не задано)» под каждым объектом), и без неё соседние столбцы стали
-            // бы неразличимы. Точка на уровень — то же подчинение, только в подписи.
-            var label = (Rows[i].BlockLabel ?? string.Empty).Trim();
-            var depth = Rows[i].Index >= 0 && Rows[i].Index < _rowIndent.Count
-                ? _rowIndent[Rows[i].Index]
-                : 0;
-            _formDepths[i] = depth;
-            FormColumns.Add(new ReportFormColumn(key,
-                depth > 0 ? new string('·', depth) + " " + label : label));
-        }
-
-        // Столбцы объявлены — сообщаем окну ДО заполнения строк, тем же порядком, каким
-        // собирается сама таблица (сперва столбцы, потом данные).
-        FormColumnsVersion++;
+        // Столбцы объявлены — сообщаем окну ДО заполнения строк (сперва столбцы, потом данные).
         OnPropertyChanged(nameof(FormView));
         OnPropertyChanged(nameof(FormColumnsVersion));
         OnPropertyChanged(nameof(FormRelations));
 
         foreach (var c in Columns)
         {
+            AL.Services.ReportBuild.Check();
             if (c.Key == "char")
             {
                 continue;   // свойство иерархии ушло в подписи столбцов
             }
 
-            var dr = _form.NewRow();
-
-            // Метка комбинации приходит строками — по строке на заголовочное свойство; здесь
-            // они расходятся по своим столбцам.
-            var comboLines = c.ComboLine.Length == 0
-                ? Array.Empty<string>()
-                : c.ComboLine.Split('\n');
-            for (var k = 0; k < FormNameColumns.Count; k++)
-            {
-                dr[FormNameColumns[k].Key] = k < comboLines.Length ? comboLines[k] : string.Empty;
-            }
-
-            // ПЕРЕВОД — КАК В ШАПКЕ ТАБЛИЦЫ: подписи мер наши, словарём; название поля — через
-            // Lang.Field (пользовательское остаётся как названо). Иначе одно и то же окно в
-            // режиме таблицы читалось бы по-английски, а в режиме формы — по-русски.
-            dr["phase"] = $"{AL.Services.Lang.T(c.GroupLine1)} {AL.Services.Lang.T(c.GroupLine2)}".Trim();
-            dr["measure"] = AL.Services.Lang.Field(c.FieldCaption);
-            for (var i = 0; i < Rows.Count; i++)
-            {
-                dr["v" + i.ToString(CultureInfo.InvariantCulture)] =
-                    Rows[i].Cells.TryGetValue(c.Key, out var v) ? v : string.Empty;
-            }
-
-            _form.Rows.Add(dr);
+            // Метка комбинации – по строке на заголовочное свойство; подписи мер – словарём, поле – через Lang.Field (как в шапке).
+            var comboLines = c.ComboLine.Length == 0 ? Array.Empty<string>() : c.ComboLine.Split('\n');
+            _form.Add(comboLines,
+                $"{AL.Services.Lang.T(c.GroupLine1)} {AL.Services.Lang.T(c.GroupLine2)}".Trim(),
+                c.FieldWithUnit(AL.Services.Lang.Field(c.FieldCaption)),
+                i => Rows[i].Cells.TryGetValue(c.Key, out var v) ? v : string.Empty);
         }
 
-        // Запись возвращаем на прежнее место (её могло не стать — тогда на первую), и счётчик
-        // пересчитываем: строк в форме могло стать другое число.
-        FormRowIndex = keepRow >= 0 && keepRow < _form.Rows.Count
+        // Запись возвращаем на прежнее место (её могло не стать — тогда на первую).
+        FormRowIndex = keepRow >= 0 && keepRow < _form.Table.Rows.Count
             ? keepRow
-            : _form.Rows.Count > 0 ? 0 : -1;
+            : _form.Table.Rows.Count > 0 ? 0 : -1;
         NavChanged();
     }
 
@@ -827,28 +812,80 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     [ObservableProperty]
     private int _columnsVersion;
 
-    private (string Key, string Caption)[] Fields()
+    /// <summary>
+    /// «Рз» – ТРИ ЗНАЧЕНИЯ (решение пользователя, 02.10.2026): «Свободно», «Зарезервировано обязательством»,
+    /// «…необязательством». Отбор по «Зарезервировано» – это оба вида.
+    /// </summary>
+    private static CharacteristicKey ReserveAnyKind(CharacteristicKey k) => k with
     {
-        var list = new List<(string, string)>();
-        if (_p.UseQty)
+        FilterValues = AL.Data.ObjectReserve.IsField(k.Name) && k.FilterValues is { } v
+                       && v.Contains(AL.Data.ObjectReserve.HeldWord)
+            // «Зарезервировано» остаётся в отборе (07.10.2026): им же зовётся висячая ссылка.
+            ? v.Concat(new[] { AL.Data.ObjectReserve.ObligationWord, AL.Data.ObjectReserve.NonObligationWord })
+                .Distinct().ToList()
+            : k.FilterValues,
+        Attached = k.Attached?.Select(ReserveAnyKind).ToList()
+    };
+
+    /// <summary>Подпись поля одной строкой (выгрузка): «Масса (тонна)».</summary>
+    private static string WithUnit(string caption, string unit) => unit.Length == 0 ? caption : $"{caption} ({unit})";
+
+    /// <summary>Ключ и подпись поля «Число одноименных объектов (куч)» (решение пользователя, 12.10.2026).</summary>
+    public const string NameCountKey = "names";
+
+    /// <summary>Ключи полей «Потребленное время» и «Отработанное время» (14.10.2026).</summary>
+    public const string ConsumedKey = "consumed";
+
+    /// <summary>См. <see cref="ConsumedKey"/>.</summary>
+    public const string SpentKey = "spent";
+
+    public const string NameCountField = "Число объектов";
+
+    private (string Key, string Caption, string Unit)[] Fields()
+    {
+        var list = new List<(string, string, string)>();
+        // Измерители – по перечню (К, М, Н, О, Д, П; этап 6 «новых измерителей»).
+        // ЕДИНИЦА – ВСЕГДА, своей строкой шапки под полем, за чертой (решение пользователя, 08.10.2026; прежде – только
+        // не основная, «Масса\n(тонна)»): «Обороты+ / К / штуки». В выгрузке и форме – «Масса (тонна)».
+        foreach (var m in AL.Data.Measures.All.Where(_p.Uses))
         {
-            list.Add(("qty", "Количество"));
+            AL.Services.ReportBuild.Check();
+            list.Add((AL.Data.ReportMeasure.Key(m), m.Field, MeasureUnitCaption(m)));
         }
 
-        if (_p.UseMass)
+        // Пользовательские измерители – следом за измерителями (решение пользователя, 05.10.2026); единица – выбранная в
+        // первом окне, иначе основная – имя поля (09.10.2026).
+        for (var i = 0; i < _userMeasures.Count; i++)
         {
-            list.Add(("mass", "Масса"));
-        }
-
-        if (_p.UseSum)
-        {
-            list.Add(("sum", "Номинал"));
+            AL.Services.ReportBuild.Check();
+            list.Add((AL.Data.ReportMeasure.UserKey(i), _userMeasures[i].Name,
+                (UserUnitOf(i)?.Name ?? _userMeasures[i].Name).ToLower(CultureInfo.CurrentCulture)));
         }
 
         if (_p.UseWorkTime)
         {
-            list.Add(("work", "Рабочее время"));
+            // ЕДИНИЦА ТРУДА – выбранная единица времени, иначе основная (часы) – по образцу измерителей (решение пользователя,
+            // 11.10.2026; прежде – без единицы).
+            list.Add(("work", AL.Data.WorkTimeRule.Column, MeasureUnitCaption(AL.Data.Measures.Time)));
         }
+
+
+
+        // «ПРИБЫЛЬ/УБЫТОК» – под «Трудовым временем» (решение пользователя, 11.10.2026): прирост Труда, только обороты.
+        if (_p.UseProfit)
+        {
+            list.Add(("profit", "Прибыль/Убыток", _p.ProfitUnit is { } profitUnit
+                ? profitUnit.Name.ToLower(CultureInfo.CurrentCulture)
+                : BaseUnitCaption(AL.Data.Measures.Time)));
+        }
+
+        // ИЗНОС – под «Рабочим временем» (решение пользователя, 01.10.2026); считается не суммой, а
+        // средним на момент остатка (см. WearAt).
+        if (_p.UseWear)
+        {
+            list.Add(("wear", "Износ", "%"));
+        }
+
 
         if (_p.UseCost)
         {
@@ -857,10 +894,82 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             // несколько (остаток на начало, обороты, остаток на конец, а в перекрёстном — по
             // столбцу на каждое сочетание), и повторять её в каждом значило бы гонять по
             // экрану одно и то же слово, отнимая место у чисел.
-            list.Add(("cost", "Стоимость"));
+            list.Add(("cost", "Стоимость", MoneyUnitCaption()));
+        }
+
+        // ОВ И ПВ – накопители Труда, сразу после «Стоимости», как в настройке (решения пользователя, 14.10.2026): единица времени Труда.
+        if (_p.UseSpent)
+        {
+            list.Add((SpentKey, AL.Data.Labor.SpentColumn, TimeUnitCaption(_p.SpentUnit)));
+        }
+
+        if (_p.UseConsumed)
+        {
+            list.Add((ConsumedKey, AL.Data.Labor.ConsumedColumn, TimeUnitCaption(_p.ConsumedUnit)));
+        }
+
+        // «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» – ПОСЛЕДНИМ, как в настройке (решение пользователя, 12.10.2026: показатель
+        // малоупотребительный).
+        if (_p.UseNameCount)
+        {
+            list.Add((NameCountKey, NameCountField, string.Empty));
         }
 
         return list.ToArray();
+    }
+
+    /// <summary>Единицы измерения базы – раз на окно отчёта (подписи шапки).</summary>
+    private IReadOnlyList<AL.Data.MeasureUnit>? _unitList;
+
+    /// <summary>
+    /// Единица измерителя в шапке: выбранная в настройке отчёта, иначе основная (величины тогда в ней). У номинала
+    /// единицы свои у каждой валюты, а столбец складывает номиналы всех валют – пишется «валюта».
+    /// </summary>
+    /// <summary>Основная единица измерителя строчными (пусто – нет единиц).</summary>
+    private string BaseUnitCaption(AL.Data.Measure m)
+    {
+        if (_unitList is null)
+        {
+            try { _unitList = _repo.GetMeasureUnits(); }
+            catch { _unitList = Array.Empty<AL.Data.MeasureUnit>(); }
+        }
+
+        return _unitList.FirstOrDefault(u => u.Measure.Code == m.Code && u.IsBase)?.Name.ToLower(CultureInfo.CurrentCulture)
+               ?? string.Empty;
+    }
+
+    /// <summary>Единица своего списка времени (Ов, Пв – 14.10.2026): выбранная, иначе основная (часы).</summary>
+    private string TimeUnitCaption(AL.Data.MeasureUnit? unit)
+        => unit is { } u ? u.Name.ToLower(CultureInfo.CurrentCulture) : BaseUnitCaption(AL.Data.Measures.Time);
+
+    private string MeasureUnitCaption(AL.Data.Measure m)
+    {
+        if (m.IsMoney)
+        {
+            return AL.Services.Lang.T("валюта");
+        }
+
+        if (UnitOf(m) is { } chosen)
+        {
+            return chosen.Name.ToLower(CultureInfo.CurrentCulture);
+        }
+
+        if (_unitList is null)
+        {
+            try { _unitList = _repo.GetMeasureUnits(); }
+            catch { _unitList = Array.Empty<AL.Data.MeasureUnit>(); }
+        }
+
+        return _unitList.FirstOrDefault(u => u.Measure.Code == m.Code && u.IsBase)?.Name.ToLower(CultureInfo.CurrentCulture)
+               ?? string.Empty;
+    }
+
+    /// <summary>Деньги отчёта – эталон стоимости, без него – основная валюта (решение пользователя, 08.10.2026).</summary>
+    private string MoneyUnitCaption()
+    {
+        var standard = (_p.ReportStandard ?? string.Empty).Trim();
+        return (standard.Length > 0 ? standard : UserSettings.Current.MainCurrency ?? string.Empty)
+            .ToLower(CultureInfo.CurrentCulture);
     }
 
     /// <summary>
@@ -913,7 +1022,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         _p = _p with { HideZeroRows = true };
         ZeroModeForced = true;
         OnPropertyChanged(nameof(HideZeroRowsOn));
-        HideOptionsChanged?.Invoke(_p.HideEmpty, _p.HideZeroRows);
+        HideOptionsChanged?.Invoke(_p.HideEmpty, _p.HideZeroRows, _p.HideZeroValues, _p.HideEmptyBranches);
 
         if (_shown)
         {
@@ -989,6 +1098,17 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             _display.Columns.Add(MatchColumn, typeof(int));
         }
 
+        // ДЕРЕВО СТРОК (15.10.2026): ступень отступа, кружок (0 – ветвей нет, 1 – свёрнуто, 2 – раскрыто), строка спрятана свёрнутым
+        // предком. Служебные (в имени «__») – в поиск и выгрузку не идут.
+        foreach (var c in new[] { TreeDepthColumn, TreeToggleColumn, TreeHiddenColumn })
+        {
+            AL.Services.ReportBuild.Check();
+            if (!_display.Columns.Contains(c))
+            {
+                _display.Columns.Add(c, typeof(int));
+            }
+        }
+
         Columns.Add(new ReportColumn("char", string.Empty, string.Empty, CurrentCharName, RightAlign: false));
 
         // ПРИКЛЕЕННЫЕ СВОЙСТВА — СТОЛБЦАМИ СРАЗУ ЗА СВОЙСТВОМ УРОВНЯ: «Название | Цена». Значение
@@ -1001,9 +1121,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // подпись уровня без единого измерителя незачем.
         foreach (var level in ColumnOverflow ? Enumerable.Empty<int>() : AttachedLevels())
         {
+            AL.Services.ReportBuild.Check();
             var attached = AttachedOf(level);
             for (var j = 0; j < attached.Count; j++)
             {
+                AL.Services.ReportBuild.Check();
                 var key = AttachedKey(level, j);
                 var caption = DisplayName(attached[j]);
                 _display.Columns.Add(key, typeof(string)).Caption = caption;
@@ -1064,6 +1186,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             // Стоимости. Раньше было наоборот (поле внутри измерителя).
             foreach (var f in Fields())
             {
+                AL.Services.ReportBuild.Check();
                 foreach (var (measureKey, line1, line2) in measures)
                 {
                     var key = $"{comboPrefix}{measureKey}_{f.Key}";
@@ -1073,8 +1196,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     // перевод строки из многострочной метки склейки там был бы лишним.
                     var comboCaption = comboLabel.Replace("\n", " / ", System.StringComparison.Ordinal);
                     var caption = CrossTab && !string.IsNullOrEmpty(comboLabel)
-                        ? $"{comboCaption} · {measure} · {f.Caption}"
-                        : $"{measure} · {f.Caption}";
+                        ? $"{comboCaption} · {measure} · {WithUnit(f.Caption, f.Unit)}"
+                        : $"{measure} · {WithUnit(f.Caption, f.Unit)}";
                     _display.Columns.Add(key, typeof(string)).Caption = caption;
                     // Скрытый ЧИСЛОВОЙ столбец для сортировки (видимая ячейка — строка).
                     _display.Columns.Add(key + SortSuffix, typeof(decimal));
@@ -1082,7 +1205,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     // измеритель в ДВЕ строки («Обороты» / «приход»), затем числовое поле. Обычный —
                     // без ComboLine, измеритель в две строки как прежде.
                     Columns.Add(new ReportColumn(key, line1, line2, f.Caption, RightAlign: true,
-                        ComboLine: CrossTab ? comboLabel : string.Empty));
+                        ComboLine: CrossTab ? comboLabel : string.Empty, UnitLine: f.Unit));
                 }
             }
         }
@@ -1099,6 +1222,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         {
             for (var ci = 0; ci < _combos.Count; ci++)
             {
+                AL.Services.ReportBuild.Check();
                 EmitMeasureGroups($"x{ci}_", ComboLabel(ci));
             }
         }
@@ -1107,24 +1231,17 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     }
 
     /// <summary>
-    /// Уровни иерархии, чьи приклеенные свойства показываются столбцами. Обычный режим — только
-    /// ТЕКУЩИЙ уровень (отчёт показывает его одного); развёрнутый — все уровни разом.
+    /// Уровни иерархии, чьи приклеенные свойства показываются столбцами: все уровни разом (отчёт – дерево).
     /// </summary>
     private IEnumerable<int> AttachedLevels()
     {
-        if (_p.ExpandRows)
+        for (var i = 0; i < _levels.Count; i++)
         {
-            for (var i = 0; i < _levels.Count; i++)
+            AL.Services.ReportBuild.Check();
+            if (BlockStart(i) == i && AttachedOf(i).Count > 0)
             {
-                if (BlockStart(i) == i && AttachedOf(i).Count > 0)
-                {
-                    yield return i;
-                }
+                yield return i;
             }
-        }
-        else if (AttachedOf(Level).Count > 0)
-        {
-            yield return BlockStart(Level);
         }
     }
 
@@ -1184,6 +1301,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         foreach (var ch in _columnLines)
         {
+            AL.Services.ReportBuild.Check();
             list.Add(new ReportFormNameColumn(
                 "name" + list.Count.ToString(CultureInfo.InvariantCulture),
                 DisplayName(ch),
@@ -1210,7 +1328,9 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // ПО НАЧАЛУ КАТЕГОРИИ, как и у фаз: у полей связанных справочников она идёт путём
         // («Отправитель: Склад: Регион»).
         || ch.Category.StartsWith(CharacteristicKey.SenderCategory, System.StringComparison.OrdinalIgnoreCase)
-        || ch.Category.StartsWith(CharacteristicKey.ReceiverCategory, System.StringComparison.OrdinalIgnoreCase);
+        || ch.Category.StartsWith(CharacteristicKey.ReceiverCategory, System.StringComparison.OrdinalIgnoreCase)
+        // ПОТРЕБИТЕЛИ (05.10.2026) – тоже сторона расходной фазы.
+        || ch.Category.StartsWith(CharacteristicKey.ConsumerCategory, System.StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Уровень-ОПЕРАЦИЯ. Операция, как и фаза, характеризует не объект, а его ПОСТУПЛЕНИЕ или
@@ -1266,51 +1386,6 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         string.Equals(ch.Category, CharacteristicKey.PeriodCategory, System.StringComparison.Ordinal);
 
     /// <summary>
-    /// СТРОКИ ДЛЯ ОСТАТКОВ УЗЛА, ЛЕЖАЩЕГО В ПРОМЕЖУТКЕ. Обычная строка считает свои остатки по
-    /// своим же движениям — и это верно: строка «Груша» и есть все груши. Но строка «Груша»
-    /// ВНУТРИ марта держит только мартовские движения, а на 1 марта на складе лежат ещё и
-    /// январские груши, которых в мартовской группе нет вовсе.
-    ///
-    /// Поэтому остатки такого узла считаются по НАБОРУ БЕЗ ПРОМЕЖУТКОВ: берём все строки отчёта
-    /// (с отборами уровней и «скрыть пустые») и оставляем те, что совпадают с узлом по всем
-    /// НЕпромежуточным уровням его пути. Промежуток в отборе не участвует — он задаёт не набор
-    /// объектов, а МОМЕНТ, на который остаток считается (см. границы промежутка).
-    ///
-    /// Набор запоминается по пути без промежутков: у всех месяцев одной груши он один и тот же,
-    /// и пересчитывать его на каждый месяц — работа впустую.
-    /// </summary>
-    private List<DataRow> BalanceRowsFor(IReadOnlyList<(int Level, string Value)> path)
-    {
-        var keep = path.Where(p => p.Level >= _levels.Count || !PeriodLevel(_levels[p.Level]))
-            .ToList();
-        var key = string.Join("\u0001", keep.Select(p => p.Level + "=" + p.Value));
-        if (_balanceRows.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        // СЧИТАЕМ ОТ РОДИТЕЛЬСКОГО НАБОРА, а не от всех строк отчёта. Наборы вложены друг в
-        // друга («Груша» ⊂ «Все»), родительский уже посчитан и запомнен, и остаётся отсеять по
-        // одному последнему уровню. Иначе каждый узел заново обходил бы ВСЮ историю базы:
-        // тысяча объектов на пятидесяти тысячах строк — это десятки миллионов сравнений на
-        // каждое построение отчёта, то есть застывшее окно.
-        List<DataRow> list;
-        if (keep.Count == 0)
-        {
-            list = FilteredRows(0).ToList();
-        }
-        else
-        {
-            var parent = BalanceRowsFor(keep.Take(keep.Count - 1).ToList());
-            var (l, v) = keep[keep.Count - 1];
-            list = parent.Where(r => LevelValue(r, l) == v).ToList();
-        }
-
-        _balanceRows[key] = list;
-        return list;
-    }
-
-    /// <summary>
     /// БЫЛА ЛИ ЭТА СТРОКА (объект) в границах — то же правило, что и у остатков. Границы уже
     /// приведены к отчёту (<see cref="ClampBounds"/>).
     /// </summary>
@@ -1328,14 +1403,6 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         return (bFrom.HasValue && ExistsAt(bFrom.Value)) || ExistsAt(bTo);
     }
 
-    /// <summary>Строки набора, существовавшие в этих границах (см. <see cref="ExistsBetween"/>).</summary>
-    private IEnumerable<DataRow> ExistingWithin(IEnumerable<DataRow> rows,
-        DateTime periodStart, DateTime periodEnd)
-    {
-        var (bFrom, bTo) = ClampBounds(periodStart, periodEnd);
-        return rows.Where(r => ExistsBetween(r, bFrom, bTo));
-    }
-
     /// <summary>Кэш наборов для остатков на одну перестройку отчёта (см. <see cref="BalanceRowsFor"/>).</summary>
     private readonly Dictionary<string, List<DataRow>> _balanceRows = new();
 
@@ -1349,6 +1416,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var (bFrom, bTo) = ClampBounds(periodStart, periodEnd);
         foreach (var r in rows)
         {
+            AL.Services.ReportBuild.Check();
             if (ExistsBetween(r, bFrom, bTo))
             {
                 return true;
@@ -1435,6 +1503,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var cursor = s;
         while (cursor <= e)
         {
+            AL.Services.ReportBuild.Check();
             var label = CharacteristicKey.PeriodLabel(name, cursor);
             if (label.Length == 0)
             {
@@ -1497,50 +1566,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             return;
         }
 
-        // СТОЛБЦЫ СЧИТАЮТСЯ И ПО НАБОРУ ДЛЯ ОСТАТКОВ. Провалившись в промежуток, отчёт заводит
-        // строки всему, что в нём ЛЕЖАЛО (а не только двигалось), — а столбцы брались по одним
-        // движениям: столбец, в котором в марте движений не было, пропадал вместе с остатком, и
-        // уровень переставал складываться в родителя.
-        var basePath = _drill.Select((d, i) => (Level: i, d.Value)).ToList();
-
-        // УСЛОВИЯ — ТЕ ЖЕ, ЧТО У СТРОК (см. useBal в Walk): набор для остатков заводит строки
-        // только когда остатки вообще показываются, отчёт не «итоговый» и выше не стоял
-        // уровень-движение (у фаз и операций остатка нет). Иначе столбцов вышло бы больше, чем
-        // строк, и все лишние — пустые; на большом справочнике отчёт упёрся бы в предел столбцов
-        // и не построился вовсе.
-        // Показываемый уровень (блок) тоже считается: если это фаза или операция, остатка у строк
-        // нет — они крестики, и столбцы по набору остатков были бы пустыми от первого до
-        // последнего (а на большом справочнике ещё и уперлись бы в предел столбцов).
-        var shownBlock = Level < _levels.Count
-            ? Enumerable.Range(Level, BlockLast(Level) - Level + 1)
-            : Enumerable.Empty<int>();
-
-        var drilledPeriod = !_p.ExpandRows
-            && (_p.UseOpening || _p.UseClosing)
-            && !TotalsMode
-            && !basePath.Any(pp => pp.Level < _levels.Count && MovementLevel(_levels[pp.Level]))
-            && !shownBlock.Any(i => i < _levels.Count && MovementLevel(_levels[i]))
-            && basePath.Any(pp => pp.Level < _levels.Count && PeriodLevel(_levels[pp.Level]));
-
-        IEnumerable<DataRow> baseRows;
-        if (_p.ExpandRows)
-        {
-            baseRows = FilteredRows(0);
-        }
-        else if (drilledPeriod)
-        {
-            // ТОЛЬКО ТО, ЧТО В ЭТОМ ПРОМЕЖУТКЕ БЫЛО. Набор для остатков временем не ограничен
-            // вовсе (промежутки из пути в нём отброшены), и без этой проверки в столбцы попало бы
-            // всё, что когда-либо лежало в базе: столбцов вышло бы сотни, отчёт упёрся бы в их
-            // предел и не построился. Строки отбираются тем же правилом (см. Walk).
-            var (winStart, winEnd) = PeriodWindow(basePath);
-            baseRows = FilteredRows(_drill.Count)
-                .Concat(ExistingWithin(BalanceRowsFor(basePath), winStart, winEnd));
-        }
-        else
-        {
-            baseRows = FilteredRows(_drill.Count);
-        }
+        IEnumerable<DataRow> baseRows = FilteredRows(0);
 
         // ПРОМЕЖУТОК В ЗАГОЛОВКЕ — только отчётный. В таблице движений лежит вся история базы
         // (она нужна входящему остатку), и без этого условия «День» в заголовке дал бы столбец
@@ -1560,6 +1586,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         foreach (var r in baseRows)
         {
+            AL.Services.ReportBuild.Check();
             if (periodColumn && !InTurnover(r))
             {
                 continue;
@@ -1602,6 +1629,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             var total = parts.Count == 0 ? 0L : 1L;
             foreach (var p in parts)
             {
+                AL.Services.ReportBuild.Check();
                 total *= p.Count;
             }
 
@@ -1613,12 +1641,14 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 IEnumerable<string[]> combos = new[] { System.Array.Empty<string>() };
                 foreach (var part in parts)
                 {
+                    AL.Services.ReportBuild.Check();
                     var fixedPart = part;
                     combos = combos.SelectMany(prefix => fixedPart.Select(v => prefix.Append(v).ToArray()));
                 }
 
                 foreach (var vals in combos)
                 {
+                    AL.Services.ReportBuild.Check();
                     if (seen.Add(string.Join(string.Empty, vals)))
                     {
                         list.Add(vals);
@@ -1634,6 +1664,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         {
             for (var i = 0; i < a.Length && i < b.Length; i++)
             {
+                AL.Services.ReportBuild.Check();
                 var cmp = StringComparer.CurrentCulture.Compare(a[i], b[i]);
                 if (cmp != 0)
                 {
@@ -1675,13 +1706,9 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
     // ==================== Уровень, путь ====================
 
-    private int Level => _drill.Count;
-
     /// <summary>Подпись текущего уровня группировки. У «Контрагент» — квалифицированная
     /// («Контрагент: Имя»), чтобы отличать от одноимённого поля «Субъект».</summary>
-    private string CurrentCharName => Level < _levels.Count
-        ? DisplayName(_levels[Level])
-        : "Свойства";
+    private string CurrentCharName => _levels.Count > 0 ? DisplayName(_levels[0]) : "Свойства";
 
     /// <summary>Подпись характеристики: связка фаз «Фаза (связка): X ⇄ Y», «Контрагент: Имя» для
     /// контрагента, иначе имя поля.</summary>
@@ -1731,6 +1758,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var list = new List<CharacteristicKey>();
         for (var i = start + 1; i <= last; i++)
         {
+            AL.Services.ReportBuild.Check();
             list.Add(_levels[i]);
         }
 
@@ -1746,7 +1774,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     private const string AttachedPrefix = "att";
 
     /// <summary>
-    /// ЧИСЛО, ПРИТВОРЯЮЩЕЕСЯ ТЕКСТОМ: «Цена» и оба коэффициента перевода («К→М», «М→К»).
+    /// ЧИСЛО, ПРИТВОРЯЮЩЕЕСЯ ТЕКСТОМ: «Цена» и коэффициенты перевода («К↔М» и прочие).
     /// В отчёте они идут характеристиками — то есть текстовыми столбцами, — а читаются как
     /// числа, и жать их к левому краю значило бы ломать разряды (замечено пользователем:
     /// коэффициенты прижимались влево). Прежде здесь стояла одна «Цена»: коэффициентов ещё
@@ -1756,6 +1784,32 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
     /// <summary>Значение УРОВНЯ иерархии (по индексу) для строки — с учётом связки фаз. За пределами
     /// иерархии (псевдоуровень «Свойства»/провал) — прямой столбец.</summary>
+    /// <summary>
+    /// НИЖЕ ОДНИ Н/З: у всех строк данных на всех уровнях иерархии под <paramref name="last"/> значения
+    /// пусты (нет строк – тоже да). Нужна галочке «не показывать строки с пустым значением ни в одном
+    /// текстовом столбце» (решение пользователя, 01.10.2026): пустая строка, под которой есть значения,
+    /// остаётся – иначе пропали бы её непустые дети.
+    /// </summary>
+    private bool DeeperEmpty(IEnumerable<DataRow>? rows, int last)
+    {
+        if (rows is null)
+        {
+            return true;
+        }
+
+        for (var j = last + 1; j < _levels.Count; j++)
+        {
+            AL.Services.ReportBuild.Check();
+            var level = j;
+            if (rows.Any(r => !string.IsNullOrEmpty(LevelValue(r, level))))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private string LevelValue(DataRow r, int level)
     {
         if (level < _levels.Count)
@@ -1763,76 +1817,48 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             return CharValue(r, _levels[level]);
         }
 
-        var col = level < _drill.Count ? _drill[level].Name : "Свойства";
-        return Cell(r, col);
+        return Cell(r, "Свойства");
     }
-
-    // В развёрнутом режиме иерархия показана целиком — проваливаться некуда, кнопки уровня выключены.
-    public bool CanGoUp => !_p.ExpandRows && _drill.Count > 0;
-
-    public bool CanGoDown => !_p.ExpandRows && BlockLast(Level) + 1 < _levels.Count;
-
-    // ==================== Листание по ВЕРХНЕМУ списку (◄►) ====================
-    //
-    // На нижних уровнях листаем пункты РОДИТЕЛЬСКОГО уровня, как в «Детализации», не возвращаясь
-    // в таблицу: заменяем значение последнего провала на соседнее и пересобираем.
-
-    /// <summary>Значения родительского уровня и позиция текущего среди них — кэш, пересчитывается
-    /// в конце Rebuild (для кнопок ◄► и счётчика).</summary>
-    private List<string> _parentSiblings = new();
-    private int _parentIndex = -1;
-
-    /// <summary>Есть предыдущий/следующий пункт верхнего (родительского) списка. Активно только
-    /// после хотя бы одного провала (иначе кнопки притушены).</summary>
-    public bool CanPagePrev => _parentIndex > 0;
-
-    public bool CanPageNext => _parentIndex >= 0 && _parentIndex < _parentSiblings.Count - 1;
-
-    /// <summary>
-    /// Счётчик пункта верхнего списка «текущий / всего». ВИДЕН ВСЕГДА: пока листать нечего
-    /// (не провалились ни на уровень), он показывает «1 / 1» и притушен — как счётчик уровней.
-    /// Пустое место между стрелками читалось как поломка: стрелки есть, счётчика нет.
-    /// </summary>
-    public string PageText => CanPage
-        ? $"{_parentIndex + 1} / {_parentSiblings.Count}"
-        : "1 / 1";
-
-    /// <summary>Есть ли по чему листать: провалились хотя бы на уровень и пункт опознан.</summary>
-    private bool CanPage => _drill.Count > 0 && _parentIndex >= 0;
-
-    /// <summary>Притушить счётчик листания, пока листать нечего (см. <see cref="PageText"/>).</summary>
-    public double PageDim => CanPage ? 1.0 : 0.4;
-
-    /// <summary>
-    /// Счётчик уровней отчётной иерархии «текущий / всего» (напр. «3 / 6») — по образцу
-    /// позиции в панели навигации. Всего уровней = глубина иерархии, заданной в окне
-    /// настройки; текущий = глубина проваливания + 1. Пусто, если иерархия не задана.
-    /// </summary>
-    public string LevelText => _levels.Count > 0
-        // СЧЁТ ПО БЛОКАМ, А НЕ ПО УРОВНЯМ: склейка показана одной строкой и для пользователя
-        // это ОДНА ступень иерархии — столько же, сколько он видит в окне настройки.
-        ? $"{(Level < _levels.Count ? _blockNo[Level] : BlockCount - 1) + 1} / {BlockCount}"
-        : string.Empty;
 
     public ObservableCollection<ReportPathItem> Path { get; } = new();
 
-    private void RebuildPath()
+    private void RebuildPath() => RebuildTreePath(Selected);
+
+    /// <summary>
+    /// ПУТЬ В ДЕРЕВЕ – ПО ВЫБРАННОЙ СТРОКЕ (замечание пользователя, 20.10.2026: прежде путь строился только провалом, а в дереве провала нет –
+    /// стояло одно «Всё»): «Всё» / «Свойство = значение» предков / сама строка; звено на блок (склейка – одним звеном). Щелчок по звену
+    /// выделяет этого предка (<see cref="GoToLevel"/>).
+    /// </summary>
+    private void RebuildTreePath(ReportRow? row)
     {
         Path.Clear();
-        Path.Add(new ReportPathItem(AL.Services.Lang.T("Всё"), string.Empty, 0, IsChar: false, IsLast: _drill.Count == 0));
-
-        // ЗВЕНО НА БЛОК, а не на уровень: склейка показана одной строкой и провалом идёт одним
-        // шагом, — значит, и в пути ей место одно. Иначе счётчик уровней («2 / 3») расходился бы
-        // с числом звеньев, а щелчок по половине склейки означал бы возврат в никуда.
+        var values = row?.Path ?? System.Array.Empty<string>();
+        Path.Add(new ReportPathItem(AL.Services.Lang.T("Всё"), string.Empty, 0, IsChar: false, IsLast: values.Count == 0));
         var at = 0;
-        while (at < _drill.Count)
+        while (at < values.Count && at < _levels.Count)
         {
-            var end = Math.Min(BlockLast(at), _drill.Count - 1);
-            var value = JoinLabels(
-                Enumerable.Range(at, end - at + 1).Select(i => _drill[i].Value), " | ");
-            Path.Add(new ReportPathItem(_drill[at].Name, value, end + 1,
-                IsChar: true, IsLast: end == _drill.Count - 1));
+            AL.Services.ReportBuild.Check();
+            var end = Math.Min(BlockLast(at), values.Count - 1);
+            Path.Add(new ReportPathItem(DisplayName(_levels[at]), JoinLabels(Enumerable.Range(at, end - at + 1).Select(i => values[i]), " | "),
+                end + 1, IsChar: true, IsLast: end == values.Count - 1));
             at = end + 1;
+        }
+    }
+
+    /// <summary>Выделить предка выбранной строки с путём длиной <paramref name="length"/> (0 – «Всё»: первая строка).</summary>
+    private void SelectTreeAncestor(int length)
+    {
+        var values = Selected?.Path ?? System.Array.Empty<string>();
+        if (length > 0 && length >= values.Count)
+        {
+            return;   // звено самой строки – уже выделена
+        }
+
+        var target = _allRows.FirstOrDefault(r => length == 0
+            || r.Path.Count == length && r.Path.Take(length).SequenceEqual(values.Take(length)));
+        if (target is not null)
+        {
+            Selected = target;
         }
     }
 
@@ -1849,16 +1875,16 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         OnPropertyChanged(nameof(CanMovePrev));
         OnPropertyChanged(nameof(CanMoveNext));
         ApplyLineageHighlight(value);
+        RebuildTreePath(value);   // путь в дереве – по выбранной строке (20.10.2026)
     }
 
     /// <summary>
-    /// Подсветка родства в РАЗВЁРНУТОМ режиме (как в дереве «Истории»): предки выбранной строки —
-    /// бледно-зелёные, все её потомки — бледно-розовые, братья и посторонние — без подсветки.
-    /// В обычном режиме дерева нет — подсветки нет. Родство берём по отступам строк (_rowIndent).
+    /// Подсветка родства (как в дереве «Истории»): предки выбранной строки –
+    /// бледно-зелёные, все её потомки – бледно-розовые, братья и посторонние – без подсветки. Родство берём по отступам строк (_rowIndent).
     /// </summary>
     private void ApplyLineageHighlight(ReportRow? current)
     {
-        if (!_p.ExpandRows || _display.Columns.Count == 0 || !_display.Columns.Contains("__relation"))
+        if (_display.Columns.Count == 0 || !_display.Columns.Contains("__relation"))
         {
             return;
         }
@@ -1866,6 +1892,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // Сброс прежней подсветки.
         foreach (DataRow dr in _display.Rows)
         {
+            AL.Services.ReportBuild.Check();
             if (dr["__relation"] is int rel && rel != 0)
             {
                 dr["__relation"] = 0;
@@ -1892,6 +1919,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // (глубже) не трогаем.
         for (var j = i + 1; j < _rowIndent.Count && _rowIndent[j] > depth; j++)
         {
+            AL.Services.ReportBuild.Check();
             if (_rowIndent[j] == depth + 1)
             {
                 _display.Rows[j]["__relation"] = 2;
@@ -1901,6 +1929,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // Непосредственный РОДИТЕЛЬ — ближайшая вышестоящая строка на один уровень выше (и всё).
         for (var k = i - 1; k >= 0; k--)
         {
+            AL.Services.ReportBuild.Check();
             if (_rowIndent[k] < depth)
             {
                 if (_rowIndent[k] == depth - 1)
@@ -1910,6 +1939,195 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
                 break; // нашли границу родителя — предков выше уже не подсвечиваем
             }
+        }
+    }
+
+    // ==================== Дерево строк (решение пользователя, 15.10.2026) ====================
+    //
+    // ИЕРАРХИЯ СТРОК РАСКРЫВАЕТСЯ И СВОРАЧИВАЕТСЯ, КАК ДЕРЕВО: у строки с ветвями слева кружок с плюсом или минусом (вид – значок
+    // раскрытия деревьев, «TreeExpander»); отчёт всегда строится развёрнутым, свёрнутые ветви прячет отбор вида. Галочка «Развернуть
+    // отчётную иерархию» снята. Раскрытые ветви помнятся по пути строки и переживают пересборку (галочки, Ctrl+0, Shift+Пробел).
+
+    private const string TreeDepthColumn = "__depth";
+    private const string TreeToggleColumn = "__toggle";
+    private const string TreeHiddenColumn = "__hidden";
+
+    /// <summary>Пути раскрытых строк (значения уровней через служебный разделитель).</summary>
+    private readonly HashSet<string> _expandedNodes = new(StringComparer.Ordinal);
+
+    /// <summary>Раскрыть всё при первой сборке (<see cref="BalanceReportParams.TreeAllExpanded"/>) – только раз.</summary>
+    private bool _treeSeeded;
+
+    private static string NodeKey(ReportRow row) => string.Join("\u001f", row.Path);
+
+    /// <summary>У строки есть ветви: следующая строка отчёта глубже.</summary>
+    private bool HasBranches(int index)
+        => index >= 0 && index + 1 < _rowIndent.Count && _rowIndent[index + 1] > _rowIndent[index];
+
+    /// <summary>Все ветви раскрыты (кнопка «Развернуть/свернуть все ветви»).</summary>
+    public bool AllExpanded
+    {
+        get
+        {
+            var any = false;
+            for (var i = 0; i < _allRows.Count; i++)
+            {
+                AL.Services.ReportBuild.Check();
+                if (HasBranches(i))
+                {
+                    any = true;
+                    if (!_expandedNodes.Contains(NodeKey(_allRows[i])))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return any;
+        }
+        set
+        {
+            if (value)
+            {
+                for (var i = 0; i < _allRows.Count; i++)
+                {
+                    AL.Services.ReportBuild.Check();
+                    if (HasBranches(i))
+                    {
+                        _expandedNodes.Add(NodeKey(_allRows[i]));
+                    }
+                }
+            }
+            else
+            {
+                _expandedNodes.Clear();
+            }
+
+            // Выбранная строка ушла в свёрнутую ветвь – выбранным становится её верхний предок.
+            var keep = Selected;
+            if (!value && keep is not null && keep.Index < _rowIndent.Count)
+            {
+                var k = keep.Index;
+                while (k > 0 && _rowIndent[k] > 0)
+                {
+                    AL.Services.ReportBuild.Check();
+                    k--;
+                }
+
+                keep = _allRows[k];
+            }
+
+            RefreshTree(keep);
+        }
+    }
+
+    /// <summary>Кружок первого столбца (ReportTreeColumn).</summary>
+    public void ToggleRow(DataRowView row)
+    {
+        if (row["__id"] is int id)
+        {
+            ToggleNodeAt(id);
+        }
+    }
+
+    /// <summary>Кружок строки с номером <paramref name="index"/> (скрытый «__id»).</summary>
+    public void ToggleNodeAt(int index)
+    {
+        if (index >= 0 && index < _allRows.Count)
+        {
+            ToggleNode(_allRows[index]);
+        }
+    }
+
+    /// <summary>Раскрыть либо свернуть ветвь строки (кружок, двойной щелчок, Enter).</summary>
+    public void ToggleNode(ReportRow? row)
+    {
+        if (row is null || !HasBranches(row.Index))
+        {
+            return;
+        }
+
+        var key = NodeKey(row);
+        if (!_expandedNodes.Remove(key))
+        {
+            _expandedNodes.Add(key);
+        }
+
+        RefreshTree(row);
+    }
+
+    /// <summary>Пересчитать кружки и спрятанные строки, отбор вида и выбрать строку.</summary>
+    private void RefreshTree(ReportRow? select)
+    {
+        // Отбор снимаем на время записи: иначе вид перестраивался бы на каждой строке.
+        _display.DefaultView.RowFilter = string.Empty;
+        ApplyTree();
+        ApplyFilter();
+        if (select is not null && Rows.Contains(select))
+        {
+            Selected = select;
+        }
+
+        OnPropertyChanged(nameof(AllExpanded));
+    }
+
+    /// <summary>Разметить дерево: ступень, кружок, спрятана ли строка (под свёрнутым предком).</summary>
+    private void ApplyTree()
+    {
+        if (!_display.Columns.Contains(TreeHiddenColumn) || _display.Rows.Count != _allRows.Count)
+        {
+            return;
+        }
+
+        if (_p.TreeAllExpanded && !_treeSeeded)
+        {
+            for (var i = 0; i < _allRows.Count; i++)
+            {
+                AL.Services.ReportBuild.Check();
+                if (HasBranches(i))
+                {
+                    _expandedNodes.Add(NodeKey(_allRows[i]));
+                }
+            }
+        }
+
+        _treeSeeded = true;
+        var collapsedAt = int.MaxValue;   // ступень ближайшего свёрнутого предка
+        for (var i = 0; i < _allRows.Count; i++)
+        {
+            AL.Services.ReportBuild.Check();
+            var depth = _rowIndent[i];
+            var hidden = depth > collapsedAt;
+            if (!hidden)
+            {
+                collapsedAt = int.MaxValue;
+            }
+
+            var toggle = 0;
+            if (HasBranches(i))
+            {
+                var open = _expandedNodes.Contains(NodeKey(_allRows[i]));
+                toggle = open ? 2 : 1;
+                if (!hidden && !open)
+                {
+                    collapsedAt = depth;
+                }
+            }
+
+            var dr = _display.Rows[i];
+            SetIfDiffers(dr, TreeDepthColumn, depth);
+            SetIfDiffers(dr, TreeToggleColumn, toggle);
+            SetIfDiffers(dr, TreeHiddenColumn, hidden ? 1 : 0);
+        }
+
+        OnPropertyChanged(nameof(AllExpanded));
+    }
+
+    private static void SetIfDiffers(DataRow row, string column, int value)
+    {
+        if (row[column] is not int old || old != value)
+        {
+            row[column] = value;
         }
     }
 
@@ -1928,7 +2146,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     // СТРОКИ ФОРМЫ СЧИТАЮТСЯ, ТОЛЬКО ПОКА ЕСТЬ ЧТО ПОКАЗЫВАТЬ. Строки формы — это измерители, и
     // от поиска их число не меняется: не найдя ничего, таблица пустела, а счётчик в форме
     // по-прежнему обещал «1 / 12» и стрелки водили по сетке без единого значения.
-    private int NavCount => IsFormMode ? (Rows.Count == 0 ? 0 : _form.Rows.Count) : Rows.Count;
+    private int NavCount => IsFormMode ? (Rows.Count == 0 ? 0 : _form.Table.Rows.Count) : Rows.Count;
 
     public string PositionText => NavCount == 0 ? "0 / 0" : $"{NavIndex + 1} / {NavCount}";
 
@@ -1995,6 +2213,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// Теперь набор берётся из СЛОВАРЯ характеристики (тот же, что показывает дерево
     /// справочника), и строка есть у каждого известного значения — с нулями там, где ничего не
     /// было. Не хочет пользователь их видеть — ставит галочку, и всё возвращается к прежнему.
+    /// С 01.10.2026 (решение пользователя) «словарь» – значения, ИСПОЛЬЗОВАННЫЕ субъектом отчёта
+    /// (см. UsedRows), а не общий словарь справочника.
     ///
     /// Промежутки словаря не имеют: они перечисляются календарём. Критерий уровня
     /// (<c>FilterValues</c>) набор сужает: раз уровень отобран по значениям, чужих в нём нет.
@@ -2003,6 +2223,30 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         => _p.HideZeroRows || level < 0 || level >= _levels.Count
             ? System.Array.Empty<string>()
             : DictionaryValuesOf(_levels[level]);
+
+    /// <summary>Движения отчёта после допкритериев уровней строк и заголовка – раз на отчёт.</summary>
+    private List<DataRow>? _usedRows;
+
+    private List<DataRow> UsedRows()
+    {
+        if (_usedRows is not null)
+        {
+            return _usedRows;
+        }
+
+        IEnumerable<DataRow> rows = _source.Rows.Cast<DataRow>();
+        foreach (var c in _levels.Concat(_columnLines))
+        {
+            AL.Services.ReportBuild.Check();
+            if (c.FilterValues is { Count: > 0 } vals)
+            {
+                var set = new HashSet<string>(vals, StringComparer.CurrentCulture);
+                rows = rows.Where(r => (CharacteristicKey.FilterHas(set, CharValue(r, c)) != c.FilterNegated));   // «[пусто]» – и незаполненное (18.10.2026)
+            }
+        }
+
+        return _usedRows = rows.ToList();
+    }
 
     /// <summary>
     /// Словарь ОДНОЙ характеристики (уровня строк либо строки заголовка). Читается раз на отчёт:
@@ -2019,26 +2263,19 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var values = new List<string>();
         if (!string.Equals(ch.Category, CharacteristicKey.PeriodCategory, System.StringComparison.Ordinal))
         {
-            try
-            {
-                values.AddRange(_repo.GetCharacteristicValues(ch.Category, ch.Name));
-
-                // СВЯЗКА СТОРОН — ОДИН УРОВЕНЬ ИЗ ДВУХ ПОЛЕЙ: значения берём у обоих, иначе
-                // расходная половина осталась бы без своих строк.
-                if (!string.IsNullOrEmpty(ch.LinkedExpenseName))
-                {
-                    values.AddRange(_repo.GetCharacteristicValues(ch.LinkedCategory, ch.LinkedExpenseName!));
-                }
-            }
-            catch
-            {
-                // словарь не прочитался — отчёт строится по данным, как прежде
-            }
+            // ТОЛЬКО ЗНАЧЕНИЯ, ИСПОЛЬЗОВАННЫЕ СУБЪЕКТОМ ОТЧЁТА (решение пользователя, 01.10.2026):
+            // в отчётах субъекта не показываются ни в каком случае значения, им не использованные.
+            // Прежде набор брался из общего словаря характеристики (справочника) – и в отчёт
+            // Михаила попадали названия чужих объектов. Теперь – из движений отчёта, прошедших
+            // допкритерии уровней (субъект задаётся критерием «Субъект: имя = …»), за всё время:
+            // значение, бывшее у субъекта и сейчас нулевое, остаётся строкой с нулями.
+            // Связка сторон учтена в CharValue (у расхода – расходное поле).
+            values.AddRange(UsedRows().Select(r => CharValue(r, ch)));
 
             if (ch.FilterValues is { Count: > 0 } vals)
             {
                 var allowed = new HashSet<string>(vals, StringComparer.CurrentCulture);
-                values = values.Where(allowed.Contains).ToList();
+                values = values.Where(v => CharacteristicKey.FilterHas(allowed, v) != ch.FilterNegated).ToList();
             }
         }
 
@@ -2049,48 +2286,6 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         _dictKeys[cacheKey] = result;
         return result;
-    }
-
-    /// <summary>
-    /// СОЧЕТАНИЯ СЛОВАРНЫХ ЗНАЧЕНИЙ склеенного блока уровней — для листания ◄►. Уровень без
-    /// словаря (промежуток) сочетаний не даёт вовсе: перечислять его по календарю — дело самих
-    /// строк. Предохранитель по числу сочетаний: на большом справочнике их произведение растёт
-    /// быстро, а листание должно оставаться мгновенным.
-    /// </summary>
-    private IEnumerable<string> DictionaryCombos(IReadOnlyList<int> span)
-    {
-        const int MaxCombos = 5000;
-
-        if (_p.HideZeroRows || span.Count == 0)
-        {
-            return System.Array.Empty<string>();
-        }
-
-        var parts = span.Select(DictionaryKeys).ToList();
-        if (parts.Any(p => p.Count == 0))
-        {
-            return System.Array.Empty<string>();
-        }
-
-        var total = 1L;
-        foreach (var p in parts)
-        {
-            total *= p.Count;
-            if (total > MaxCombos)
-            {
-                return System.Array.Empty<string>();
-            }
-        }
-
-        IEnumerable<string> combos = new[] { string.Empty };
-        for (var i = 0; i < parts.Count; i++)
-        {
-            var part = parts[i];
-            var first = i == 0;
-            combos = combos.SelectMany(prefix => part.Select(v => first ? v : prefix + PartSep + v));
-        }
-
-        return combos.ToList();
     }
 
     private IEnumerable<DataRow> FilteredRows(int drillDepth)
@@ -2104,23 +2299,12 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // перебор шёл по одним уровням строк.
         foreach (var ch in _levels.Concat(_columnLines))
         {
+            AL.Services.ReportBuild.Check();
             if (ch.FilterValues is { Count: > 0 } vals)
             {
                 var set = new HashSet<string>(vals, StringComparer.CurrentCulture);
-                rows = rows.Where(r => set.Contains(CharValue(r, ch)));
+                rows = rows.Where(r => (CharacteristicKey.FilterHas(set, CharValue(r, ch)) != ch.FilterNegated));   // «[пусто]» – и незаполненное (18.10.2026)
             }
-        }
-
-        // Провал по уровням: _drill[i] — значение, выбранное на уровне i (с учётом связки фаз).
-        // ВАЖНО: level/v — ЛОКАЛЬНЫЕ копии на итерацию. rows — ЛЕНИВАЯ последовательность, её
-        // Where(...) вычисляется позже (в GroupBy). Если захватить переменную цикла i напрямую,
-        // все лямбды увидят её КОНЕЧНОЕ значение — фильтр провала считал бы не тот уровень, и на
-        // нижних уровнях не оставалось бы строк (корень при этом считал бы, т.к. провалов нет).
-        for (var i = 0; i < drillDepth && i < _drill.Count; i++)
-        {
-            var level = i;
-            var v = _drill[i].Value;
-            rows = rows.Where(r => LevelValue(r, level) == v);
         }
 
         // «НЕ ПОКАЗЫВАТЬ ПУСТЫЕ» ЗДЕСЬ НЕ ДЕЙСТВУЕТ — И ЭТО СУЩЕСТВЕННО.
@@ -2137,184 +2321,31 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         return rows;
     }
 
-    /// <summary>Упорядоченные значения РОДИТЕЛЬСКОГО уровня (последнего провала) — по ним листаем
-    /// ◄► на нижних уровнях (как «верхний список»). Пусто, если не провалено ни разу.</summary>
-    private List<string> ParentSiblings()
-    {
-        var last = _drill.Count - 1;
-        if (last < 0)
-        {
-            return new List<string>();
-        }
-
-        // ЛИСТАЕМ ПО БЛОКУ, А НЕ ПО УРОВНЮ. Родительская строка, из которой провалились, — это
-        // строка склейки целиком («Груша | 100,00»), и соседями ей приходятся такие же строки,
-        // а не значения одного её столбца. Иначе под склейкой «Название + Цена» листать было бы
-        // нечего: цена у названия одна, и сосед у неё всегда один — он сам.
-        var start = BlockStart(last);
-        var span = Enumerable.Range(start, last - start + 1).ToArray();
-
-        // Соседи считаются ПО ТЕМ ЖЕ ПРАВИЛАМ, что и строки отчёта: промежутки вне отчётного
-        // периода в отчёт не попали (см. KeepLevelGroup), и листать по ним нельзя — счётчик
-        // «n / N» показывал бы сотни несуществующих месяцев, а стрелка уводила бы в пустоту.
-        var periodParent = span.Any(i => i < _levels.Count
-            && string.Equals(_levels[i].Category, CharacteristicKey.PeriodCategory,
-                System.StringComparison.Ordinal));
-
-        // ПРОМЕЖУТКИ ЛИСТАЮТСЯ ПО КАЛЕНДАРЮ — тем же перечислением, каким они заводятся
-        // строками: месяц без движений в отчёте есть, и листать по нему тоже надо. Годится
-        // только для блока из ОДНОГО промежутка (склеивать промежуток с чем-то ещё нельзя).
-        if (periodParent && span.Length == 1)
-        {
-            var above = _drill.Take(start).Select((d, i) => (Level: i, d.Value)).ToList();
-            var (winStart, winEnd) = PeriodWindow(above);
-            var slices = PeriodsWithin(_levels[start].Name, winStart, winEnd);
-            if (slices is not null)
-            {
-                // ПО ТЕМ ЖЕ ПРАВИЛАМ, ЧТО И СТРОКИ (см. Walk): промежуток попадает в список,
-                // если в нём было движение ЛИБО в его границах что-то существовало. Иначе
-                // счётчик обещал бы двенадцать месяцев там, где строк шесть, а стрелка ◄
-                // уводила бы в месяцы, которых в отчёте нет.
-                // ДВИЖЕНИЕ — ЛЮБОЕ, как и в Walk (там перечисленный промежуток проверку
-                // «есть ли оборот» не проходит вовсе: он отчётный по построению). Отбор по
-                // обороту здесь расходился бы со строками: месяц, в котором движение есть, но
-                // оно за границей периода, на экране был бы, а в списке соседей — нет.
-                var moved = new HashSet<string>(
-                    FilteredRows(start).Select(r => LevelValue(r, start)),
-                    StringComparer.Ordinal);
-                var pool = BalanceRowsFor(above);
-                return slices
-                    .Where(x => moved.Contains(x.Label)
-                                || ExistedWithin(pool,
-                                    x.Start > winStart ? x.Start : winStart,
-                                    x.End < winEnd ? x.End : winEnd))
-                    .Select(x => x.Label)
-                    .ToList();
-            }
-        }
-
-        // СОСЕДИ СЧИТАЮТСЯ ПО СТРОКАМ ОТЧЁТА, А НЕ ПО ОДНИМ ДВИЖЕНИЯМ (правило пользователя).
-        // Под промежутком строка заводится всему, что в нём ЛЕЖАЛО: у такой строки движений нет
-        // вовсе, и в списке соседей её не находилось — стрелки ◄► гасли, а счётчик уверял
-        // «1 / 1». Набор для остатков даёт ровно те же строки, что показаны в отчёте.
-        var rows = FilteredRows(start);
-        var upto = Math.Min(start, _levels.Count);
-        var periodAbove = Enumerable.Range(0, upto).Any(i => PeriodLevel(_levels[i]));
-
-        // Условия — ТЕ ЖЕ, ЧТО У СТРОК (useBal в Walk): у уровней-движений остатка нет, и строк
-        // «по тому, что лежало», там не заводится — соседей по ним считать тоже не из чего.
-        var movementAbove = Enumerable.Range(0, upto).Any(i => MovementLevel(_levels[i]))
-            || span.Any(i => i < _levels.Count && MovementLevel(_levels[i]));
-
-        // И НЕ ПОПОЛНЯЕМ БЛОК-ПРОМЕЖУТОК: у уровня-промежутка строки заводятся по движениям
-        // (см. useBal: там же !isPeriod), а набор для остатков промежутками не ограничен —
-        // в соседи попали бы месяцы за пределами того года, в который провалились.
-        if (!_p.ExpandRows && periodAbove && !movementAbove && !periodParent
-            && (_p.UseOpening || _p.UseClosing) && !TotalsMode)
-        {
-            // И ЗДЕСЬ — ТОЛЬКО СУЩЕСТВОВАВШЕЕ В ГРАНИЦАХ промежутков пути: набор для остатков
-            // временем не ограничен, и в соседи попало бы всё, что когда-либо было в базе.
-            var above = _drill.Take(start).Select((d, i) => (Level: i, d.Value)).ToList();
-            var (winStart, winEnd) = PeriodWindow(above);
-            rows = rows.Concat(ExistingWithin(BalanceRowsFor(above), winStart, winEnd));
-        }
-
-        var keys = rows
-            .Where(r => !periodParent || InTurnover(r))
-            .Select(r => string.Join(PartSep, span.Select(i => LevelValue(r, i))))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-
-        // ЛИСТАНИЕ ◄► ИДЁТ ПО ТЕМ ЖЕ СТРОКАМ, ЧТО И ОТЧЁТ: со снятой галочкой «не показывать
-        // нулевые» строки заводятся по словарю (см. DictionaryKeys), значит и соседей столько
-        // же. Склейка нескольких уровней даёт сочетания их значений — как и сами строки.
-        keys = keys.Concat(DictionaryCombos(span)).Distinct(StringComparer.Ordinal).ToList();
-
-        // «Не показывать пустые» — как и в самих строках, но уровень без единого соседа эта
-        // галочка не оставляет (иначе листать было бы нечего там, где строка на экране есть).
-        var shown = keys.Where(v => !v.Split(PartSep).Any(string.IsNullOrEmpty)).ToList();
-        var result = !_p.HideEmpty || shown.Count == 0 ? keys : shown;
-
-        // ПО ЧАСТЯМ, А НЕ ПО СКЛЕЕННОЙ СТРОКЕ. Разделитель блока — служебный знак, и языковое
-        // сравнение его попросту не замечает: «Груша|Я» и «Грушевка|А» сравнивались бы как
-        // «ГрушаЯ» и «ГрушевкаА», и порядок листания разошёлся бы с порядком строк отчёта.
-        // Одинаковость — строгая (Ordinal): по ней же ищется текущий пункт (IndexOf).
-        return result.OrderBy(v => v, BlockKeyOrder).ToList();
-    }
-
-    /// <summary>
-    /// ГРАНИЦЫ, ЗАДАННЫЕ ПРОМЕЖУТКАМИ ПУТИ (пересечение). Нужны там, где промежуток стои́т под
-    /// промежутком: «Месяц» внутри «2026-1 кв.» перечисляется только по этому кварталу.
-    /// </summary>
-    private (DateTime Start, DateTime End) PeriodWindow(
-        IReadOnlyList<(int Level, string Value)> path)
-    {
-        var start = DateTime.MinValue;
-        var end = DateTime.MaxValue;
-        foreach (var (level, value) in path)
-        {
-            if (level >= _levels.Count || !PeriodLevel(_levels[level]))
-            {
-                continue;
-            }
-
-            var slice = PeriodsWithin(_levels[level].Name, start, end)
-                ?.FirstOrDefault(x => string.Equals(x.Label, value, System.StringComparison.Ordinal));
-            if (slice is { } sl && sl.Label is not null)
-            {
-                if (sl.Start > start) { start = sl.Start; }
-                if (sl.End < end) { end = sl.End; }
-                continue;
-            }
-
-            // ПЕРЕЧИСЛИТЬ НЕ ВЫШЛО (открытое начало отчёта, слишком мелкая нарезка) — берём
-            // ОБРАЗЕЦ ДАТЫ, как это делает сама сборка. Без него границы оставались бы во всю
-            // ось времени, и «что существовало в этом промежутке» считалось бы на края отчёта:
-            // столбец, нужный строке, в отчёт бы не попал, а в соседи попало бы всё подряд.
-            var sample = FilteredRows(level + 1).FirstOrDefault();
-            if (sample is not null && sample["__date"] is DateTime sd)
-            {
-                var (ps, pe) = CharacteristicKey.PeriodBounds(_levels[level].Name, sd);
-                if (ps > start) { start = ps; }
-                if (pe < end) { end = pe; }
-            }
-        }
-
-        return (start, end);
-    }
-
-    /// <summary>Порядок строк блока: сравнение ПО ЧАСТЯМ, каждая — по языковым правилам.</summary>
-    private static readonly IComparer<string> BlockKeyOrder = Comparer<string>.Create((a, b) =>
-    {
-        var pa = a.Split(PartSep);
-        var pb = b.Split(PartSep);
-        for (var i = 0; i < pa.Length && i < pb.Length; i++)
-        {
-            var cmp = StringComparer.CurrentCulture.Compare(pa[i], pb[i]);
-            if (cmp != 0)
-            {
-                return cmp;
-            }
-        }
-
-        return pa.Length.CompareTo(pb.Length);
-    });
-
-    /// <summary>Значения блока последнего провала, склеенные в один ключ (как в ParentSiblings).</summary>
-    private string CurrentSiblingKey()
-    {
-        var last = _drill.Count - 1;
-        if (last < 0)
-        {
-            return string.Empty;
-        }
-
-        var start = BlockStart(last);
-        return string.Join(PartSep,
-            Enumerable.Range(start, last - start + 1).Select(i => _drill[i].Value));
-    }
-
     private void Rebuild()
+    {
+        var outer = !ReportBuild.IsActive;
+        using var build = ReportBuild.Scope();
+        try
+        {
+            ReportBuild.Check();
+            RebuildCore();
+            ReportBuild.Check();
+        }
+        catch (OperationCanceledException) when (_shown && outer)
+        {
+            build.Dispose();
+            _display.Rows.Clear();
+            _allRows.Clear();
+            _rowIndent.Clear();
+            OnPropertyChanged(nameof(View));
+            OnPropertyChanged(nameof(PositionText));
+            OnPropertyChanged(nameof(CanMovePrev));
+            OnPropertyChanged(nameof(CanMoveNext));
+            _dialog.ShowMessage(Lang.T(EscapeCancelledMessage));
+        }
+    }
+
+    private void RebuildCore()
     {
         // ВАЖНО: снять активный фильтр перед правкой строк. Иначе при добавлении строк
         // DataView пересчитывает индекс и вычисляет [char] LIKE '…' на строке в
@@ -2372,9 +2403,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var from = _p.From;
         var to = _p.To;
 
-        // УЗЛЫ отчёта. Обычный режим — группы ОДНОГО (текущего) уровня. Развёрнутый режим —
-        // ВСЯ иерархия сверху вниз: родитель, затем его дети с бо́льшим отступом (как дерево, но
-        // одной таблицей). Провал (_drill) в развёрнутом режиме не применяется — показывается всё.
+        // УЗЛЫ отчёта – ВСЯ иерархия сверху вниз: родитель, затем его дети с бо́льшим отступом (дерево одной таблицей).
         // ПУТЬ узла (значения по уровням сверху донизу) нужен ОСТАТКАМ в промежутках: по нему
         // собирается набор строк без отбора по самому промежутку (см. BalanceRowsFor); кэш этих
         // наборов очищен в начале сборки.
@@ -2400,6 +2429,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             var map = new Dictionary<string, List<DataRow>>(StringComparer.Ordinal);
             foreach (var r in rows)
             {
+                AL.Services.ReportBuild.Check();
                 var k = value(r);
                 if (!map.TryGetValue(k, out var lst))
                 {
@@ -2484,7 +2514,22 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
                 void One(string key, bool allowEmpty)
                 {
-                    if (_p.HideEmpty && !allowEmpty && string.IsNullOrEmpty(key))
+                    // «НЕ ПОКАЗЫВАТЬ ВЕТВИ С ПУСТЫМ ЗНАЧЕНИЕМ» (12.10.2026): ветвь «(н/з)» – прочь вместе со всем, что ниже. Решается на
+                    // последнем уровне блока (у склейки – пусты все поля); промежутки «Периодов» пустыми не бывают.
+                    if (_p.HideEmptyBranches && !isPeriod && string.IsNullOrEmpty(key) && cur == last && values.All(string.IsNullOrEmpty))
+                    {
+                        return;
+                    }
+
+                    // «НЕ ПОКАЗЫВАТЬ СТРОКИ С ПУСТЫМ ЗНАЧЕНИЕМ НИ В ОДНОМ ТЕКСТОВОМ СТОЛБЦЕ» (решение
+                    // пользователя, 01.10.2026; прежде – «хотя бы в одном»): строка прячется, только если
+                    // пусто ВСЁ её значение (у склейки – все поля) и ниже по иерархии тоже одни н/з. Решается
+                    // на последнем уровне блока, когда известны все его поля; промежуточные поля склейки не
+                    // отсекаются.
+                    if (_p.HideEmpty && !allowEmpty && string.IsNullOrEmpty(key) && cur == last
+                        && values.All(string.IsNullOrEmpty)
+                        && DeeperEmpty(mvGroups.TryGetValue(key, out var em) ? em : null, last)
+                        && DeeperEmpty(balGroups.TryGetValue(key, out var eb) ? eb : null, last))
                     {
                         return;
                     }
@@ -2538,7 +2583,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     // годом позже, — с нулями во всех ячейках.
                     //
                     // СНЯТА ГАЛОЧКА «НЕ ПОКАЗЫВАТЬ НУЛЕВЫЕ» — ИМЕННО ЭТОГО И ХОТЯТ (решение
-                    // пользователя, 10.09.2026): показывается ВЕСЬ словарь, в каждом промежутке
+                    // пользователя, 10.09.2026): показывается ВЕСЬ словарь (с 01.10.2026 – значения, использованные субъектом отчёта), в каждом промежутке
                     // и на каждом уровне, с нулями там, где ничего не было. Захочет иначе —
                     // поставит галочку.
                     // НАРАСТАЮЩИЙ ИТОГ: строка без движений в промежутке жива, если оборот был
@@ -2583,6 +2628,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
                 foreach (var key in keys)
                 {
+                    AL.Services.ReportBuild.Check();
                     One(key, allowEmpty: false);
                 }
 
@@ -2590,7 +2636,9 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 // пользователя). Провалившись в грушу, у которой цвет не указан, пользователь
                 // попадал на пустой уровень: единственное значение — «(не задано)» — убирала
                 // галочка. Показать его лучше, чем показать пустоту: строка есть, и она одна.
-                if (madeHere == 0 && _p.HideEmpty
+                // Только при провале (свёрнутый отчёт): в развёрнутом уровня «без строк» не бывает – там
+                // пустая строка, под которой одни н/з, прячется (решение пользователя, 01.10.2026).
+                if (madeHere == 0 && _p.HideEmpty && !expand
                     && (mvGroups.ContainsKey(string.Empty) || balGroups.ContainsKey(string.Empty)))
                 {
                     One(string.Empty, allowEmpty: true);
@@ -2600,70 +2648,9 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             Walk(movements, balance, first, path, new List<string>(), hasPeriod, pStart, pEnd, crossOut);
         }
 
-        if (_p.ExpandRows && _levels.Count > 0)
-        {
-            var all = FilteredRows(0).ToList();
-            Step(all, all, 0, 0, new List<(int Level, string Value)>(),
-                false, DateTime.MinValue, DateTime.MaxValue, false, expand: true);
-        }
-        else
-        {
-            // Данные текущей ступени: допкритерии + провал + «скрыть пустые» (FilteredRows).
-            // Провал уже задал значения верхних уровней — от них и берём начальные границы
-            // промежутков, набор для остатков и признак «выше стоял уровень-движение».
-            var basePath = _drill.Select((d, i) => (Level: i, d.Value)).ToList();
-            var stepMv = FilteredRows(_drill.Count).ToList();
-
-            var baseHasPeriod = false;
-            var baseStart = DateTime.MinValue;
-            var baseEnd = DateTime.MaxValue;
-            var baseCross = false;
-            for (var i = 0; i < _drill.Count && i < _levels.Count; i++)
-            {
-                if (MovementLevel(_levels[i]))
-                {
-                    baseCross = true;
-                }
-
-                if (!PeriodLevel(_levels[i]))
-                {
-                    continue;
-                }
-
-                // ГРАНИЦЫ ПРОМЕЖУТКА — ПО ЕГО ПОДПИСИ, А НЕ ПО ОБРАЗЦУ ДАТЫ ИЗ ДВИЖЕНИЙ. Прежде
-                // брали дату первого движения ступени, а их там может не быть ни одного: груша,
-                // купленная в январе, в марте не двигалась. Признак «выше стоял промежуток» тогда
-                // не ставился, набор для остатков не подставлялся — и следующий уровень выходил
-                // ПУСТЫМ, хотя строка с остатком в родителе стояла.
-                var slice = PeriodsWithin(_levels[i].Name, baseStart, baseEnd)
-                    ?.FirstOrDefault(x =>
-                        string.Equals(x.Label, _drill[i].Value, System.StringComparison.Ordinal));
-
-                if (slice is { } sl && sl.Label is not null)
-                {
-                    baseHasPeriod = true;
-                    if (sl.Start > baseStart) { baseStart = sl.Start; }
-                    if (sl.End < baseEnd) { baseEnd = sl.End; }
-                    continue;
-                }
-
-                if (stepMv.Count == 0)
-                {
-                    continue;   // перечислить нельзя и движений нет — границы взять неоткуда
-                }
-
-                baseHasPeriod = true;
-                var sample = stepMv[0]["__date"] is DateTime sd ? sd : to;
-                var (ps, pe) = CharacteristicKey.PeriodBounds(_levels[i].Name, sample);
-                if (ps > baseStart) { baseStart = ps; }
-                if (pe < baseEnd) { baseEnd = pe; }
-            }
-
-            var stepBal = baseHasPeriod ? BalanceRowsFor(basePath) : stepMv;
-
-            Step(stepMv, stepBal, Level, 0, basePath,
-                baseHasPeriod, baseStart, baseEnd, baseCross, expand: false);
-        }
+        var all = FilteredRows(0).ToList();
+        Step(all, all, 0, 0, new List<(int Level, string Value)>(),
+            false, DateTime.MinValue, DateTime.MaxValue, false, expand: _levels.Count > 0);
 
         // ГРУППЫ СТОЛБЦОВ, В КОТОРЫХ ХОТЬ ЧТО-ТО ЕСТЬ (решение пользователя, 10.09.2026):
         // ключ ячейки перекрёстного отчёта начинается с метки своей группы («x0_», «x1_», …),
@@ -2679,10 +2666,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         // СОБРАННЫЕ СТРОКИ ДО ОТБОРА: показывать или прятать решаем, когда собраны все.
         var built = new List<(System.Data.DataRow Row, int Indent, bool NonZero, string Raw,
-            string Label, string? BlockLabel, Dictionary<string, string> Cells)>();
+            string Label, string? BlockLabel, Dictionary<string, string> Cells, IReadOnlyList<string> Path)>();
 
         foreach (var node in nodes)
         {
+            AL.Services.ReportBuild.Check();
             // КРЕСТИК ВМЕСТО ОСТАТКА — у СВОЙСТВ ФАЗЫ: фаза характеризует движение (чем оно
             // было), а не наличие; «остаток по фазе Приход» — бессмыслица, и числа там взять
             // неоткуда. Считаем и ВЫШЕЛЕЖАЩИЕ уровни: раз фаза стои́т выше, остатка нет и у
@@ -2749,6 +2737,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             var attachedStart = BlockStart(node.NodeLevel);
             for (var j = 1; j < nodeParts.Length; j++)
             {
+                AL.Services.ReportBuild.Check();
                 var attachedColumn = AttachedKey(attachedStart, j - 1);
                 if (!_display.Columns.Contains(attachedColumn))
                 {
@@ -2777,6 +2766,365 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             var totals = totalsMode;
             foreach (var f in fields)
             {
+                AL.Services.ReportBuild.Check();
+
+                // ИЗНОС (решение пользователя, 01.10.2026) – не сумма, а среднее на МОМЕНТ ОСТАТКА
+                // (начало либо конец, у промежутков – их границы). Обороты, «Итоги», строки-движения
+                // и строки без объектов под необязательством – крестик (см. WearRule).
+                if (f.Key == "wear")
+                {
+                    void PutWear(string key, DateTime? at)
+                    {
+                        if (totals || phaseRows || at is not DateTime m || WearAt(balSet, m) is not { } w)
+                        {
+                            CrossWear(key);
+                            return;
+                        }
+
+                        if (w.Percent != 0m)
+                        {
+                            anyNonZero = true;
+                            liveGroups.Add(GroupOf(key));
+                        }
+
+                        var t = _p.HideZeroValues && w.Percent == 0m
+                            ? string.Empty
+                            : (w.Approx ? "~ " : string.Empty) + Format(f.Key, w.Percent);
+                        dr[key] = t;
+                        dr[key + SortSuffix] = w.Percent;
+                        cells[key] = t;
+                    }
+
+                    void CrossWear(string key)
+                    {
+                        dr[key] = "×";
+                        dr[key + SortSuffix] = 0m;
+                        cells[key] = "×";
+                    }
+
+                    if (_p.UseOpening)
+                    {
+                        PutWear($"{prefix}open_{f.Key}", bFrom);
+                    }
+
+                    // ОБОРОТ ИЗНОСА – ПРИРОСТ ПРОЦЕНТА за промежуток (решение пользователя, 11.10.2026; прежде крестик): износ на
+                    // конец минус износ на начало (нарастающим итогом – с начала отчётного периода). Не было объектов под
+                    // необязательством на начало – там ноль: зарезервированный внутри промежутка отдаёт ему весь износ (как и
+                    // амортизация). Раздельные обороты: рост – в приходе, убыль (группа сменила состав) – в расходе.
+                    (decimal Diff, bool Approx)? WearTurn()
+                    {
+                        var (set, s, e) = cum is not null
+                            ? (cum, from, cumEnd is DateTime ce && ce < to ? ce : to)
+                            : (balSet, bFrom ?? from, bTo);
+                        if (totals || phaseRows || WearAt(set, e) is not { } end)
+                        {
+                            return null;
+                        }
+
+                        var start = s is DateTime sd ? WearAt(set, sd) : null;   // начала нет (отчёт «с самого начала») – ноль
+                        return (end.Percent - (start?.Percent ?? 0m), end.Approx || start?.Approx == true);
+                    }
+
+                    void PutWearValue(string key, decimal value, bool approx)
+                    {
+                        if (value != 0m)
+                        {
+                            anyNonZero = true;
+                            liveGroups.Add(GroupOf(key));
+                        }
+
+                        var t = _p.HideZeroValues && value == 0m
+                            ? string.Empty
+                            : (approx ? "~ " : string.Empty) + Format(f.Key, value);
+                        dr[key] = t;
+                        dr[key + SortSuffix] = value;
+                        cells[key] = t;
+                    }
+
+                    if (_p.UseTurnover)
+                    {
+                        var turn = WearTurn();
+                        if (_p.TurnoverNet)
+                        {
+                            if (turn is { } d)
+                            {
+                                PutWearValue($"{prefix}turn_{f.Key}", d.Diff, d.Approx);
+                            }
+                            else
+                            {
+                                CrossWear($"{prefix}turn_{f.Key}");
+                            }
+                        }
+                        else
+                        {
+                            if (_p.ShowIncome)
+                            {
+                                if (turn is { } d)
+                                {
+                                    PutWearValue($"{prefix}turnin_{f.Key}", Math.Max(d.Diff, 0m), d.Approx);
+                                }
+                                else
+                                {
+                                    CrossWear($"{prefix}turnin_{f.Key}");
+                                }
+                            }
+
+                            if (_p.ShowExpense)
+                            {
+                                if (turn is { } d)
+                                {
+                                    PutWearValue($"{prefix}turnout_{f.Key}", Math.Max(-d.Diff, 0m), d.Approx);
+                                }
+                                else
+                                {
+                                    CrossWear($"{prefix}turnout_{f.Key}");
+                                }
+                            }
+                        }
+                    }
+
+                    if (_p.UseClosing)
+                    {
+                        PutWear($"{prefix}close_{f.Key}", bTo);
+                    }
+
+                    continue;
+                }
+
+                // «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» (решение пользователя, 12.10.2026): одно название – один объект, независимо от
+                // прочего (куч, количества, плана, резерва, знака). Остаток – число различных названий в наличии на момент (у итога
+                // группы – по всей группе, не сумма строк); оборот – прирост: число на конец минус число на начало (нарастающим
+                // итогом – с начала периода), раздельные обороты – рост в приходе, убыль в расходе. Число названий не
+                // складывается, поэтому «Итоги» и строки-движения – крестик.
+                if (f.Key == NameCountKey)
+                {
+                    void CrossNames(string key)
+                    {
+                        dr[key] = "×";
+                        dr[key + SortSuffix] = 0m;
+                        cells[key] = "×";
+                    }
+
+                    decimal NamesAt(List<DataRow> set, DateTime at)
+                    {
+                        var names = new HashSet<int>();
+                        foreach (var r in set)
+                        {
+                            AL.Services.ReportBuild.Check();
+                            if (r["__kind"] is int nk && nk != 0)
+                            {
+                                continue;   // расходная строка – то же движение, что приходная
+                            }
+
+                            var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
+                            var dep = r["__departure"] is DateTime dv ? (DateTime?)dv : null;
+                            if (d <= at && (dep is null || dep > at) && r[AL.Data.ReportMeasure.NameRef] is int nr)
+                            {
+                                names.Add(nr);
+                            }
+                        }
+
+                        return names.Count;
+                    }
+
+                    void PutNames(string key, decimal value)
+                    {
+                        if (value != 0m)
+                        {
+                            anyNonZero = true;
+                            liveGroups.Add(GroupOf(key));
+                        }
+
+                        var t = _p.HideZeroValues && value == 0m ? string.Empty : Format(f.Key, value);
+                        dr[key] = t;
+                        dr[key + SortSuffix] = value;
+                        cells[key] = t;
+                    }
+
+                    if (_p.UseOpening)
+                    {
+                        if (totals || phaseRows)
+                        {
+                            CrossNames($"{prefix}open_{f.Key}");
+                        }
+                        else
+                        {
+                            PutNames($"{prefix}open_{f.Key}", bFrom is DateTime of ? NamesAt(balSet, of) : 0m);
+                        }
+                    }
+
+                    if (_p.UseTurnover)
+                    {
+                        decimal? turn = null;
+                        if (!totals && !phaseRows)
+                        {
+                            var (set, s, e) = cum is not null
+                                ? (cum, from, cumEnd is DateTime ce && ce < to ? ce : to)
+                                : (balSet, bFrom ?? from, bTo);
+                            turn = NamesAt(set, e) - (s is DateTime sd ? NamesAt(set, sd) : 0m);   // начала нет – ноль
+                        }
+
+                        void PutTurn(string key, Func<decimal, decimal> part)
+                        {
+                            if (turn is { } v)
+                            {
+                                PutNames(key, part(v));
+                            }
+                            else
+                            {
+                                CrossNames(key);
+                            }
+                        }
+
+                        if (_p.TurnoverNet)
+                        {
+                            PutTurn($"{prefix}turn_{f.Key}", v => v);
+                        }
+                        else
+                        {
+                            if (_p.ShowIncome)
+                            {
+                                PutTurn($"{prefix}turnin_{f.Key}", v => Math.Max(v, 0m));
+                            }
+
+                            if (_p.ShowExpense)
+                            {
+                                PutTurn($"{prefix}turnout_{f.Key}", v => Math.Max(-v, 0m));
+                            }
+                        }
+                    }
+
+                    if (_p.UseClosing)
+                    {
+                        if (totals || phaseRows)
+                        {
+                            CrossNames($"{prefix}close_{f.Key}");
+                        }
+                        else
+                        {
+                            PutNames($"{prefix}close_{f.Key}", NamesAt(balSet, bTo));
+                        }
+                    }
+
+                    continue;
+                }
+
+                // «ПРИБЫЛЬ/УБЫТОК» (решение пользователя, 11.10.2026) – прирост Труда: Труд на конец промежутка минус Труд на его
+                // начало (нарастающим итогом – с начала отчётного периода), по наличию объектов, как остатки. Только обороты; в
+                // остатках, «Итогах» и строках-движениях – крестик. Раздельные обороты: прибыль – в приходе, убыль – в расходе.
+                if (f.Key == "profit")
+                {
+                    void CrossProfit(string key)
+                    {
+                        dr[key] = "×";
+                        dr[key + SortSuffix] = 0m;
+                        cells[key] = "×";
+                    }
+
+                    decimal LaborAt(List<DataRow> set, DateTime at)
+                    {
+                        var sum = 0m;
+                        foreach (var r in set)
+                        {
+                            AL.Services.ReportBuild.Check();
+                            if (r["__kind"] is int lk && lk != 0)
+                            {
+                                continue;   // расходная строка – то же движение, что приходная
+                            }
+
+                            var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
+                            var dep = r["__departure"] is DateTime dv ? (DateTime?)dv : null;
+                            if (d <= at && (dep is null || dep > at))
+                            {
+                                sum += FieldValue(r, f.Key);
+                            }
+                        }
+
+                        return sum;
+                    }
+
+                    decimal? ProfitTurn()
+                    {
+                        var (set, s, e) = cum is not null
+                            ? (cum, from, cumEnd is DateTime ce && ce < to ? ce : to)
+                            : (balSet, bFrom ?? from, bTo);
+                        if (totals || phaseRows)
+                        {
+                            return null;
+                        }
+
+                        return LaborAt(set, e) - (s is DateTime sd ? LaborAt(set, sd) : 0m);   // начала нет – ноль
+                    }
+
+                    void PutProfit(string key, decimal value)
+                    {
+                        if (value != 0m)
+                        {
+                            anyNonZero = true;
+                            liveGroups.Add(GroupOf(key));
+                        }
+
+                        var t = _p.HideZeroValues && value == 0m ? string.Empty : Format(f.Key, value);
+                        dr[key] = t;
+                        dr[key + SortSuffix] = value;
+                        cells[key] = t;
+                    }
+
+                    if (_p.UseOpening)
+                    {
+                        CrossProfit($"{prefix}open_{f.Key}");
+                    }
+
+                    if (_p.UseTurnover)
+                    {
+                        var turn = ProfitTurn();
+                        if (_p.TurnoverNet)
+                        {
+                            if (turn is { } v)
+                            {
+                                PutProfit($"{prefix}turn_{f.Key}", v);
+                            }
+                            else
+                            {
+                                CrossProfit($"{prefix}turn_{f.Key}");
+                            }
+                        }
+                        else
+                        {
+                            if (_p.ShowIncome)
+                            {
+                                if (turn is { } v)
+                                {
+                                    PutProfit($"{prefix}turnin_{f.Key}", Math.Max(v, 0m));
+                                }
+                                else
+                                {
+                                    CrossProfit($"{prefix}turnin_{f.Key}");
+                                }
+                            }
+
+                            if (_p.ShowExpense)
+                            {
+                                if (turn is { } v)
+                                {
+                                    PutProfit($"{prefix}turnout_{f.Key}", Math.Max(-v, 0m));
+                                }
+                                else
+                                {
+                                    CrossProfit($"{prefix}turnout_{f.Key}");
+                                }
+                            }
+                        }
+                    }
+
+                    if (_p.UseClosing)
+                    {
+                        CrossProfit($"{prefix}close_{f.Key}");
+                    }
+
+                    continue;
+                }
+
                 decimal openBal = 0, closeBal = 0, perIn = 0, perOut = 0;
 
                 // ЦЕНА НЕИЗВЕСТНА хотя бы у одного движения, попавшего в ячейку. Копится
@@ -2793,6 +3141,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 // (включая объекты, купленные до промежутка) на границы этого промежутка.
                 foreach (var r in balSet)
                 {
+                    AL.Services.ReportBuild.Check();
                     if (r["__kind"] is int bk && bk != 0)
                     {
                         continue;   // расходная строка — то же движение, что и приходная: не задваиваем
@@ -2801,11 +3150,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
                     var dep = r["__departure"] is DateTime dv ? (DateTime?)dv : null;
                     var val = FieldValue(r, f.Key);
-                    var unk = f.Key == "cost" && CostUnknown(r);
+                    var unk = UnknownOf(r, f.Key);
 
                     bool ExistsAt(DateTime b) => d <= b && (dep is null || dep > b);
-                    if (bFrom.HasValue && ExistsAt(bFrom.Value)) { openBal += val; openUnk |= unk; }
-                    if (ExistsAt(bTo)) { closeBal += val; closeUnk |= unk; }
+                    if (bFrom.HasValue && ExistsAt(bFrom.Value)) { openBal += Worn(val, r, f.Key, bFrom.Value); openUnk |= unk; }
+                    if (ExistsAt(bTo)) { closeBal += Worn(val, r, f.Key, bTo); closeUnk |= unk; }
                 }
 
                 // ОБОРОТЫ — по движениям САМОЙ строки и по границам ОТЧЁТА. Границы промежутка
@@ -2813,6 +3162,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 // отчёта делают те же условия, что и всегда.
                 foreach (var r in mv)
                 {
+                    AL.Services.ReportBuild.Check();
                     var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
                     var kind = r["__kind"] is int k ? k : 0;          // 0 — приход (создание), 1 — расход
                     var isUser = r["__user"] is not int u || u == 1;  // служебные в обороты не идут
@@ -2821,8 +3171,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                         continue;
                     }
 
-                    var val = FieldValue(r, f.Key);
-                    var unk = f.Key == "cost" && CostUnknown(r);
+                    var val = Worn(FieldValue(r, f.Key), r, f.Key, d);
+                    var unk = UnknownOf(r, f.Key);
                     if (kind == 0)
                     {
                         perIn += val;
@@ -2848,6 +3198,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     var upTo = cumEnd is DateTime ce && ce < to ? ce : to;
                     foreach (var r in cum)
                     {
+                        AL.Services.ReportBuild.Check();
                         var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
                         var kind = r["__kind"] is int k ? k : 0;
                         var isUser = r["__user"] is not int u || u == 1;
@@ -2856,8 +3207,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                             continue;
                         }
 
-                        var val = FieldValue(r, f.Key);
-                        var unk = f.Key == "cost" && CostUnknown(r);
+                        var val = Worn(FieldValue(r, f.Key), r, f.Key, d);
+                        var unk = UnknownOf(r, f.Key);
                         if (kind == 0)
                         {
                             turnIn += val;
@@ -3007,6 +3358,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 var byCombo = new Dictionary<string, List<DataRow>>();
                 foreach (var r in node.Movements)
                 {
+                    AL.Services.ReportBuild.Check();
                     var ck = ComboKey(r);
                     if (!byCombo.TryGetValue(ck, out var lst))
                     {
@@ -3029,6 +3381,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     cumByCombo = new Dictionary<string, List<DataRow>>();
                     foreach (var r in node.Balance)
                     {
+                        AL.Services.ReportBuild.Check();
                         var bk = ComboKeyNoPeriod(r);
                         if (!cumByCombo.TryGetValue(bk, out var clist))
                         {
@@ -3046,6 +3399,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                     balByCombo = new Dictionary<string, List<DataRow>>();
                     foreach (var r in balRows)
                     {
+                        AL.Services.ReportBuild.Check();
                         var bk = ComboKeyNoPeriod(r);
                         if (!balByCombo.TryGetValue(bk, out var blst))
                         {
@@ -3059,6 +3413,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
                 for (var ci = 0; ci < _combos.Count; ci++)
                 {
+                    AL.Services.ReportBuild.Check();
                     var ck = string.Join("", _combos[ci]);
 
                     var cumEnd = node.PEnd;   // конец промежутка ячейки: строки ∩ заголовка
@@ -3075,6 +3430,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                         var cEnd = node.PEnd;
                         for (var k = 0; k < _columnLines.Count; k++)
                         {
+                            AL.Services.ReportBuild.Check();
                             if (!PeriodLevel(_columnLines[k]))
                             {
                                 continue;
@@ -3134,7 +3490,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
             built.Add((dr, node.Indent, anyNonZero || allCrosses, node.Raw,
                 dr["char"]?.ToString() ?? nodeLabel,
                 nodeParts.Length > 1 ? NullIfEmpty(JoinLabels(nodeParts, " | ")) : null,
-                cells));
+                cells, node.Path.OrderBy(p => p.Level).Select(p => p.Value).ToList()));
         }
 
         // ПУСТЫЕ СТОЛБЦЫ УБИРАЮТСЯ ТОЙ ЖЕ ГАЛОЧКОЙ (решение пользователя, 10.09.2026): «не
@@ -3148,8 +3504,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 .Select(ci => string.Join(string.Empty, _combos[ci]))
                 .ToList();
 
-            // ВСЕ ГРУППЫ ПУСТЫ — не трогаем: отчёт без единого столбца хуже отчёта с нулями
-            // (так же поступает и галочка «не показывать пустые» с уровнем без строк).
+            // Если пусты все группы, повторная сборка не нужна: отдельные числовые столбцы
+            // будут убраны после отбора строк, а подписи строк сохранятся.
             if (dead.Count > 0 && dead.Count < _combos.Count)
             {
                 _emptyCombos.UnionWith(dead);
@@ -3181,6 +3537,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         var visible = new bool[built.Count];
         for (var i = 0; i < built.Count; i++)
         {
+            AL.Services.ReportBuild.Check();
             visible[i] = !_p.HideZeroRows || built[i].NonZero;
         }
 
@@ -3188,6 +3545,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         {
             for (var i = built.Count - 1; i >= 0; i--)
             {
+                AL.Services.ReportBuild.Check();
                 if (!visible[i])
                 {
                     continue;
@@ -3197,6 +3555,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 var depth = built[i].Indent;
                 for (var j = i - 1; j >= 0 && depth > 0; j--)
                 {
+                    AL.Services.ReportBuild.Check();
                     if (built[j].Indent < depth)
                     {
                         visible[j] = true;
@@ -3208,6 +3567,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
         for (var i = 0; i < built.Count; i++)
         {
+            AL.Services.ReportBuild.Check();
             if (!visible[i])
             {
                 continue;
@@ -3220,40 +3580,56 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
             // Метка ReportRow = что в столбце «char» (с отступом): по ней ApplyFilter сопоставляет
             // строку вида со строкой навигации.
-            _allRows.Add(new ReportRow(rowIndex, b.Raw, b.Label, b.Cells, b.BlockLabel));
+            _allRows.Add(new ReportRow(rowIndex, b.Raw, b.Label, b.Cells, b.BlockLabel, b.Path));
             _rowIndent.Add(b.Indent); // параллельно _display.Rows/_allRows — для подсветки родства
         }
 
+        HideZeroColumns();
+        ApplyTree();
         FinishRebuild();
     }
 
+    /// <summary>Скрыть отдельные нулевые столбцы, в том числе внутри непустой группы перекрёстного отчёта.</summary>
+    private void HideZeroColumns()
+    {
+        if (!_p.HideZeroRows)
+        {
+            return;
+        }
+
+        // Числовой двойник отличает измеритель от подписи и приклеенного свойства.
+        // DBNull и пустота равнозначны нулю; неизвестное «?» и неприменимое «×» сохраняем.
+        var empty = Columns.Where(c => _display.Columns.Contains(c.Key + SortSuffix)
+            && !_display.Rows.Cast<DataRow>().Any(r =>
+                r[c.Key + SortSuffix] is decimal value && value != 0m
+                || Cell(r, c.Key).Contains(Unknown, StringComparison.Ordinal)
+                || Cell(r, c.Key) == "×")).ToList();
+        foreach (var column in empty)
+        {
+            AL.Services.ReportBuild.Check();
+            Columns.Remove(column);
+            _display.Columns.Remove(column.Key);
+            _display.Columns.Remove(column.Key + SortSuffix);
+        }
+
+        if (empty.Count > 0)
+        {
+            ColumnsVersion++;
+        }
+    }
+
     /// <summary>
-    /// ОБЩИЙ ХВОСТ ПЕРЕСБОРКИ: кэш листания, путь, извещения привязкам и отбор. Вынесен потому,
-    /// что нужен ОБОИМ исходам — и обычному, и отказу по числу столбцов: путь провала при отказе
-    /// уже изменился, и оставить кнопки навигации в прежнем виде значило бы запереть пользователя
-    /// на пустом отчёте.
+    /// ОБЩИЙ ХВОСТ ПЕРЕСБОРКИ: путь, извещения привязкам и отбор – и обычному исходу, и отказу по числу столбцов.
     /// </summary>
     private void FinishRebuild()
     {
-        // Кэш листания по верхнему списку: значения родительского уровня и позиция текущего.
-        _parentSiblings = ParentSiblings();
-        _parentIndex = _drill.Count > 0
-            ? _parentSiblings.IndexOf(CurrentSiblingKey())
-            : -1;
-
         RebuildPath();
         OnPropertyChanged(nameof(View));
-        OnPropertyChanged(nameof(CanGoUp));
-        OnPropertyChanged(nameof(CanGoDown));
-        OnPropertyChanged(nameof(LevelText));
-        OnPropertyChanged(nameof(CanPagePrev));
-        OnPropertyChanged(nameof(CanPageNext));
-        OnPropertyChanged(nameof(PageText));
-        OnPropertyChanged(nameof(PageDim));
         OnPropertyChanged(nameof(PositionText));
         OnPropertyChanged(nameof(CanMovePrev));
         OnPropertyChanged(nameof(CanMoveNext));
         ApplyFilter();
+        ReloadChart();
     }
 
     private static string Cell(DataRow r, string col)
@@ -3267,8 +3643,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
     /// <summary>
     /// СКЛЕИТЬ ЗНАЧЕНИЯ В ОДНУ ПОДПИСЬ, ПРОПУСКАЯ ПУСТЫЕ. Разделитель принадлежит не месту, а
-    /// значению: нет значения — нет и разделителя. Иначе подпись без «(н/з)» (галочка
-    /// «Показывать пустые значения», см. ShowUnset) оставляла от пустого значения одну голую
+    /// значению: нет значения — нет и разделителя. Иначе пустое значение оставляло одну голую
     /// палку: «Абрикос |  |» (замечено пользователем в перевёрнутой форме отчёта).
     ///
     /// ⚠️ ПОСТРО́ЧНУЮ склейку шапки перекрёстного отчёта это не касается: там строка на
@@ -3289,7 +3664,7 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         // КОРОТКОЕ «(н/з)» ВМЕСТО «(не задано)» (решение пользователя): подпись стои́т в каждой
         // строке развёрнутого отчёта и в шапке перекрёстного, и длинное слово отнимало место
         // у чисел.
-        ? (_p.ShowUnset ? AL.Services.Lang.T("(н/з)") : string.Empty)
+        ? AL.Services.Lang.T("[Пусто]")
         : v.Replace('\n', ' ').Replace('\r', ' ');
 
     /// <summary>
@@ -3319,49 +3694,92 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// </summary>
     private decimal FieldValue(DataRow r, string field)
     {
-        var col = field switch
+        if (AL.Data.ReportMeasure.UserIndex(field) is var ui and >= 0)
         {
-            "qty" => "__qty", "mass" => "__mass", "cost" => "__cost", "work" => "__work", _ => "__sum"
-        };
+            return UserMeasureValue(r, ui) ?? 0m;
+        }
+
+        // Измерители – по ключу (ReportMeasure); прежний «прочее – номинал» выдал бы номинал под
+        // чужой подписью.
+        var col = AL.Data.ReportMeasure.ByKey(field) is { } measure
+            ? AL.Data.ReportMeasure.Column(measure)
+            : field switch
+            {
+                "cost" => "__cost", "work" or "profit" => "__work",
+                ConsumedKey => AL.Data.Labor.ConsumedReportColumn, SpentKey => AL.Data.Labor.SpentReportColumn,
+                _ => "__sum"
+            };
         var value = r[col] is null or DBNull ? 0m : Convert.ToDecimal(r[col]);
-        return field == "work" && WorkPrice is { } price ? value * price : value;
+
+        // ЕДИНИЦА ОТЧЁТА (решение пользователя, 06.10.2026): величина в основной единице – в выбранную. Здесь же, где и
+        // цена труда: через это место идут остатки, обороты и сортировка.
+        if (AL.Data.ReportMeasure.ByKey(field) is { } m && UnitOf(m) is { } unit && unit.Ratio != 1d)
+        {
+            value /= (decimal)unit.Ratio;
+        }
+        else if (field == SpentKey && _p.SpentUnit is { Ratio: > 0d and not 1d } spentUnit)
+        {
+            value /= (decimal)spentUnit.Ratio;   // Ов – в своей единице времени (14.10.2026)
+        }
+        else if (field == ConsumedKey && _p.ConsumedUnit is { Ratio: > 0d and not 1d } consumedUnit)
+        {
+            value /= (decimal)consumedUnit.Ratio;   // Пв – в своей единице времени (14.10.2026)
+        }
+        else if (field == "work" && UnitOf(AL.Data.Measures.Time) is { } timeUnit
+                 && timeUnit.Ratio > 0d && timeUnit.Ratio != 1d)
+        {
+            value /= (decimal)timeUnit.Ratio;   // труд хранится в часах – в выбранную единицу времени (11.10.2026)
+        }
+        else if (field == "profit" && _p.ProfitUnit is { Ratio: > 0d and not 1d } profitUnit)
+        {
+            value /= (decimal)profitUnit.Ratio;   // «Прибыль/Убыток» – в своей единице времени (11.10.2026)
+        }
+
+        return value;
+    }
+
+    /// <summary>Единица отчёта для измерителя (null – основная).</summary>
+    private AL.Data.MeasureUnit? UnitOf(AL.Data.Measure m)
+        => _p.Units is { } units && units.TryGetValue(m.Code, out var u) ? u : null;
+
+    /// <summary>
+    /// Средний износ объектов набора, существующих на момент <paramref name="at"/> (то же наличие,
+    /// что у остатков); null – ни одного объекта под необязательством (см. WearRule).
+    /// </summary>
+    private static (decimal Percent, bool Approx)? WearAt(IEnumerable<DataRow> rows, DateTime at)
+    {
+        var infos = new List<WearInfo>();
+        foreach (var r in rows)
+        {
+            AL.Services.ReportBuild.Check();
+            if (r["__kind"] is int k && k != 0
+                || !r.Table.Columns.Contains(WearRule.Column)
+                || r[WearRule.Column] is not WearInfo info)
+            {
+                continue;
+            }
+
+            var d = r["__date"] is DateTime dt ? dt : DateTime.MinValue;
+            var dep = r["__departure"] is DateTime dv ? (DateTime?)dv : null;
+            if (d <= at && (dep is null || dep > at))
+            {
+                infos.Add(info);
+            }
+        }
+
+        return WearRule.Average(infos, at);
     }
 
     /// <summary>
-    /// Цена единицы труда, когда «Рв» показывается в стоимостном измерителе (иначе null —
-    /// столбец остаётся временем). Читается из «Параметров системы»: там она одна на всю
-    /// Систему.
-    ///
-    /// ВАЛЮТА. Цена труда задана В ОСНОВНОЙ ВАЛЮТЕ, а отчёт может считаться в другой — тогда
-    /// её надо поделить на цену единицы валюты отчёта, ровно как это делает прибавка труда к
-    /// «Стоимости» (см. workTimePrice в AccessReferenceRepository). Иначе в отчёте по доллару
-    /// два часа труда по 100 рублей дали бы 200 «долларов», и рядом стояли бы два столбца в
-    /// разных валютах.
-    ///
-    /// ЗАПИСАННЫЙ НОЛЬ — ОБЫЧНОЕ ЧИСЛО, а не «цена не задана»: так считают и «Стоимость», и
-    /// сам справочник цен. Нулевая цена труда значит «труд не стоит ничего» — столбец выйдет
-    /// нулевым, и это верный ответ. «Не задана» — это ПУСТО (null).
-    ///
-    /// КУРС НЕИЗВЕСТЕН (цена самой валюты отчёта не задана) — пересчитывать нечем, и столбец
-    /// остаётся временем: показать непересчитанные деньги значило бы соврать о валюте.
+    /// СТОИМОСТЬ С УЧЁТОМ ИЗНОСА (решение пользователя, 01.10.2026): стоимость объекта под
+    /// необязательством × (1 − износ на момент) – в остатках момент остатка, в оборотах момент
+    /// движения. Труд в стоимость уже вошёл (он считается первым). Прочие поля и объекты – как есть.
     /// </summary>
-    private decimal? WorkPrice
-    {
-        get
-        {
-            if (!_p.WorkInMoney || UserSettings.Current.WorkTimePrice is not { } price)
-            {
-                return null;
-            }
-
-            if (_p.ReportCurrencyPrice is not { } rate)
-            {
-                return null;
-            }
-
-            return rate == 0m ? 0m : price / rate;
-        }
-    }
+    private decimal Worn(decimal value, DataRow r, string field, DateTime at)
+        => field == "cost" && _p.UseCost && _p.UseCostWear
+           && r.Table.Columns.Contains(WearRule.Column) && r[WearRule.Column] is WearInfo w
+            ? value * (1m - (decimal)WearRule.OfObject(w, at))
+            : value;
 
     /// <summary>Знак неизвестной цены в ячейке «Стоимости».</summary>
     private const string Unknown = "?";
@@ -3371,6 +3789,56 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     /// по неосновной валюте) самой валюте отчёта. Признак ставит чтение данных; столбца может
     /// не быть у таблиц, построенных прежней версией, — тогда неизвестности нет.
     /// </summary>
+    /// <summary>Пользовательские измерители отчёта (ключи свойств), по номеру поля «um…».</summary>
+    private readonly List<CharacteristicKey> _userMeasures = new();
+
+    /// <summary>
+    /// ЗНАЧЕНИЕ ПОЛЬЗОВАТЕЛЬСКОГО ИЗМЕРИТЕЛЯ у движения (решение пользователя, 05.10.2026): значение
+    /// числового поля у названия (текущее, без истории) × собственная величина объекта. null – поля
+    /// у названия нет (в ячейке «?», как у неизвестной цены), а величина ненулевая.
+    /// </summary>
+    /// <summary>Выбранная единица пользовательского измерителя (null – основная).</summary>
+    private AL.Data.MeasureUnit? UserUnitOf(int index)
+        => _p.UserUnits is { } units && index < units.Count ? units[index] : null;
+
+    private decimal? UserMeasureValue(DataRow r, int index)
+    {
+        if (index >= _userMeasures.Count)
+        {
+            return 0m;
+        }
+
+        // ЧИСЛО У ОБЪЕКТА (решение пользователя, 09.10.2026): записанное в «Пользовательских измерителях» (у старых объектов – по
+        // названию; репозиторий решает сам), в единице отчёта. Пусто – значения нет («?»).
+        var stored = AL.Data.ReportMeasure.UserColumn(index);
+        if (r.Table.Columns.Contains(stored))
+        {
+            if (r[stored] is not double sv)
+            {
+                return null;
+            }
+
+            var ratio = UserUnitOf(index)?.Ratio is double ur && ur > 0d ? ur : 1d;
+            return (decimal)(sv / ratio);
+        }
+
+        var own = r.Table.Columns.Contains(AL.Data.ReportMeasure.OwnAmount) && r[AL.Data.ReportMeasure.OwnAmount] is double d ? d : 0d;
+        if (own == 0d)
+        {
+            return 0m;
+        }
+
+        var ch = _userMeasures[index];
+        var col = CharacteristicKey.ColumnKey(ch.Category, ch.Name);
+        var text = r.Table.Columns.Contains(col) ? r[col] as string : null;
+        return AL.Data.NumericField.Read(text) is double v ? (decimal)(v * own) : null;
+    }
+
+    /// <summary>Неизвестное слагаемое ячейки: цена у «Стоимости», значение поля у пользовательского измерителя.</summary>
+    private bool UnknownOf(DataRow r, string field)
+        => field == "cost" ? CostUnknown(r)
+            : AL.Data.ReportMeasure.UserIndex(field) is var ui and >= 0 && UserMeasureValue(r, ui) is null;
+
     private static bool CostUnknown(DataRow r)
         => r.Table.Columns.Contains("__costUnknown")
            && r["__costUnknown"] is not (null or DBNull)
@@ -3379,15 +3847,19 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     private string Format(string field, decimal v) => field switch
     {
         "qty" => v == decimal.Truncate(v) ? v.ToString("N0", CultureInfo.CurrentCulture) : v.ToString("0.####", CultureInfo.CurrentCulture),
-        "mass" => v.ToString("0.####", CultureInfo.CurrentCulture),
+        "mass" or "vol" or "len" or "area" => v.ToString("0.####", CultureInfo.CurrentCulture),
+        // Пользовательские измерители (05.10.2026) – с разделителем тысяч, до 4 знаков.
+        _ when AL.Data.ReportMeasure.UserIndex(field) >= 0 => v.ToString("#,##0.####", CultureInfo.CurrentCulture),
         // Рабочее время ПОКАЗЫВАЕТСЯ ДВУМЯ знаками, как и всюду (хранится четырьмя).
         // В СТОИМОСТНОМ ИЗМЕРИТЕЛЕ это уже деньги — и вид у них денежный, как у «Номинала»
         // и «Стоимости»: иначе тысячи стояли бы без разрядов, рядом с такими же по смыслу
         // числами, набранными иначе.
-        "work" => WorkPrice is null
-            ? v.ToString(AL.Data.WorkTimeRule.DisplayFormat, CultureInfo.CurrentCulture)
-            : v.ToString("N2", CultureInfo.CurrentCulture),
-        _ => v.ToString("N2", CultureInfo.CurrentCulture)
+        "work" or "profit" or ConsumedKey or SpentKey => v.ToString(AL.Data.WorkTimeRule.DisplayFormat, CultureInfo.CurrentCulture),
+        // Износ – процент с одним знаком (решение пользователя, 01.10.2026).
+        "wear" => v.ToString("0.0", CultureInfo.CurrentCulture) + " %",
+        // Число объектов – целое (12.10.2026).
+        NameCountKey => v.ToString("N0", CultureInfo.CurrentCulture),
+        _ =>v.ToString("N2", CultureInfo.CurrentCulture)
     };
 
     // ==================== Навигация ====================
@@ -3409,6 +3881,11 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
 
     partial void OnIsFormModeChanged(bool value)
     {
+        if (_shown && _rememberView)
+        {
+            UserSettings.Current.SetViewMode(ReportViewMemory.Key(ReportViewMemory.BalanceMode, _reportName), value ? 1 : 0);
+            UserSettings.Current.Save();
+        }
         OnPropertyChanged(nameof(IsTableMode));
 
         // ПЕРЕКЛЮЧИЛИСЬ НА ФОРМУ — СОБИРАЕМ ЕЁ, если она устарела, пока была не видна
@@ -3432,54 +3909,18 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         OnPropertyChanged(nameof(CanMoveNext));
     }
 
+    /// <summary>Двойной щелчок и Enter раскрывают и сворачивают ветвь дерева.</summary>
     [RelayCommand]
-    private void Down()
-    {
-        if (!CanGoDown || Selected is null)
-        {
-            return;
-        }
-
-        // ПРОВАЛ ЦЕЛЫМ БЛОКОМ: склейка показана одной строкой, и значений у этой строки
-        // столько, сколько в блоке уровней, — записываем каждое на свой уровень.
-        var start = Level;
-        var last = BlockLast(start);
-        var parts = Selected.RawValue.Split(PartSep);
-        for (var lvl = start; lvl <= last; lvl++)
-        {
-            _drill.Add((DisplayName(_levels[lvl]),
-                lvl - start < parts.Length ? parts[lvl - start] : string.Empty));
-        }
-
-        Rebuild();
-    }
-
-    [RelayCommand]
-    private void Up()
-    {
-        if (!CanGoUp)
-        {
-            return;
-        }
-
-        // Вверх — тоже целым блоком: половина склейки уровнем не бывает.
-        var back = BlockStart(_drill.Count - 1);
-        while (_drill.Count > back)
-        {
-            _drill.RemoveAt(_drill.Count - 1);
-        }
-
-        Rebuild();
-    }
+    private void Down() => ToggleNode(Selected);
 
     // ==================== Горячие клавиши показа строк (Ctrl+0, Ctrl+Пробел) ====================
 
     /// <summary>
     /// ГАЛОЧКИ ПОКАЗА ПЕРЕКЛЮЧИЛИ ИЗ ОКНА ОТЧЁТА. Слушает окно настройки: у него эти же две
     /// галочки, и они обязаны показать новое положение — переключение клавишей есть правка
-    /// настройки, а не разовый взгляд. Порядок значений: «пустые», «нулевые».
+    /// настройки, а не разовый взгляд. Порядок значений: «пустые», «нулевые строки», «нули пустотой», «пустые ветви».
     /// </summary>
-    public event Action<bool, bool>? HideOptionsChanged;
+    public event Action<bool, bool, bool, bool>? HideOptionsChanged;
 
     /// <summary>
     /// Убрать/показать строки с нулевыми значениями во всех числовых столбцах (Ctrl+0).
@@ -3496,7 +3937,31 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         NotifyHideOptions();
     }
 
+    /// <summary>
+    /// «НЕ ПОКАЗЫВАТЬ НУЛИ» (Shift+0; решение пользователя, 30.09.2026 – прежде Shift+0 дублировал
+    /// Ctrl+0): нулевое значение выводится пустотой, строки остаются. Пересборки хватает.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleHideZeroValues()
+    {
+        _p = _p with { HideZeroValues = !_p.HideZeroValues };
+        Rebuild();
+        NotifyHideOptions();
+    }
+
+    /// <summary>«Не показывать ветви с пустым значением» (Shift+Пробел; решение пользователя, 12.10.2026). Пересборки хватает.</summary>
+    [RelayCommand]
+    private void ToggleHideEmptyBranches()
+    {
+        _p = _p with { HideEmptyBranches = !_p.HideEmptyBranches };
+        Rebuild();
+        NotifyHideOptions();
+    }
+
     /// <summary>Строки с нулевыми значениями скрыты (для кнопки-переключателя в окне отчёта).</summary>
+    /// <summary>Параметры отчёта, как он их понял (после перевода прежних значений, см. ReserveAnyKind).</summary>
+    public BalanceReportParams Params => _p;
+
     public bool HideZeroRowsOn => _p.HideZeroRows;
 
     /// <summary>Строки с пустым текстовым значением скрыты (для кнопки-переключателя).</summary>
@@ -3510,10 +3975,10 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
     {
         OnPropertyChanged(nameof(HideZeroRowsOn));
         OnPropertyChanged(nameof(HideEmptyOn));
-        HideOptionsChanged?.Invoke(_p.HideEmpty, _p.HideZeroRows);
+        HideOptionsChanged?.Invoke(_p.HideEmpty, _p.HideZeroRows, _p.HideZeroValues, _p.HideEmptyBranches);
     }
 
-    /// <summary>Убрать/показать строки с пустым значением хотя бы в одном текстовом
+    /// <summary>Убрать/показать строки с пустым значением ни в одном текстовом
     /// столбце (Ctrl+Пробел).</summary>
     [RelayCommand]
     private void ToggleHideEmpty()
@@ -3523,72 +3988,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
         NotifyHideOptions();
     }
 
-    // Листание по верхнему списку: заменяем значение последнего провала на соседнее (по порядку
-    // родительского уровня) и пересобираем — на нижнем уровне видно следующий/предыдущий пункт.
-    [RelayCommand]
-    private void PagePrev() => PageBy(-1);
-
-    [RelayCommand]
-    private void PageNext() => PageBy(1);
-
-    private void PageBy(int step)
-    {
-        if (_drill.Count == 0 || _parentIndex < 0)
-        {
-            return;
-        }
-
-        var target = _parentIndex + step;
-        if (target < 0 || target >= _parentSiblings.Count)
-        {
-            return;
-        }
-
-        // Курсор занятости на время пересборки (по клику ◄/►): гаснет, как только отрисовано.
-        UiBusy.UntilRendered();
-
-        // Сосед — строка блока целиком: раскладываем её значения по уровням блока.
-        var last = _drill.Count - 1;
-        var start = BlockStart(last);
-        var parts = _parentSiblings[target].Split(PartSep);
-        for (var i = start; i <= last; i++)
-        {
-            _drill[i] = (_drill[i].Name, i - start < parts.Length ? parts[i - start] : string.Empty);
-        }
-
-        Rebuild();
-    }
-
-    public void GoToLevel(int level)
-    {
-        if (level < 0 || level > _drill.Count)
-        {
-            return;
-        }
-
-        // ЩЕЛЧОК ПО ЗВЕНУ, НА КОТОРОМ И СТОИМ, — НИЧЕГО НЕ ДЕЛАЕТ. Убирать из пути нечего, а
-        // пересборка тут не безобидна: строки создаются заново, выбранная строка теряется
-        // (выделение уходит на первую), таблица прокручивается к началу, и в форме сбивается
-        // запись — за щелчок, который ничего не менял.
-        if (level == _drill.Count)
-        {
-            return;
-        }
-
-        // ГРАНИЦА БЛОКА: щёлкнув по звену пути, попавшему внутрь склейки, возвращаемся к её
-        // началу — остановиться на половине блока нельзя, он показывается одной строкой.
-        if (level > 0 && level < _levels.Count && BlockStart(level) != level)
-        {
-            level = BlockStart(level);
-        }
-
-        while (_drill.Count > level)
-        {
-            _drill.RemoveAt(_drill.Count - 1);
-        }
-
-        Rebuild();
-    }
+    /// <summary>Щелчок по звену пути – выделить этого предка выбранной строки.</summary>
+    public void GoToLevel(int level) => SelectTreeAncestor(level);
 
     [RelayCommand]
     private void Close() => _shell.CloseModal(true);
@@ -3634,8 +4035,9 @@ internal sealed class ReportNode
 public sealed class ReportRow
 {
     public ReportRow(int index, string rawValue, string label,
-        IReadOnlyDictionary<string, string> cells, string? blockLabel = null)
+        IReadOnlyDictionary<string, string> cells, string? blockLabel = null, IReadOnlyList<string>? path = null)
     {
+        Path = path ?? System.Array.Empty<string>();
         Index = index;
         RawValue = rawValue;
         Label = label;
@@ -3660,4 +4062,10 @@ public sealed class ReportRow
     public string BlockLabel { get; }
 
     public IReadOnlyDictionary<string, string> Cells { get; }
+
+    /// <summary>
+    /// ПУТЬ СТРОКИ – значения уровней сверху донизу, включая провал (ссылки форм, 14.10.2026): по нему ссылка находит свою строку
+    /// при пересчёте отчёта.
+    /// </summary>
+    public IReadOnlyList<string> Path { get; }
 }

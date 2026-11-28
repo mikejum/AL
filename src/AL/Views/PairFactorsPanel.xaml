@@ -1,0 +1,61 @@
+﻿<UserControl x:Class="AL.Views.PairFactorsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             Background="Transparent">
+    <!-- ЯРЛЫК КОЭФФИЦИЕНТОВ ПАР (решения пользователя, 13.10.2026; см. PairFactorsViewModel): «Название → Итоговый объект» и
+         значение; значки правки и строка поиска – общие, над ярлыками; нижняя панель окна (переключатель «Таблица/Форма»,
+         навигация, «Архив цен», «Назад») – тоже общая и относится к открытому ярлыку; в «Архиве цен» – журнал (правится, как «Архив цен»).
+         Ширины столбцов запоминаются (стандарт с 04.10.2026). -->
+    <Grid Margin="0,8,0,0">
+        <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  SelectionMode="Single" SelectionUnit="FullRow"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  FontSize="14" RowHeaderWidth="0"
+                  ColumnHeaderStyle="{StaticResource GridHeader}"
+                  ItemsSource="{Binding View}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                  Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                  MouseDoubleClick="OnRowDoubleClick">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{views:Loc Название}" Binding="{Binding [Название]}" Width="260" MinWidth="120" />
+                <DataGridTextColumn Header="{views:Loc Итоговый объект}" Binding="{Binding [Итоговый объект]}" Width="260" MinWidth="120" />
+                <DataGridTextColumn x:Name="ValueColumn" Width="140" MinWidth="80">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="HorizontalAlignment" Value="Right" />
+                            <Setter Property="Margin" Value="0,0,6,0" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn x:Name="MomentColumn" Header="{views:Loc Зарегистрировано}"
+                                    Binding="{Binding [Зарегистрировано], StringFormat='dd.MM.yyyy HH:mm'}" Width="160" MinWidth="120" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- ФОРМА – текущая запись полями (как форма справочника; имена полей малиновые), только просмотр: правка – значком
+             «Изменить запись» либо двойным щелчком. -->
+        <DataGrid x:Name="FormGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False" CanUserSortColumns="False"
+                  SelectionMode="Single" SelectionUnit="FullRow"
+                  HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                  FontSize="14" RowHeaderWidth="0"
+                  ColumnHeaderStyle="{StaticResource GridHeader}"
+                  ItemsSource="{Binding FormRows}"
+                  Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                  MouseDoubleClick="OnRowDoubleClick">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Key}" Width="220" MinWidth="120">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="#C71585" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                            <Setter Property="Margin" Value="6,0,0,0" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding Value}" Width="*" MinWidth="120" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </Grid>
+</UserControl>

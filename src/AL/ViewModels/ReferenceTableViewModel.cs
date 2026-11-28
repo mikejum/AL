@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Data;
-using System.Linq;
 using System.Text;
 using AL.Data;
 using AL.Services;
@@ -141,20 +138,8 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// <summary>Показывать кнопку «сделать текущим субъектом» (только справочник субъектов).</summary>
     public virtual bool CanSetCurrentSubject => false;
 
-    /// <summary>Хранилище — нужно окнам, которые открываются кнопками панели справочника.</summary>
-    public IReferenceRepository Repo => Repository;
-
     /// <summary>Данные уже загружались.</summary>
     public bool IsLoaded { get; private set; }
-
-    /// <summary>Загрузить данные, если ещё не загружены.</summary>
-    public void EnsureLoaded()
-    {
-        if (!IsLoaded)
-        {
-            Load();
-        }
-    }
 
     /// <summary>Представление данных для привязки к DataGrid.</summary>
     [ObservableProperty]
@@ -196,6 +181,15 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// <summary>Надпись второго ярлыка; пусто — второго ярлыка нет.</summary>
     public string SideTab2 => SideTabs.Count > 1 ? SideTabs[1] : string.Empty;
 
+    /// <summary>Надпись третьего ярлыка («Работники» у субъектов); пусто — третьего нет.</summary>
+    public string SideTab3 => SideTabs.Count > 2 ? SideTabs[2] : string.Empty;
+
+    /// <summary>Есть третий ярлык.</summary>
+    public bool HasSideTab3 => SideTabs.Count > 2;
+
+    /// <summary>Третий ярлык доступен (у субъектов «Работники» – только у «Я сам», решение пользователя, 16.10.2026).</summary>
+    public virtual bool SideTab3Enabled => true;
+
     /// <summary>Открытый ярлык. Смена ярлыка пересчитывает отбор.</summary>
     [ObservableProperty]
     private int _selectedSideTab;
@@ -218,6 +212,12 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// с закреплённым отбором и поиском тем же способом, что и они (см. ApplyFilter).
     /// </summary>
     protected virtual string SideFilter => string.Empty;
+
+    /// <summary>Условие отборов по свойствам названия (пусто – не отбирать; см. ObjectsRefViewModel).</summary>
+    protected virtual string TraitFilter => string.Empty;
+
+    /// <summary>Показывать отборы Фт/Сч/Вщ и переоценку (только «Свойства объектов», 30.09.2026).</summary>
+    public virtual bool ShowTraitTools => false;
 
     // ==================== Закреплённый отбор «элементарный и простой» ====================
     //
@@ -296,6 +296,9 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         try
         {
             OnBeforeLoad();
+            var previous = _data;
+            _linkColumns = null;   // ссылочные поля и имена субъектов – заново (10.10.2026)
+            _subjectNames = null;
             _data = Repository.Load(Table);
 
             // СЛУЖЕБНЫЕ СТОЛБЦЫ ОКНА («__…») — сразу после чтения, ДО показа: сетка строит
@@ -303,6 +306,17 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             // увидела бы лишь при перестроении.
             OnDataLoaded(_data);
             ApplyFieldOrder(); // столбцы — в порядке реестра «Порядок полей» (как в дереве структуры)
+
+            // ДАННЫЕ ТЕ ЖЕ – ТАБЛИЦУ НЕ ЗАМЕНЯЕМ (09.10.2026, «Коэффициенты»): новая таблица заставила бы сетку построить все
+            // строки заново (~25 мс строка), хотя показать нужно то же самое. Прежнее выделение тоже остаётся.
+            if (previous is not null && View is not null && SameData(previous, _data))
+            {
+                _data = previous;
+                OnPropertyChanged(nameof(RecordPosition));
+                OnAfterLoad();
+                return;
+            }
+
             View = _data.DefaultView;
 
             // Новые записи сверху: единый порядок для всех таблиц приложения.
@@ -327,7 +341,58 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         catch (Exception ex)
         {
             Dialog.ShowError(
-                $"Не удалось загрузить таблицу «{Table.TableName}».\n{ex.Message}");
+                $"Не удалось загрузить таблицу «{Table.TableName}». {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Таблицы совпадают: те же столбцы (имена, типы, порядок) и строки (порядок, значения), у прежней нет несохранённых правок.
+    /// </summary>
+    private static bool SameData(DataTable old, DataTable fresh)
+    {
+        if (old.Columns.Count != fresh.Columns.Count || old.Rows.Count != fresh.Rows.Count)
+        {
+            return false;
+        }
+
+        for (var c = 0; c < old.Columns.Count; c++)
+        {
+            if (old.Columns[c].ColumnName != fresh.Columns[c].ColumnName || old.Columns[c].DataType != fresh.Columns[c].DataType)
+            {
+                return false;
+            }
+        }
+
+        for (var r = 0; r < old.Rows.Count; r++)
+        {
+            var a = old.Rows[r];
+            if (a.RowState != DataRowState.Unchanged)
+            {
+                return false;
+            }
+
+            var b = fresh.Rows[r];
+            for (var c = 0; c < old.Columns.Count; c++)
+            {
+                if (!Equals(a[c], b[c]))
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// ЗАРАНЕЕ (PageCache.Prebuild, 09.10.2026): справочник, чьё окно строится заранее («Коэффициенты»), читается тогда же –
+    /// таблица строит строки в простое после запуска; при заходе Load видит те же данные и сетку не трогает.
+    /// </summary>
+    public override void PrepareForPrebuild()
+    {
+        if (_data is null)
+        {
+            Load();
         }
     }
 
@@ -389,20 +454,17 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         // порядок из реестра (момент, затем цена).
         if (string.Equals(Table.TableName, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase))
         {
-            // Цена, затем оба коэффициента: все три служебные, место у них постоянное.
+            // «Валюта» — прямо над «Ценой» (решение пользователя, 05.10.2026; прежде – столбец
+            // допсправочника «Названия»), затем цена и коэффициенты в порядке перечня: все
+            // служебные, место у них постоянное.
+            Place(PriceCatalog.Currency);
             Place(PriceCatalog.Price);
-            Place(PriceCatalog.ToMass);
-            Place(PriceCatalog.ToQty);
-            props.RemoveAll(n => PriceCatalog.IsService(n));
-        }
+            foreach (var factor in Factors.All)
+            {
+                Place(factor.Column);
+            }
 
-        // «ВАЛЮТА» — СРАЗУ ЗА «НАЗВАНИЕМ» в допсправочнике «Названия» (решение пользователя,
-        // 15.09.2026): служебная, в реестре порядка её нет, и после нового свойства она уезжала в конец.
-        if (IsNamesOfObjects()
-            && props.FirstOrDefault(n => string.Equals(n, "Валюта", StringComparison.CurrentCultureIgnoreCase)) is { } currency)
-        {
-            Place(currency);
-            props.RemoveAll(n => string.Equals(n, currency, StringComparison.OrdinalIgnoreCase));
+            props.RemoveAll(n => PriceCatalog.IsHiddenInOperations(n));
         }
 
         foreach (var p in props)
@@ -522,8 +584,8 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
 
     /// <summary>
     /// ТО ЖЕ, НО ПРО ЯЧЕЙКУ КОНКРЕТНОЙ ЗАПИСИ. Иное поле недоступно не всегда, а лишь у
-    /// некоторых записей: коэффициент «М→К» бессмыслен у штучного объекта, «К→М» — у весового
-    /// (см. PriceCatalog), а у денежного оба на месте. Судить об этом можно только зная
+    /// некоторых записей: коэффициент применим только к названию с измерителем из его пары
+    /// («М↔О» бессмыслен у штучного, «К↔О» — у весового; см. Factors.Applicable), а у денежного — ни один. Судить об этом можно только зная
     /// СТРОКУ, поэтому форма и окно записи спрашивают отдельно.
     ///
     /// По умолчанию отвечает общее правило столбца: у большинства справочников запись на
@@ -535,7 +597,124 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// <summary>
     /// Проверить введённое значение до записи. null — всё в порядке, иначе текст сообщения.
     /// </summary>
-    protected virtual string? ValidateFieldValue(string column, string text) => null;
+    protected string? ValidateFieldValue(string column, string text)
+        => TextLengthRule.Error(column, text) ?? ValidateFieldValueCore(column, text);
+
+    protected virtual string? ValidateFieldValueCore(string column, string text)
+        => IsNumericField(column) ? NumericField.Validate(text) : IsLinkField(column) ? ValidateLink(text) : null;
+
+    /// <summary>
+    /// ЧИСЛОВОЕ ПОЛЕ (решение пользователя, 05.10.2026): столбец DOUBLE таблицы допсправочника (см.
+    /// <see cref="NumericField"/>). Цены и коэффициенты справочника объектов, архива цен сюда не
+    /// относятся – они служебные и живут не в допсправочниках.
+    /// </summary>
+    public bool IsNumericField(string? column)
+        => column is not null && _data is not null && NumericField.CanLiveIn(Table.TableName)
+           && _data.Columns.Contains(column) && NumericField.IsNumericType(_data.Columns[column]!.DataType);
+
+    /// <summary>В таблице есть числовое поле – под ней пояснение «* – числовое поле».</summary>
+    public bool HasNumericFields
+        => _data is not null && _data.Columns.Cast<DataColumn>().Any(c => IsNumericField(c.ColumnName));
+
+    /// <summary>Пояснение под таблицей с числовыми полями.</summary>
+    public string NumericCaption => NumericField.Caption;
+
+    // ==================== Ссылочные поля – связь с субъектом (решение пользователя, 10.10.2026; см. SubjectLink) ====================
+
+    private IReadOnlySet<string>? _linkColumns;
+    private IReadOnlyDictionary<int, string>? _subjectNames;
+
+    /// <summary>Ссылочные столбцы этой таблицы (только раздел «Объекты»; признак – тип LONG).</summary>
+    private IReadOnlySet<string> LinkColumns()
+    {
+        if (_linkColumns is null)
+        {
+            try
+            {
+                _linkColumns = Repository.CanHaveLinkColumn(Table.TableName)
+                    ? Repository.GetLinkColumnNames(Table.TableName)
+                    : new HashSet<string>();
+            }
+            catch
+            {
+                _linkColumns = new HashSet<string>();
+            }
+        }
+
+        return _linkColumns;
+    }
+
+    /// <summary>Имена субъектов по ключу – на одну загрузку таблицы.</summary>
+    private IReadOnlyDictionary<int, string> SubjectNames()
+    {
+        if (_subjectNames is null)
+        {
+            try { _subjectNames = Repository.GetSubjectNameMap(); }
+            catch { _subjectNames = new Dictionary<int, string>(); }
+        }
+
+        return _subjectNames;
+    }
+
+    /// <summary>
+    /// ССЫЛОЧНОЕ ПОЛЕ ЗАВИСИМОЙ ВЕТВИ: столбец хранит ключ субъекта, показывается и вводится его имя. Ссылки верхнего уровня
+    /// («Справочник объектов») в таблице «Свойств» не показываются вовсе – значения у объектов (<see cref="IsRootLinkColumn"/>).
+    /// </summary>
+    public bool IsLinkField(string? column)
+        => column is not null && _data is not null && _data.Columns.Contains(column) && LinkColumns().Contains(column);
+
+    /// <summary>Ссылка верхнего уровня – столбец «Справочника объектов» (значения у объектов, в таблице «Свойств» скрыта).</summary>
+    protected bool IsRootLinkColumn(string? name)
+        => name is not null && string.Equals(Table.TableName, SubjectLink.ObjectsTable, StringComparison.OrdinalIgnoreCase)
+           && LinkColumns().Contains(name);
+
+    /// <summary>В таблице есть ссылочное поле – под ней пояснение «** – ссылка на субъект».</summary>
+    public bool HasLinkFields
+        => _data is not null && _data.Columns.Cast<DataColumn>().Any(c => IsLinkField(c.ColumnName) && !IsHiddenColumn(c.ColumnName));
+
+    /// <summary>Пояснение под таблицей со ссылочными полями.</summary>
+    public string LinkCaption => SubjectLink.Caption;
+
+    /// <summary>Имя субъекта по значению столбца (ключ); нет – пусто, неизвестный ключ – сам ключ.</summary>
+    public string LinkText(object? value)
+    {
+        if (value is null or DBNull)
+        {
+            return string.Empty;
+        }
+
+        var id = Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+        return SubjectNames().TryGetValue(id, out var name) ? name : id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Ключ субъекта по имени (без учёта регистра); null – нет такого.</summary>
+    private int? SubjectIdOf(string? text)
+    {
+        var t = TextNorm.Normalize(text);
+        if (t.Length == 0)
+        {
+            return null;
+        }
+
+        // Окно выбора позволяет менять справочник субъектов, не закрывая редактор ссылки.
+        _subjectNames = null;
+        foreach (var (id, name) in SubjectNames())
+        {
+            if (string.Equals(name, t, StringComparison.CurrentCultureIgnoreCase))
+            {
+                return id;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Ввод ссылки: пусто либо имя субъекта.</summary>
+    private string? ValidateLink(string text)
+        => TextNorm.Normalize(text).Length == 0 || SubjectIdOf(text) is not null ? null : SubjectLink.UnknownSubject(TextNorm.Normalize(text));
+
+    /// <summary>Текст поля формы и окна записи: у ссылочного – имя субъекта.</summary>
+    private string CellFieldText(DataRow row, string column) => IsLinkField(column) ? LinkText(row[column]) : FieldText(row, column);
 
     /// <summary>
     /// Пометить поле формы ошибочным — по нему общий механизм и находит, куда вернуть курсор.
@@ -568,6 +747,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
 
         Dialog.ShowMessage(message);
+        if (message == TextLengthRule.Message) FieldFocus.RequestWithFlash(field, error: true);
         return false;
     }
 
@@ -659,6 +839,16 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// </summary>
     protected virtual object ConvertFieldValue(string column, string? text)
     {
+        if (IsNumericField(column))
+        {
+            return NumericField.ToValue(text);
+        }
+
+        if (IsLinkField(column))
+        {
+            return SubjectIdOf(text) is int id ? id : DBNull.Value;   // ссылка – ключ субъекта (10.10.2026)
+        }
+
         var t = TextNorm.Normalize(text);
         return t.Length == 0 ? DBNull.Value : t;
     }
@@ -672,6 +862,9 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
 
     /// <summary>Запись в базу прошла успешно.</summary>
     protected virtual void OnAfterRowSave(bool inserting) { }
+
+    /// <summary>Перед удалением записи (проверки пройдены): связанное с ней – убрать (объект-человек субъекта, 05.10.2026).</summary>
+    protected virtual void OnRowDeleting(DataRow row, object id) { }
 
     /// <summary>
     /// Запись НЕ состоялась (или отменена проверкой). Всё, что было отложено в
@@ -758,7 +951,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             var fe = new FieldEntry
             {
                 Name = col.ColumnName,
-                Value = CellText(dr[col.ColumnName]),
+                Value = CellFieldText(dr, col.ColumnName),
                 IsReadOnly = IsCellReadOnly(col.ColumnName, dr, inserting: false)
             };
             ApplyKeySuggestions(fe, col);
@@ -788,7 +981,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// которых в базе НЕТ ВОВСЕ (их нельзя пускать в запросы), а этот — те, что в базе есть и
     /// в запросы идут, но пользователю не показываются.
     /// </summary>
-    public virtual bool IsHiddenColumn(string? name) => IsServiceColumn(name);
+    public virtual bool IsHiddenColumn(string? name) => IsServiceColumn(name) || IsRootLinkColumn(name);
 
     /// <summary>
     /// МОЖНО ЛИ ВЕСТИ ЗАПИСИ — добавлять, править, удалять. Обычная таблица справочника для
@@ -800,6 +993,18 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// структуры на служебных полях.
     /// </summary>
     public virtual bool CanEditRecords => true;
+
+    /// <summary>Можно ли добавлять записи (по умолчанию – как ведение записей; «Цены и коэффициенты» – нет).</summary>
+    public virtual bool CanAddRecords => CanEditRecords;
+
+    /// <summary>Можно ли удалять записи (по умолчанию – как ведение записей; «Цены и коэффициенты» – нет).</summary>
+    public virtual bool CanDeleteRecords => CanEditRecords;
+
+    /// <summary>Переоценка выделенных на процент (только «Цены и коэффициенты»).</summary>
+    public virtual bool ShowRevalue => false;
+
+    /// <summary>Строка поиска растянута влево до значков правки («Коэффициенты», «Архив цен»; решение пользователя, 15.10.2026).</summary>
+    public virtual bool StretchSearch => false;
 
     // ==================== Записи (через модальное окно) ====================
 
@@ -831,9 +1036,9 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
                 continue; // ID и служебные признаки пользователю не показываем
             }
 
-            // «Валюта» — служебное свойство второго уровня (допсправочник, ветка «Названия»):
-            // столбцом не показываем нигде — только в дереве справочника.
-            if (objectsCatalog && string.Equals(col.ColumnName, "Валюта", StringComparison.OrdinalIgnoreCase))
+            // «Валюта» — служебное поле самого справочника (решение пользователя, 05.10.2026): в
+            // справочнике её задают, в операциях она не показывается.
+            if (objectsCatalog && forOperations && PriceCatalog.IsCurrency(col.ColumnName))
             {
                 continue;
             }
@@ -845,7 +1050,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
                 continue;
             }
 
-            var value = row is null ? string.Empty : CellText(row[col.ColumnName]);
+            var value = row is null ? string.Empty : CellFieldText(row.Row, col.ColumnName);
 
             var fe = new FieldEntry
             {
@@ -858,8 +1063,32 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             list.Add(fe);
         }
 
+        if (!forOperations)
+        {
+            OnFieldsBuilt(list, row?.Row);
+        }
+
         return list;
     }
+
+    /// <summary>
+    /// Поля окна записи собраны — наследник связывает их между собой (у «Свойств объектов» выбор
+    /// формата запирает неприменимые коэффициенты).
+    /// </summary>
+    protected virtual void OnFieldsBuilt(IReadOnlyList<FieldEntry> fields, DataRow? row)
+    {
+    }
+
+    /// <summary>
+    /// Текст поля формы и окна записи. НЕВОЗМОЖНЫЙ КОЭФФИЦИЕНТ – КРЕСТИК, как в таблице (решение
+    /// пользователя: «показывать недоступные коэффициенты крестиком»): пустое запертое поле читалось
+    /// бы как «не задан». Правило – общее с таблицей (ObjectsRefViewModel.FactorImpossible; у таблиц
+    /// без служебного измерителя оно молчит).
+    /// </summary>
+    private static string FieldText(DataRow row, string column)
+        => ObjectsRefViewModel.CellImpossible(row, column) ? FactorRule.Cross
+            : PriceCatalog.IsFactor(column) && row[column] is double factor ? FactorRule.Format(factor)   // 1/3 – дробью (13.10.2026)
+            : CellText(row[column]);
 
     // ============ Выпадающий выбор ключевого (первого) столбца допсправочника ============
     // При наборе зависимой таблицы её ключевой столбец связывает записи с РОДИТЕЛЬСКОЙ таблицей,
@@ -977,7 +1206,17 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             return;
         }
 
-        // СЛОВАРЬ — ТОЛЬКО ТЕКСТОВЫМ ПОЛЯМ, ЗАТО ВСЕГДА (решение пользователя).
+        // ССЫЛКА НА СУБЪЕКТА (10.10.2026) – список имён субъектов (свои, чужие, работники).
+        if (IsLinkField(field.Name))
+        {
+            // Только выбор из списка, вписать нового нельзя (решение пользователя, 10.10.2026); первый пункт – «(без связи)».
+            field.IconKind = FieldEntry.LinkChoiceKind;
+            field.Suggestions = new[] { AL.Services.Lang.T(SubjectLink.NoLink) }.Concat(SubjectNames().Values.Where(n => n.Length > 0)
+                .OrderBy(n => n, StringComparer.CurrentCulture)).ToList();
+            return;
+        }
+
+        // СЛОВАРЬ — ТОЛЬКО ТЕКСТОВЫМ ПОЛЯМ, ЗАТО ВСЕГДА) (решение пользователя).
         //
         // Прежде список заводился по наличию значений, и выходило наоборот: у ЧИСЛОВОЙ «Цены»
         // словарь появлялся (предлагал выбрать из уже введённых сумм — бессмыслица), а у нового
@@ -1181,7 +1420,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         {
             try { _data.RejectChanges(); } catch { /* игнорируем */ }
             OnRowSaveFailed();
-            Dialog.ShowError($"Не удалось сохранить запись.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось сохранить запись. {ex.Message}");
             return false;
         }
     }
@@ -1277,7 +1516,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         {
             try { _data.RejectChanges(); } catch { /* игнорируем */ }
             OnRowSaveFailed();
-            Dialog.ShowError($"Не удалось сохранить изменение.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось сохранить изменение. {ex.Message}");
             Load();
             return;
         }
@@ -1393,7 +1632,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
 
         // Служебный столбец из формы не правится (перестраховка: правку гасит и IsReadOnly).
-        if (IsColumnReadOnly(column, inserting: false))
+        if (IsColumnReadOnly(column, inserting: false) || IsCellReadOnly(column, row, inserting: false))
         {
             RebuildCurrentFields(rowView);
             return;
@@ -1401,6 +1640,15 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
 
         if (ValidateFieldValue(column, value ?? string.Empty) is { } error)
         {
+            if (error == TextLengthRule.Message)
+            {
+                var field = CurrentFields.FirstOrDefault(f => f.Name == column);
+                if (field is not null) field.Invalid = true;
+                Dialog.ShowMessage(error);
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                    FieldFocus.RequestWithFlash(field, error: true)), System.Windows.Threading.DispatcherPriority.Background);
+                return;
+            }
             // ПОЛЕ ПОМЕЧАЕТСЯ ОШИБОЧНЫМ, и общий механизм (EditFlow.FocusInvalid) вернёт на
             // него курсор — как во всех окнах операций. Прежде значение просто откатывалось,
             // а курсор оставался где попало: сообщение прочитано, а править нечего.
@@ -1460,7 +1708,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
 
                 if (ValidateFieldValue(field.Name, field.Value ?? string.Empty) is { } error)
                 {
-                    return FailField(field, records.Count > 1 ? $"Ярлык {i + 1}: {error}" : error);
+                    return FailField(field, records.Count > 1 && error != TextLengthRule.Message ? $"Ярлык {i + 1}: {error}" : error);
                 }
             }
 
@@ -1517,7 +1765,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         {
             try { _data.RejectChanges(); } catch { /* игнорируем */ }
             OnRowSaveFailed();
-            Dialog.ShowError($"Не удалось сохранить записи.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось сохранить записи. {ex.Message}");
             return false;
         }
     }
@@ -1607,6 +1855,54 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     }
 
     /// <summary>
+    /// Можно ли удалить (или освободить – ReleaseUsedRecord) хотя бы одну из строк. Ничего не меняет; причины отказа –
+    /// в <paramref name="refusal"/> (теми же словами, что и после удаления).
+    /// </summary>
+    private bool AnyDeletable(IReadOnlyList<DataRowView> rows, out List<string> refusal)
+    {
+        refusal = new List<string>();
+        var blocked = 0;
+        foreach (var rv in rows)
+        {
+            DataRow row;
+            try { row = rv.Row; } catch { continue; }
+
+            if (row.RowState is DataRowState.Detached or DataRowState.Deleted)
+            {
+                continue;
+            }
+
+            if (DeleteBlockReason(row) is { } reason)
+            {
+                if (!refusal.Contains(reason))
+                {
+                    refusal.Add(reason);
+                }
+
+                continue;
+            }
+
+            var id = row[Table.IdColumn];
+            if (id is (null or DBNull) || Repository.CountReferences(Table, id) == 0 || CanReleaseUsedRecord(row, id))
+            {
+                return true;
+            }
+
+            blocked++;
+        }
+
+        if (blocked > 0)
+        {
+            refusal.Add($"Не удалено записей (используются в базе): {blocked}.");
+        }
+
+        return false;
+    }
+
+    /// <summary>Можно ли освободить занятую запись без удаления (проверка для <see cref="ReleaseUsedRecord"/>).</summary>
+    protected virtual bool CanReleaseUsedRecord(DataRow row, object id) => false;
+
+    /// <summary>
     /// Удалить выбранные строки (с подтверждением). Записи, используемые в
     /// связанной таблице, не удаляются — по ним выводится сообщение.
     /// </summary>
@@ -1617,8 +1913,24 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             return;
         }
 
-        // Подтверждения нет: записи удаляются сразу. Сообщение показывается только
-        // тогда, когда что-то удалить не удалось (защищённая запись или ссылки в базе).
+        // СПЕРВА – ВОЗМОЖНО ЛИ УДАЛЕНИЕ, ПОТОМ ВОПРОС (решение пользователя, 04.10.2026; прежде записи удалялись сразу,
+        // без вопроса): нечего удалить (защищённые и занятые записи) – только сообщение об отказе; есть что – «Удалить?».
+        // Отказ по отдельным записям из выделенных сообщается после удаления остальных, как прежде.
+        if (!AnyDeletable(rows, out var refusal))
+        {
+            if (refusal.Count > 0)
+            {
+                Dialog.ShowMessage(string.Join("\n", refusal));
+            }
+
+            return;
+        }
+
+        if (!Dialog.Confirm(rows.Count == 1 ? "Удалить запись?" : "Удалить выделенные записи?", "Удаление"))
+        {
+            return;
+        }
+
         var blocked = 0;
 
         // Сколько записей ДЕЙСТВИТЕЛЬНО удалено — только ради зелёной вспышки: подсвечивать
@@ -1669,6 +1981,16 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
                         continue; // используется в базе — не удаляем
                     }
 
+                    try
+                    {
+                        OnRowDeleting(row, id);
+                    }
+                    catch (Exception ex)
+                    {
+                        protectedReasons.Add(ex.Message);
+                        continue;
+                    }
+
                     row.Delete();
                     deleted++;
                 }
@@ -1700,7 +2022,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         catch (Exception ex)
         {
             try { _data.RejectChanges(); } catch { /* игнорируем */ }
-            Dialog.ShowError($"Не удалось удалить записи.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось удалить записи. {ex.Message}");
         }
     }
 
@@ -1756,7 +2078,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось добавить поле «{name}».\n{ex.Message}");
+            Dialog.ShowError($"Не удалось добавить поле «{name}». {ex.Message}");
             return false;
         }
     }
@@ -1805,7 +2127,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось переименовать поле «{oldName}».\n{ex.Message}");
+            Dialog.ShowError($"Не удалось переименовать поле «{oldName}». {ex.Message}");
             return false;
         }
     }
@@ -1839,7 +2161,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
             && Repository.ColumnHasValues(Table.TableName, match))
         {
             Dialog.ShowMessage(
-                $"Поле «{match}» задействовано в справочнике объектов, поэтому его "
+                $"Поле «{match}» задействовано в «Свойствах объектов», поэтому его "
                     + $"нельзя удалить.");
             return false;
         }
@@ -1860,7 +2182,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось удалить поле «{match}».\n{ex.Message}");
+            Dialog.ShowError($"Не удалось удалить поле «{match}». {ex.Message}");
             return false;
         }
     }
@@ -1916,9 +2238,8 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
                 continue;
             }
 
-            // «Валюта» — служебное свойство второго уровня (допсправочник): обычным столбцом не
-            // показываем (в дереве это ветка «Названия»).
-            if (objectsCatalog && string.Equals(col.ColumnName, "Валюта", StringComparison.OrdinalIgnoreCase))
+            // «Валюта» — служебное поле самого справочника (05.10.2026): в операциях не участвует.
+            if (objectsCatalog && forOperations && PriceCatalog.IsCurrency(col.ColumnName))
             {
                 continue;
             }
@@ -1971,6 +2292,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// бывает то страницей, то окном — смотря откуда её открыли.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsEmbeddedHeader))]
     private bool _showBackButton;
 
     /// <summary>
@@ -2016,7 +2338,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     public virtual bool ShowPriceArchiveButton => IsCurrencyDictionary;
 
     /// <summary>
-    /// Значок «Перейти к операции» (строка записана операцией). Только в «Архиве цен» (решение
+    /// Значок «Посмотреть операцию» (строка записана операцией). Только в «Архиве цен» (решение
     /// пользователя, 13.09.2026); в прочих справочниках записи операциями не пишутся.
     /// </summary>
     public virtual bool ShowOperationsLink => false;
@@ -2036,6 +2358,116 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     public virtual string? TypeIconKey => IsCurrencyDictionary ? "CurrencyRowIcon" : null;
 
     /// <summary>
+    /// ЯРЛЫКИ КОЭФФИЦИЕНТОВ ПАР (решение пользователя, 13.10.2026): у «Коэффициентов» и «Архива цен» таблица справочника – ярлык
+    /// «Основные», за ним – К↔М, К↔П, К↔О, К↔Д, К↔К. null – ярлыков нет (прочие справочники).
+    /// </summary>
+    public virtual IReadOnlyList<PairFactorsViewModel>? PairTabs => null;
+
+    /// <summary>Ярлыки пар есть (полоса видна).</summary>
+    public bool HasPairTabs => PairTabs is not null;
+
+    /// <summary>Подписи полосы: «Основные», затем виды пар.</summary>
+    public IReadOnlyList<string> PairTabHeaders
+        => PairTabs is { } tabs ? new[] { "Основные" }.Concat(tabs.Select(t => t.Header)).ToList() : Array.Empty<string>();
+
+    private int _pairTabIndex;
+
+    /// <summary>Открытый ярлык: 0 – «Основные» (таблица справочника), далее – пары; ярлык пары при открытии перечитывается.</summary>
+    public int PairTabIndex
+    {
+        get => _pairTabIndex;
+        set
+        {
+            var v = Math.Max(0, value);
+            if (!SetProperty(ref _pairTabIndex, v))
+            {
+                return;
+            }
+
+            OnPropertyChanged(nameof(ShowsMainTab));
+            OnPropertyChanged(nameof(ShowsPairTab));
+            OnPropertyChanged(nameof(SelectedPairTab));
+            WatchPairTab();
+            NotifyEditIcons();
+            OnPropertyChanged(nameof(ShowRevalueShown));
+            OnPropertyChanged(nameof(ShowTreeShown));
+            if (SelectedPairTab is { } tab)
+            {
+                tab.Load();
+                tab.Search(SearchText);
+            }
+        }
+    }
+
+    // ЗНАЧКИ ПРАВКИ И ПОИСК – НАД ЯРЛЫКАМИ И ДЛЯ ОТКРЫТОЙ ТАБЛИЦЫ (решение пользователя, 13.10.2026): на ярлыке пары «Добавить,
+    // Изменить, Удалить запись» ведут его пары (у журнала пар – его строки, как у «Архива цен»); строка поиска общая; прочие инструменты
+    // («Переоценить», дерево) относятся к таблице справочника и на ярлыке пары скрыты.
+
+    /// <summary>«Добавить запись» доступна в открытой таблице.</summary>
+    // ПРИТУШЕНЫ, ГДЕ КОМАНДА НЕВЫПОЛНИМА (стандарт, решение пользователя, 13.10.2026): «Изменить» и «Удалить» – без выделенной
+    // записи (пустая таблица, ничего не выбрано); «Добавить» – где записи не заводятся. Ярлык пары и журнал пар – правятся.
+    public bool CanAddShown => SelectedPairTab is not null || CanAddRecords;
+
+    /// <summary>«Изменить запись» доступна в открытой таблице.</summary>
+    public bool CanEditShown => SelectedPairTab is { } t ? t.Selected is not null : CanEditRecords && SelectedRow is not null;
+
+    /// <summary>«Удалить запись» доступна в открытой таблице.</summary>
+    public bool CanDeleteShown => SelectedPairTab is { } t ? t.Selected is not null : CanDeleteRecords && SelectedRow is not null;
+
+    /// <summary>«Переоценить» – только с выделенными названиями.</summary>
+    public bool CanRevalueShown => SelectedRow is not null;
+
+    private PairFactorsViewModel? _watchedTab;
+
+    /// <summary>Выделение на ярлыке пары сменилось – доступность значков правки.</summary>
+    private void WatchPairTab()
+    {
+        if (_watchedTab is not null)
+        {
+            _watchedTab.PropertyChanged -= OnPairTabChanged;
+        }
+
+        _watchedTab = SelectedPairTab;
+        if (_watchedTab is not null)
+        {
+            _watchedTab.PropertyChanged += OnPairTabChanged;
+        }
+    }
+
+    private void OnPairTabChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PairFactorsViewModel.Selected) or nameof(PairFactorsViewModel.View))
+        {
+            NotifyEditIcons();
+        }
+    }
+
+    /// <summary>Пересчитать доступность значков правки.</summary>
+    protected void NotifyEditIcons()
+    {
+        OnPropertyChanged(nameof(CanAddShown));
+        OnPropertyChanged(nameof(CanEditShown));
+        OnPropertyChanged(nameof(CanDeleteShown));
+        OnPropertyChanged(nameof(CanRevalueShown));
+    }
+
+    /// <summary>Переоценка – только на «Основных».</summary>
+    public bool ShowRevalueShown => ShowRevalue && ShowsMainTab;
+
+    /// <summary>Дерево связанных таблиц – только на «Основных».</summary>
+    public bool ShowTreeShown => ShowTreeButton && ShowsMainTab;
+
+    /// <summary>Открыт ярлык «Основные» (у справочников без ярлыков – всегда).</summary>
+    public bool ShowsMainTab => PairTabIndex == 0 || PairTabs is null;
+
+    /// <summary>Открыт ярлык пары.</summary>
+    public bool ShowsPairTab => !ShowsMainTab;
+
+    /// <summary>Модель открытого ярлыка пары (null – «Основные»).</summary>
+    public PairFactorsViewModel? SelectedPairTab
+        => PairTabs is { } tabs && PairTabIndex > 0 && PairTabIndex <= tabs.Count ? tabs[PairTabIndex - 1] : null;
+
+    /// <summary>
     /// Открыть журнал цен встроенным окном. Реализация ОБЩАЯ: журнал один на всю Систему, и
     /// открывается он одинаково — и из справочника объектов, и из словаря валют.
     /// Окно не блокирует меню: оно смотровое.
@@ -2044,6 +2476,11 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     {
         var vm = PriceArchiveViewModel.Create(Repository, Dialog, Shell, WindowLevel + 2);
         vm.Load();
+        if (vm.HasPairTabs && PairTabIndex > 0)
+        {
+            vm.PairTabIndex = PairTabIndex;   // «Архив цен» с ярлыка пары – сразу на журнал этого вида (13.10.2026)
+        }
+
         Shell.ShowModal(vm, blocksMenu: false);
     }
 
@@ -2065,11 +2502,34 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// </summary>
     public int WindowLevel { get; init; }
 
-    [RelayCommand]
-    private void Back() => Shell.CloseModal(true);
+    /// <summary>
+    /// «НАЗАД» ОКНА-СТРАНИЦЫ БЕЗ ПУНКТА МЕНЮ («Коэффициенты» – под «Свойствами», решение пользователя, 28.10.2026): в предыдущее окно
+    /// (история главного окна). Встроенным окном таблица по-прежнему просто закрывается.
+    /// </summary>
+    private Action? _pageBack;
+    public Action? PageBack
+    {
+        get => _pageBack;
+        set
+        {
+            if (SetProperty(ref _pageBack, value)) OnPropertyChanged(nameof(ShowsEmbeddedHeader));
+        }
+    }
 
-    /// <summary>Имя таблицы этого справочника — по нему ищутся связи с полями.</summary>
-    public string TableName => Table.TableName;
+    /// <summary>Страница получает шапку от оболочки; собственная нужна только встроенному окну.</summary>
+    public bool ShowsEmbeddedHeader => ShowBackButton && PageBack is null;
+
+    [RelayCommand]
+    private void Back()
+    {
+        if (PageBack is { } back && !ReferenceEquals(Shell.OverlayContent, this))
+        {
+            back();
+            return;
+        }
+
+        Shell.CloseModal(true);
+    }
 
     // ==================== Связь с родителем (для доп-справочников) ====================
 
@@ -2191,7 +2651,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
 
         try
         {
-            Repository.Save(Table, _data);
+            SaveData(_data);
             if (hadInserts)
             {
                 Load();
@@ -2202,14 +2662,21 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         catch (Exception ex)
         {
             try { _data.RejectChanges(); } catch { /* игнорируем */ }
-            Dialog.ShowError($"Не удалось сохранить изменения.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось сохранить изменения. {ex.Message}");
             return false;
         }
     }
 
+    /// <summary>Записать изменения таблицы в базу (Свойства субъектов – вместе с объектами-людьми, см. SubjectsViewModel).</summary>
+    protected virtual void SaveData(DataTable data) => Repository.Save(Table, data);
+
     // ==================== Поиск ====================
 
-    partial void OnSearchTextChanged(string value) => ApplyFilter();
+    partial void OnSearchTextChanged(string value)
+    {
+        ApplyFilter();
+        SelectedPairTab?.Search(value);   // строка поиска общая – и ярлыку пары (13.10.2026)
+    }
 
     protected void ApplyFilter()
     {
@@ -2245,6 +2712,14 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         if (side.Length > 0)
         {
             locked = locked.Length == 0 ? side : $"({locked}) AND ({side})";
+        }
+
+        // ОТБОРЫ ПО СВОЙСТВАМ НАЗВАНИЯ (Фт, Сч, Вщ – «Свойства объектов», 30.09.2026) – тоже мимо
+        // поиска: поиск ищет текст, а эти отборы выбраны значками и снимаются только ими.
+        var traits = TraitFilter;
+        if (traits.Length > 0)
+        {
+            locked = locked.Length == 0 ? traits : $"({locked}) AND ({traits})";
         }
 
         try
@@ -2335,6 +2810,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     partial void OnSelectedRowChanged(DataRowView? value)
     {
         RebuildCurrentFields(value);
+        NotifyEditIcons();   // без выделенной записи «Изменить» и «Удалить» притушены (стандарт, 13.10.2026)
         OnPropertyChanged(nameof(RecordPosition));
         NotifyNavRecord();
         OnSelectionChanged(value);
@@ -2391,6 +2867,8 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         // первой привязки ещё не прочитана — сообщаем разметке, что значение появилось.
         OnPropertyChanged(nameof(IsCurrencyDictionary));
         OnPropertyChanged(nameof(ShowPriceArchiveButton));
+        OnPropertyChanged(nameof(HasNumericFields));
+        OnPropertyChanged(nameof(HasLinkFields));
     }
 
     /// <summary>
@@ -2399,8 +2877,13 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// открывается из нескольких мест, и достаточно забыть одно, чтобы пометка пропала.
     /// Даёт две вещи: значок быстрого перехода в «Параметры системы» (где основная валюта и
     /// задаётся) и красную пометку самой основной валюты в списке.
+    ///
+    /// САМ СПРАВОЧНИК ОБЪЕКТОВ словарём валют не считается, хоть «Валюта» теперь его столбец
+    /// (решение пользователя, 05.10.2026): у него свои значки цены и архива, а строки объектов
+    /// основной валютой не красятся.
     /// </summary>
-    public bool IsCurrencyDictionary => CurrencyColumn is not null;
+    public bool IsCurrencyDictionary => CurrencyColumn is not null
+        && !string.Equals(Table.TableName, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// СТОЛБЕЦ ВАЛЮТЫ в этой таблице — «Валюта», в каком бы виде она в ней ни лежала.
@@ -2430,20 +2913,6 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
         }
     }
 
-    /// <summary>Эта таблица — допсправочник «Названия» справочника объектов (там живёт «Валюта»).</summary>
-    private bool IsNamesOfObjects()
-    {
-        try
-        {
-            return Repository.FindExtraReference("Справочник объектов", "Название") is { } link
-                   && string.Equals(link.TableName, Table.TableName, StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>Служебный столбец пометки основной валюты (в таблице не показывается).</summary>
     private const string MainCurrencyColumn = "__Основная";
 
@@ -2453,7 +2922,7 @@ public partial class ReferenceTableViewModel : NavItemViewModel, IExportableView
     /// </summary>
     private void MarkMainCurrency()
     {
-        if (CurrencyColumn is not { } currencyColumn || View?.Table is not DataTable data)
+        if (!IsCurrencyDictionary || CurrencyColumn is not { } currencyColumn || View?.Table is not DataTable data)
         {
             return;
         }

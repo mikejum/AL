@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Text;
 using AL.Data;
@@ -197,7 +195,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось загрузить «{TblFields}».\n{ex.Message}");
+            _dialog.ShowError($"Не удалось загрузить «{TblFields}». {ex.Message}");
         }
     }
 
@@ -296,7 +294,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
                 }
 
                 if (string.Equals(name, BuiltinComment, StringComparison.OrdinalIgnoreCase)
-                    || AL.Data.OperationAction.IsAction(name))
+                    || AL.Data.OperationAction.IsService(name))
                 {
                     return Reject(name, $"«{name}» – служебное свойство: такое название "
                         + "использовать нельзя.");
@@ -345,7 +343,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось добавить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось добавить свойство. {ex.Message}");
             return false;
         }
     }
@@ -416,7 +414,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось создать дополнительный справочник.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось создать дополнительный справочник. {ex.Message}");
         }
     }
 
@@ -476,7 +474,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
 
         if (string.Equals(updated, BuiltinComment, StringComparison.OrdinalIgnoreCase)
-            || AL.Data.OperationAction.IsAction(updated))
+            || AL.Data.OperationAction.IsService(updated))
         {
             return Reject(updated, $"«{updated}» – служебное свойство: такое название использовать нельзя.");
         }
@@ -506,7 +504,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить свойство. {ex.Message}");
             return false;
         }
     }
@@ -551,7 +549,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось удалить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось удалить свойство. {ex.Message}");
         }
     }
 
@@ -593,7 +591,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить видимость.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить видимость. {ex.Message}");
         }
     }
 
@@ -635,7 +633,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить порядок.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить порядок. {ex.Message}");
         }
     }
 

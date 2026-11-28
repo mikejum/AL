@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Data.OleDb;
-using System.Linq;
 
 namespace AL.Data;
 
@@ -23,6 +20,9 @@ public sealed partial class AccessReferenceRepository
 
     /// <inheritdoc />
     public IReadOnlyList<ExtraReference> GetExtraReferences()
+        => Memo("extrarefs", GetExtraReferencesCore);   // в области чтения – раз («Свойства»: пять разделов, 09.10.2026)
+
+    private IReadOnlyList<ExtraReference> GetExtraReferencesCore()
     {
         var list = new List<ExtraReference>();
 

@@ -1,4 +1,3 @@
-using System;
 
 namespace AL.Data;
 
@@ -35,7 +34,7 @@ public static class ObjectTraits
     /// <summary>Таблица-эталон.</summary>
     public const string Table = "Справочник объектов";
 
-    /// <summary>Формат (числовой измеритель): 0 не известен, 1 штучный, 2 весовой, 3 денежный.</summary>
+    /// <summary>Формат (числовой измеритель): 0 не известен, 1 штучный, 2 весовой, 3 денежный, 4–6 – О/Д/П, 7 абстрактный.</summary>
     public const string Format = "Фт";
 
     /// <summary>Составность: 0 не известен, 1 элементарный, 2 составной.</summary>
@@ -54,7 +53,7 @@ public static class ObjectTraits
     /// </summary>
     public static IReadOnlyList<string> ValuesOf(string? column)
         => string.Equals(column, Format, StringComparison.OrdinalIgnoreCase)
-            ? new[] { Capital(FormatWord(1)), Capital(FormatWord(2)), Capital(FormatWord(3)) }
+            ? AllFormats.Select(f => Capital(FormatWord(f))).ToArray()
             : string.Equals(column, Structure, StringComparison.OrdinalIgnoreCase)
                 ? new[] { Capital(StructureWord(1)), Capital(StructureWord(2)) }
                 : string.Equals(column, Matter, StringComparison.OrdinalIgnoreCase)
@@ -85,10 +84,16 @@ public static class ObjectTraits
     /// Фт по внутреннему измерителю Системы (0 штучный, 1 весовой, 2 денежный, null — измерителя
     /// нет: все три показателя нули). Пустая строка формата не задаёт — остаётся «не известен».
     /// </summary>
-    public static int FormatOfMeasure(int? measure) => measure is >= 0 and <= 2 ? measure.Value + 1 : Unknown;
+    public static int FormatOfMeasure(int? measure) => Measures.ByCodeOrNull(measure)?.Format ?? Unknown;
+
+    /// <summary>Фт по измерителю (null — измерителя нет).</summary>
+    public static int FormatOfMeasure(Measure? measure) => measure?.Format ?? Unknown;
 
     /// <summary>Внутренний измеритель по Фт (null — не известен).</summary>
-    public static int? MeasureOfFormat(int format) => format is >= 1 and <= 3 ? format - 1 : null;
+    public static int? MeasureOfFormat(int format) => Measures.ByFormat(format)?.Code;
+
+    /// <summary>Известен ли формат (есть такой измеритель).</summary>
+    public static bool IsKnownFormat(int format) => Measures.ByFormat(format) is not null;
 
     /// <summary>Сч по признаку «составной».</summary>
     public static int StructureOf(bool composite) => composite ? 2 : 1;
@@ -97,13 +102,87 @@ public static class ObjectTraits
     public static int MatterOf(bool complex) => complex ? 2 : 1;
 
     /// <summary>Слово для сообщения: каким значится формат.</summary>
-    public static string FormatWord(int format) => format switch
-    {
-        1 => "штучный",
-        2 => "весовой",
-        3 => "денежный",
-        _ => "с неизвестным форматом"
-    };
+    public static string FormatWord(int format)
+        => format == AbstractFormat ? AbstractWord : format == SubjectFormat ? SubjectWord
+            : Measures.ByFormat(format)?.Word ?? "с неизвестным форматом";
+
+    /// <summary>Все форматы через запятую для подсказок: «штучный, весовой, денежный, объёмный, протяжённый, плоский».</summary>
+    public static string FormatWordsList => string.Join(", ", AllFormats.Select(FormatWord));
+
+    // ==================== Абстрактный формат (решение пользователя, 04.10.2026) ====================
+    // НЕМАТЕРИАЛЬНЫЙ АКТИВ: величина – целое число в поле «Количество» (своего столбца нет), формат
+    // отличает только эталон названия («Фт» = 7). Поэтому всё, что угадывает формат по числам,
+    // принимает абстрактный за штучный, а запреты и значок идут по эталону. Правила:
+    // • не вступает в «Собрать», «Разрезать», «Разобрать», «Расплавить/Смешать», «Разложить»;
+    // • в одной операции – только с одноимёнными (Рв-действия – «Отработать», зарплата,
+    //   амортизация – исключение: абстрактный и предмет, и орудие труда);
+    // • «Изменить» – только величина и переименование в несуществующее название; формат не меняется
+    //   ни из абстрактного, ни в абстрактный; Сч/Вщ – всегда элементарный и простой; коэффициентов нет.
+
+    /// <summary>Код «Фт» абстрактного формата.</summary>
+    public const int AbstractFormat = 7;
+
+    /// <summary>Слово формата: «абстрактный».</summary>
+    public const string AbstractWord = "абстрактный";
+
+    /// <summary>Абстрактный ли формат.</summary>
+    public static bool IsAbstract(int format) => format == AbstractFormat;
+
+    // ==================== Субъектный формат (решение пользователя, 05.10.2026) ====================
+    // ЛЮДИ – СВОИ СУБЪЕКТЫ И РАБОТНИКИ: одновременно субъекты и объекты. Количество – всегда 1, в поле
+    // «Количество»; формат – только в эталоне («Фт» = 8), название связано с субъектом ссылкой
+    // (SubjectLink) и меняется только из «Свойств субъектов». Заводятся только там (служебное «Добавить»),
+    // составные и сложные. Их можно изменять, перемещать и учитывать в трудовых действиях.
+    // Они фактические, без резерва и авто-соединения. Владелец: «Я сам» – себя и всех работников, прочие
+    // свои – только себя.
+
+    /// <summary>Код «Фт» субъектного формата.</summary>
+    public const int SubjectFormat = 8;
+
+    /// <summary>Слово формата: «субъектный».</summary>
+    public const string SubjectWord = "субъектный";
+
+    /// <summary>Субъектный ли формат.</summary>
+    public static bool IsSubject(int format) => format == SubjectFormat;
+
+    /// <summary>
+    /// Столбец эталона – ссылка названия на субъект («Справочник субъектов».ID); служебный, как Фт/Сч/Вщ:
+    /// в окнах, дереве и свойствах объекта его нет.
+    /// </summary>
+    public const string SubjectLink = "Субъект";
+
+    /// <summary>Служебный ли столбец эталона: свойства названия либо ссылка на субъект.</summary>
+    public static bool IsHiddenColumn(string? name)
+        => IsTrait(name) || string.Equals(name, SubjectLink, StringComparison.OrdinalIgnoreCase)
+           || string.Equals(name, ObjectArticle.Column, StringComparison.OrdinalIgnoreCase);   // «Статья» названия (17.10.2026)
+
+    /// <summary>Хранится ли формат в количестве, будучи отличным от штучного (абстрактный, субъектный).</summary>
+    public static bool IsQuantityLike(int format) => format is AbstractFormat or SubjectFormat;
+
+    /// <summary>Все известные форматы («Фт») – измерители перечня, абстрактный и субъектный.</summary>
+    public static IReadOnlyList<int> AllFormats { get; } = Measures.All.Select(m => m.Format).Append(AbstractFormat).Append(SubjectFormat).ToArray();
+
+    /// <summary>Форматы, которые пользователь выбирает у нового названия: субъектный заводится только из «Свойств субъектов».</summary>
+    public static IReadOnlyList<int> ChoosableFormats { get; } = AllFormats.Where(f => f != SubjectFormat).ToArray();
+
+    /// <summary>
+    /// СОВМЕСТИМ ЛИ ФОРМАТ ЗАПИСИ С ЭТАЛОНОМ: равны – да; эталон абстрактный, а запись штучная по
+    /// числам – да (абстрактный хранится в количестве, и операции, не знающие формата, выводят из
+    /// чисел штучный; чужое название в операцию не пускает сверка блока).
+    /// </summary>
+    public static bool FormatMatches(int etalon, int incoming)
+        => etalon == incoming || (IsQuantityLike(etalon) && incoming == Measures.Qty.Format);
+
+    /// <summary>
+    /// Изменение версии эталона: свойства какого-то названия стали известны либо сброшены. По нему
+    /// окна перечитывают набор абстрактных названий (см. AbstractNames).
+    /// </summary>
+    public static int Version => _version;
+
+    private static int _version;
+
+    /// <summary>Отметить, что эталон изменился.</summary>
+    public static void Touch() => System.Threading.Interlocked.Increment(ref _version);
 
     /// <summary>Слово для сообщения: какова составность.</summary>
     public static string StructureWord(int structure) => structure == 2 ? "составной" : "элементарный";

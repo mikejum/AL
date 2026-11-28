@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 
 namespace AL.Data;
 
@@ -12,85 +9,24 @@ namespace AL.Data;
 /// </summary>
 public sealed partial class AccessReferenceRepository
 {
-    /// <summary>Столбцы свойств проверены в этом сеансе (проверка — раз за запуск).</summary>
-    private bool _traitColumnsChecked;
-
-    /// <summary>
-    /// ЗАВЕСТИ СТОЛБЦЫ Фт/Сч/Вщ, ЕСЛИ ИХ НЕТ. Схема живёт в эталоне базы, но рабочие базы,
-    /// начатые раньше, этих столбцов не имеют, а без них не работает запись ни одного объекта —
-    /// поэтому проверка стоит при первом же открытии соединения (как у таблицы партий).
-    /// Пометка ставится ДО проверки: заведение само открывает соединение, и повторный вход сюда
-    /// не зацикливается.
-    /// </summary>
-    private void EnsureObjectTraitColumns()
-    {
-        if (_traitColumnsChecked)
-        {
-            return;
-        }
-
-        _traitColumnsChecked = true;
-        try
-        {
-            List<string> existing;
-            using (var conn = new OleDbConnection(ConnectionString))
-            {
-                conn.Open();
-                existing = ColumnNamesOf(conn, ObjectTraits.Table).ToList();
-            }
-
-            if (existing.Count == 0)
-            {
-                // Справочника нет (база ещё не создана) — проверим при следующем обращении.
-                _traitColumnsChecked = false;
-                return;
-            }
-
-            // ПЕРЕИМЕНОВАНИЕ «Фр» → «Фт» (решение пользователя, 12.09.2026): в старых базах столбец
-            // зовётся по-прежнему. Access переименовать столбец запросом не умеет — заводим новый,
-            // переносим значения, старый убираем.
-            var oldFormat = existing.FirstOrDefault(c => string.Equals(c, "Фр", StringComparison.OrdinalIgnoreCase));
-            if (oldFormat != null
-                && !existing.Any(c => string.Equals(c, ObjectTraits.Format, StringComparison.OrdinalIgnoreCase)))
-            {
-                ExecuteDdl($"ALTER TABLE {Q(ObjectTraits.Table)} ADD COLUMN {Q(ObjectTraits.Format)} INTEGER");
-                ExecuteDdl($"UPDATE {Q(ObjectTraits.Table)} SET {Q(ObjectTraits.Format)} = {Q(oldFormat)}");
-                ExecuteDdl($"ALTER TABLE {Q(ObjectTraits.Table)} DROP COLUMN {Q(oldFormat)}");
-                existing.Remove(oldFormat);
-                existing.Add(ObjectTraits.Format);
-            }
-
-            foreach (var column in ObjectTraits.Columns)
-            {
-                if (existing.Any(c => string.Equals(c, column, StringComparison.OrdinalIgnoreCase)))
-                {
-                    continue;
-                }
-
-                try
-                {
-                    ExecuteDdl($"ALTER TABLE {Q(ObjectTraits.Table)} ADD COLUMN {Q(column)} INTEGER DEFAULT 0");
-                }
-                catch
-                {
-                    // Провайдер не принял значение по умолчанию — заводим без него: пустое
-                    // значение читается как «не известен» (0).
-                    ExecuteDdl($"ALTER TABLE {Q(ObjectTraits.Table)} ADD COLUMN {Q(column)} INTEGER");
-                }
-            }
-        }
-        catch
-        {
-            _traitColumnsChecked = false; // не вышло — попробуем при следующем обращении
-        }
-    }
-
     /// <summary>Свойства названия из эталона. Пусто или столбцов нет — «не известен» (0).</summary>
     private static ObjectTraitValues ReadTraits(OleDbConnection conn, OleDbTransaction? tx, int objRef)
     {
         if (objRef <= 0)
         {
             return default;
+        }
+
+        // В транзакции – из её памяти (ускорение, 07.10.2026; см. TxMemory): за одно действие эталон читался по многу раз.
+        if (TryCachedTraits(tx, objRef, out var cached))
+        {
+            return cached;
+        }
+
+        // Вне транзакции – из памяти области чтения (смотровые окна, открытие окон; см. ReadMemo).
+        if (tx is null && TryScopeTraits(objRef, out cached))
+        {
+            return cached;
         }
 
         try
@@ -102,7 +38,14 @@ public sealed partial class AccessReferenceRepository
             using var r = cmd.ExecuteReader();
             if (r.Read())
             {
-                return new ObjectTraitValues(TraitValue(r[0]), TraitValue(r[1]), TraitValue(r[2]));
+                var values = new ObjectTraitValues(TraitValue(r[0]), TraitValue(r[1]), TraitValue(r[2]));
+                RememberTraits(tx, objRef, values);
+                if (tx is null)
+                {
+                    RememberScopeTraits(objRef, values);
+                }
+
+                return values;
             }
         }
         catch
@@ -111,6 +54,34 @@ public sealed partial class AccessReferenceRepository
         }
 
         return default;
+    }
+
+    /// <summary>Прочитать эталоны и названия принимаемых объектов после записи плана справочника.</summary>
+    private static Dictionary<int, string> PrefetchAddCatalog(OleDbConnection conn, OleDbTransaction tx, IEnumerable<int> refs)
+    {
+        var catalogNames = new Dictionary<int, string>();
+        foreach (var chunk in refs.Where(id => id > 0).Distinct().Chunk(BatchChunk))
+        {
+            try
+            {
+                using var cmd = new OleDbCommand(
+                    $"SELECT [ID], [Название], {Q(ObjectTraits.Format)}, {Q(ObjectTraits.Structure)}, {Q(ObjectTraits.Matter)} "
+                    + $"FROM {Q(ObjectTraits.Table)} WHERE [ID] IN ({string.Join(", ", chunk)})", conn, tx);
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    var id = Convert.ToInt32(reader[0]);
+                    catalogNames[id] = reader[1] is DBNull ? string.Empty : reader[1].ToString() ?? string.Empty;
+                    RememberTraits(tx, id, new ObjectTraitValues(TraitValue(reader[2]), TraitValue(reader[3]), TraitValue(reader[4])));
+                }
+            }
+            catch (OleDbException)
+            {
+                // В старой схеме могут отсутствовать поля эталона. Для пропущенных строк остаются обычные чтения.
+            }
+        }
+
+        return catalogNames;
     }
 
     private static int TraitValue(object? v) => v is null or DBNull ? ObjectTraits.Unknown : Convert.ToInt32(v);
@@ -153,6 +124,8 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
+        var versionBefore = ObjectTraits.Version;
+        ObjectTraits.Touch();
         using var cmd = new OleDbCommand(
             $"UPDATE {Q(ObjectTraits.Table)} SET {string.Join(", ", set.Select(s => Q(s.Column) + " = ?"))} WHERE [ID] = ?",
             conn, tx);
@@ -163,6 +136,11 @@ public sealed partial class AccessReferenceRepository
 
         cmd.Parameters.Add("?", OleDbType.Integer).Value = objRef;
         cmd.ExecuteNonQuery();
+
+        // Память транзакции: у этого названия теперь записанные свойства, остальные не тронуты.
+        int Of(string column, int had) => set.FirstOrDefault(s => s.Column == column) is { Column: not null } hit ? hit.Value : had;
+        RememberOwnTraitsWrite(tx, versionBefore, objRef, new ObjectTraitValues(
+            Of(ObjectTraits.Format, etalon.Format), Of(ObjectTraits.Structure, etalon.Structure), Of(ObjectTraits.Matter, etalon.Matter)));
     }
 
     /// <summary>
@@ -178,8 +156,10 @@ public sealed partial class AccessReferenceRepository
 
         // Формат сличается, только если он известен у обоих: пустая строка (все показатели
         // нули) формата не имеет и законно рождается рядом с любым тёзкой.
+        // Абстрактный эталон и штучная по числам запись совместимы: абстрактный хранится в количестве
+        // (решение пользователя, 04.10.2026; см. ObjectTraits.FormatMatches).
         if (etalon.Format != ObjectTraits.Unknown && incoming.Format != ObjectTraits.Unknown
-            && etalon.Format != incoming.Format)
+            && !ObjectTraits.FormatMatches(etalon.Format, incoming.Format))
         {
             differs.Add(ObjectTraits.FormatWord(etalon.Format));
         }
@@ -204,32 +184,28 @@ public sealed partial class AccessReferenceRepository
         return differs;
     }
 
-    /// <summary>
-    /// СОСТАВНОЙ ОБЪЕКТ ПРИ ИЗЪЯТИИ ЧАСТИ НЕ РЕЖЕТСЯ (решение пользователя, 11.09.2026).
-    ///
-    /// Законно одно: изъять часть ПО КОЛИЧЕСТВУ у кучи одинаковых составных объектов — это деление
-    /// кучи, каждая штука остаётся собой, и обе половины сохраняют составность. Всё прочее
-    /// (часть массы или номинала, штука из одной) — авто-разрезание, а разрезание составного теряет
-    /// структуру: остаток под прежним названием стал бы элементарным. Окна запирают у составного
-    /// массу и номинал на «Было»; здесь — страховка для всякого пути в обход окна.
-    ///
-    /// Деление по количеству узнаётся так: штук больше одной, взято от одной до всех без одной, а
-    /// масса и номинал взяты в той же доле (у одинаковых штук иначе и быть не может).
-    /// </summary>
     private static void ForbidPartialComposite(OleDbConnection conn, OleDbTransaction tx, int objRef, bool composite,
-        int? qty, int? takenQty, double? mass, double? takenMass, decimal? sum, decimal? takenSum)
+        Amounts source, Amounts taken)
     {
         if (!composite)
         {
             return;
         }
 
-        var whole = qty ?? 0;
-        var part = takenQty ?? 0;
-        var byCount = whole > 1 && part >= 1 && part < whole
-            // Масса хранится с четырьмя знаками: расхождение в пределах округления — та же доля.
-            && (mass is not > 0d || Math.Abs((takenMass ?? mass.Value) - mass.Value * part / whole) <= 0.0001 + 1e-9)
-            && (sum is not > 0m || Math.Abs((takenSum ?? sum.Value) - sum.Value * part / whole) <= 0.01m);
+        var whole = source.Value(Measures.Qty);
+        var part = taken.Value(Measures.Qty);
+        var byCount = whole > 1m && part >= 1m && part < whole;
+        // Сопутствующие показатели хранятся с ограниченной точностью: расхождение в пределах округления
+        // (одной хранимой доли) — та же доля.
+        foreach (var m in Measures.All.Where(m => !m.IsPiece))
+        {
+            var s = source[m];
+            if (byCount && s is > 0m)
+            {
+                byCount = Math.Abs((taken[m] ?? s.Value) - s.Value * part / whole) <= m.Epsilon + 1e-9m;
+            }
+        }
+
         if (byCount)
         {
             return;
@@ -259,7 +235,7 @@ public sealed partial class AccessReferenceRepository
     /// true — свойства сброшены; false — под названием есть неотменённые объекты либо объектов
     /// нет вовсе (такую запись справочник удаляет обычным порядком).
     /// </summary>
-    public bool ResetObjectTraitsIfOnlyUndone(int objRef)
+    public bool ResetObjectTraitsIfOnlyUndone(int objRef, bool checkOnly = false)
     {
         if (objRef <= 0)
         {
@@ -282,6 +258,12 @@ public sealed partial class AccessReferenceRepository
             return false;
         }
 
+        // Только проверка – перед вопросом «Удалить?» (решение пользователя, 04.10.2026).
+        if (checkOnly)
+        {
+            return true;
+        }
+
         using (var cmd = new OleDbCommand(
             $"UPDATE {Q(ObjectTraits.Table)} SET {Q(ObjectTraits.Format)} = 0, "
                 + $"{Q(ObjectTraits.Structure)} = 0, {Q(ObjectTraits.Matter)} = 0 WHERE [ID] = ?", conn))
@@ -289,6 +271,8 @@ public sealed partial class AccessReferenceRepository
             cmd.Parameters.Add("?", OleDbType.Integer).Value = objRef;
             cmd.ExecuteNonQuery();
         }
+
+        ObjectTraits.Touch();
 
         return true;
     }

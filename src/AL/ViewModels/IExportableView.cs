@@ -1,5 +1,4 @@
-﻿using System;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
 
@@ -58,7 +57,7 @@ internal static class ExportHelper
         }
         catch (Exception ex)
         {
-            dialog.ShowError($"Ошибка при сохранении.\n{ex.Message}");
+            dialog.ShowError($"Ошибка при сохранении. {ex.Message}");
         }
     }
 }

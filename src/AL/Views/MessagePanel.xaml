@@ -21,9 +21,9 @@
                     Visibility="Collapsed" Click="OnYes" />
             <Button x:Name="NoButton" Content="{views:Loc Нет}" Width="120" Padding="0,7"
                     Margin="10,0,0,0" Visibility="Collapsed" Click="OnNo" />
-            <Button x:Name="OkButton" Content="{views:Loc ОК}" Width="120" Padding="0,7"
+            <Button ToolTip="Ctrl+Enter" x:Name="OkButton" Content="{views:Loc ОК}" Width="120" Padding="0,7"
                     Visibility="Collapsed" Click="OnOk" />
-            <Button x:Name="CancelButton" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" x:Name="CancelButton" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     Margin="10,0,0,0" Visibility="Collapsed" Click="OnCancel" />
         </StackPanel>
 
@@ -44,6 +44,7 @@
                          этой правкой не затрагивается. Откат — убрать FontWeight. -->
                     <TextBox x:Name="MessageText"
                              IsReadOnly="True" IsReadOnlyCaretVisible="False" IsTabStop="False"
+                             AcceptsReturn="True"
                              BorderThickness="0" Background="Transparent" Padding="0" Cursor="IBeam"
                              FontSize="18" FontWeight="Bold"
                              TextWrapping="Wrap" TextAlignment="Left"
@@ -58,6 +59,9 @@
                              HorizontalAlignment="Stretch"
                              Padding="8,6" FontSize="18" VerticalContentAlignment="Center"
                              Foreground="Black" Visibility="Collapsed" />
+                    <!-- ВЫБОР ОДНОГО ЗНАЧЕНИЯ ИЗ НЕСКОЛЬКИХ (10.10.2026: соединение куч с разными связями с субъектами). -->
+                    <ComboBox x:Name="ChoiceBox" Margin="0,20,0,0" MinWidth="320" HorizontalAlignment="Stretch"
+                              Padding="8,6" FontSize="18" Visibility="Collapsed" />
                 </StackPanel>
             </ScrollViewer>
         </Border>

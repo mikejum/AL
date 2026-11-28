@@ -1,5 +1,4 @@
-﻿using System;
-using System.ComponentModel;
+﻿using System.ComponentModel;
 
 namespace AL.Services;
 
@@ -65,18 +64,6 @@ public interface IAppState : INotifyPropertyChanged
     /// сеансами. Заодно решает, доступна ли правка рабочего времени в «Изменить».
     /// </summary>
     bool ShowWorkTime { get; set; }
-
-    /// <summary>Показывать значок элементарных объектов (Составной = нет) в столбцах. По умолчанию — да.</summary>
-    bool ShowElementaryIcon { get; set; }
-
-    /// <summary>Показывать значок простых объектов (Сложный = нет) в столбцах. По умолчанию — да.</summary>
-    bool ShowSimpleIcon { get; set; }
-
-    /// <summary>Показывать значок неплановых объектов и операций (Плановый = нет) в столбцах. По умолчанию — да.</summary>
-    bool ShowNonPlannedIcon { get; set; }
-
-    /// <summary>Показывать значок операций пользователя (Создание = 0) в столбцах. По умолчанию — да.</summary>
-    bool ShowUserTypeIcon { get; set; }
 
     /// <summary>
     /// До какого уровня строить деревья («История объекта», «Вложенность»).

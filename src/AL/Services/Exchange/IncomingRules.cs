@@ -1,14 +1,11 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 
 namespace AL.Services.Exchange;
 
 /// <summary>
 /// ПРАВИЛА ПРИЁМА ПРИСЛАННЫХ ОБЪЕКТОВ (решение пользователя, 25.09.2026; прежде жили в пакетном
-/// обмене и пропали вместе с ним 07.09.2026). Применяются к получаемой стороне сделки перед её
-/// исполнением (см. <see cref="DealFlow.Execute"/>):
+/// обмене и пропали вместе с ним 07.09.2026). С 12.10.2026 применяются к объектам полученного извещения перед
+/// оформлением получения по нему (см. <see cref="DealFlow.SamplesOf"/>):
 ///
 /// 1) СИНОНИМЫ – сперва: присланное название и значения свойств переводятся в наши основные
 ///    значения, и уже затем идёт сверка;
@@ -17,14 +14,18 @@ namespace AL.Services.Exchange;
 ///    контрагента объекта с другими свойствами» (общий либо индивидуальный у контрагента):
 ///    • «записывать за объектом наши свойства» – объект регистрируется под тем же названием с
 ///      НАШИМИ свойствами; при другом измерителе величина переводится коэффициентом нашего
-///      названия (штучный ↔ весовой), без коэффициента – отказ с объяснением;
+///      названия (любой прямой пары измерителей: К↔М, М↔П, К↔П, М↔О, К↔О,
+///      М↔Д, К↔Д; деньги не переводятся), без коэффициента – отказ с объяснением;
 ///    • «принимать объект под другим названием» – к названию приписывается 2, 3… до первого
 ///      свободного либо совместимого (тёзка с теми же или неизвестными свойствами годится: туда же
 ///      лягут и следующие поставки), и объект регистрируется с присланными свойствами;
+///    различающиеся заполненные пользовательские свойства названия также вызывают переименование;
+///    окно получения запрашивает собственное число при другом измерителе (requestNumber), без автопересчёта;
 /// 3) ПОЛЬЗОВАТЕЛЬСКИЕ СВОЙСТВА названия: у нового названия пишутся присланные значения, у
 ///    известного – только в пустые (наши значения не перезаписываются). Свойства, которого у нас
-///    нет, заводится лишь при галочке «Создавать новые свойства, указанные в документах
-///    контрагентов»; без неё оно пропускается.
+///    нет, заводится лишь при галочке «Создавать новые свойства, указанные в извещениях
+///    контрагентов»; без неё оно пропускается. Значения пишет само получение (окно «Получить»), известному
+///    названию пустые свойства дописывает <see cref="FillEmpty"/> после записи.
 /// </summary>
 public static class IncomingRules
 {
@@ -52,12 +53,33 @@ public static class IncomingRules
     /// <summary>
     /// Принять присланные объекты: вернуть их такими, какими они встанут в наш учёт (название,
     /// измеритель, свойства), и подготовить справочник (названия, свойства). Сбой перевода
-    /// измерителя – <see cref="InvalidOperationException"/> с объяснением (сделка не исполняется).
+    /// измерителя – <see cref="InvalidOperationException"/> с объяснением. <paramref name="requestNumber"/> = true –
+    /// другой измеритель оставляется в исходных данных: окно попросит число в нашем измерителе.
+    /// <paramref name="writeRecords"/> = false – записи
+    /// справочника не пишутся (их запишет окно получения), заводятся лишь недостающие свойства.
     /// </summary>
     public static List<PlannedExchangeItem> Apply(IReferenceRepository repo, IEnumerable<DealItem> items,
-        bool rename, bool createFields)
+        bool rename, bool createFields, bool writeRecords = true, bool requestNumber = false)
     {
         var columns = new HashSet<string>(UserColumns(repo), StringComparer.OrdinalIgnoreCase);
+        // Также учитываем уже подобранные названия этого извещения: записи появятся
+        // только после подтверждения окна, но разные сорта уже нельзя смешивать.
+        var states = new Dictionary<string, IncomingState>(StringComparer.OrdinalIgnoreCase);
+        IncomingState StateOf(string name)
+        {
+            if (states.TryGetValue(name, out var cached)) return cached;
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var traits = repo.GetObjectTraitsByName(name);
+            if (traits is not null && columns.Count > 0)
+            {
+                var table = repo.Query($"SELECT * FROM [{Catalog}] WHERE [{NameColumn}] = ?", new object?[] { name });
+                if (table.Rows.Count > 0)
+                    foreach (var column in columns)
+                        if (table.Columns.Contains(column) && table.Rows[0][column] is not System.DBNull)
+                            values[column] = Resolve(column, TextNorm.Normalize(table.Rows[0][column]?.ToString()));
+            }
+            return states[name] = new IncomingState(traits, values);
+        }
         var result = new List<PlannedExchangeItem>();
         foreach (var source in items)
         {
@@ -68,29 +90,62 @@ public static class IncomingRules
                 .ToList();
 
             var item = DealFlow.ToItem(source) with { Name = name };
-            var theirs = new ObjectTraitValues(ObjectTraits.FormatOfMeasure(item.TypeField), source.Structure, source.Matter);
-            var ours = repo.GetObjectTraitsByName(name);
+            var state = StateOf(name);
+            var ours = state.Traits;
+
+            // ФОРМАТ ОТПРАВИТЕЛЯ – из «фт» документа (абстрактный по числам не виден, 04.10.2026); нет его
+            // (документ прежней версии) – по числам, причём количество у нашего абстрактного названия
+            // считается абстрактным: прежняя программа его иначе передать не могла.
+            var theirFormat = source.Format != ObjectTraits.Unknown
+                ? source.Format
+                : item.TypeField == Measures.Qty.Code && ours is { } o && ObjectTraits.IsAbstract(o.Format)
+                    ? ObjectTraits.AbstractFormat
+                    : ObjectTraits.FormatOfMeasure(item.TypeField);
+            var theirs = new ObjectTraitValues(theirFormat, source.Structure, source.Matter);
 
             string target = name;
             var traits = theirs;
-            if (ours is { } known && Conflicts(known, theirs))
+            if (ours is { } known && (Conflicts(known, theirs) || PropertyConflicts(state, fields)))
             {
                 if (rename)
                 {
-                    target = FreeName(repo, name, theirs);
+                    target = FreeName(name, theirs, fields, StateOf);
                     DebugLog.Write($"приём: «{name}» с другими свойствами принят как «{target}»");
                 }
                 else
                 {
-                    item = Convert(repo, item, known);
+                    // Абстрактный в другой формат не переводится и другой в абстрактный – тоже (04.10.2026).
+                    if (ObjectTraits.IsAbstract(known.Format) != ObjectTraits.IsAbstract(theirs.Format))
+                    {
+                        throw new InvalidOperationException(Lang.F(
+                            "«{0}»: в извещении это {1} объект, а у вас – {2}; абстрактный объект в другой формат не переводится. Примите объект под другим названием («Параметры системы» либо индивидуальные настройки контрагента).",
+                            name, Lang.T(ObjectTraits.FormatWord(theirs.Format)), Lang.T(ObjectTraits.FormatWord(known.Format))));
+                    }
+
+                    // В окне получения другой измеритель требует собственного числа.
+                    // Сохраняем исходное поле: SetNumber заметит, что оно заперто нашим
+                    // эталоном, оставит «Число» пустым и направит туда пользователя.
+                    if (!requestNumber) item = Convert(repo, item, known);
                     traits = known; // наши свойства – из эталона
                     DebugLog.Write($"приём: «{name}» записан с нашими свойствами");
                 }
             }
 
             EnsureColumns(repo, columns, fields, createFields);
-            WriteRecord(repo, target, fields.Where(f => columns.Contains(f.Name)).ToList());
+            if (writeRecords)
+            {
+                WriteRecord(repo, target, fields.Where(f => columns.Contains(f.Name)).ToList());
+            }
             result.Add(item with { Name = target, Traits = traits });
+            var accepted = StateOf(target);
+            foreach (var (field, value) in fields.Where(f => columns.Contains(f.Name)))
+                if (!accepted.Values.TryGetValue(field, out var previous) || previous.Length == 0)
+                    accepted.Values[field] = value;
+            var previousTraits = accepted.Traits ?? default;
+            states[target] = accepted with { Traits = new ObjectTraitValues(
+                previousTraits.Format == ObjectTraits.Unknown ? traits.Format : previousTraits.Format,
+                previousTraits.Structure == ObjectTraits.Unknown ? traits.Structure : previousTraits.Structure,
+                previousTraits.Matter == ObjectTraits.Unknown ? traits.Matter : previousTraits.Matter) };
         }
 
         return result;
@@ -104,13 +159,21 @@ public static class IncomingRules
                || Differ(ours.Matter, theirs.Matter);
     }
 
+    private sealed record IncomingState(ObjectTraitValues? Traits, Dictionary<string, string> Values);
+
+    private static bool PropertyConflicts(IncomingState state, IReadOnlyList<(string Name, string Value)> fields)
+        => fields.Any(f => state.Values.TryGetValue(f.Name, out var value) && value.Length > 0
+            && !string.Equals(value, f.Value, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>«Название 2», «Название 3»… – первое свободное либо с совместимыми свойствами.</summary>
-    private static string FreeName(IReferenceRepository repo, string name, ObjectTraitValues theirs)
+    private static string FreeName(string name, ObjectTraitValues theirs,
+        IReadOnlyList<(string Name, string Value)> fields, Func<string, IncomingState> stateOf)
     {
         for (var n = 2; n < 10000; n++)
         {
             var candidate = $"{name} {n}";
-            if (repo.GetObjectTraitsByName(candidate) is not { } other || !Conflicts(other, theirs))
+            var state = stateOf(candidate);
+            if ((state.Traits is not { } other || !Conflicts(other, theirs)) && !PropertyConflicts(state, fields))
             {
                 return candidate;
             }
@@ -120,9 +183,12 @@ public static class IncomingRules
     }
 
     /// <summary>
-    /// ВЕЛИЧИНА – В НАШ ИЗМЕРИТЕЛЬ. Штучный ↔ весовой – коэффициентом нашего названия
-    /// (у штучного – «К→М», масса одной штуки; у весового – «М→К», штук в единице массы).
-    /// Деньги ни во что не переводятся. Коэффициента нет – отказ: число выдумывать нельзя.
+    /// ВЕЛИЧИНА – В НАШ ИЗМЕРИТЕЛЬ: любым ПРЯМЫМ коэффициентом нашего названия (этап 4 «новых
+    /// измерителей»: К↔М, М↔П, К↔П, М↔О, К↔О, М↔Д, К↔Д). Значение коэффициента – от нашего
+    /// измерителя (сколько единиц присланного на единицу нашего), поэтому наша величина =
+    /// присланная ÷ коэффициент: у штучного «К↔М» – масса одной штуки, у весового – штук в единице
+    /// массы. Деньги ни во что не переводятся; пары нет (объём ↔ длина) либо коэффициент не задан –
+    /// отказ: число выдумывать нельзя.
     /// </summary>
     private static PlannedExchangeItem Convert(IReferenceRepository repo, PlannedExchangeItem item, ObjectTraitValues ours)
     {
@@ -132,46 +198,46 @@ public static class IncomingRules
             return item;
         }
 
-        var factors = repo.FactorsOfName(item.Name);
-        if (item.TypeField == 1 && target == 0)
+        var theirs = Measures.ByCode(item.TypeField);
+        var mine = Measures.ByCode(target.Value);
+        if (theirs.IsMoney || mine.IsMoney)
         {
-            // Пришла масса, у нас штучный: штук = масса / масса одной штуки.
-            if (factors?.ToMass is > 0d and var perPiece)
-            {
-                var qty = Math.Round(item.Magnitude / (decimal)perPiece, MidpointRounding.AwayFromZero);
-                if (qty >= 1m)
-                {
-                    DebugLog.Write($"приём: «{item.Name}» {item.Magnitude} (масса) → {qty} шт. по К→М {perPiece}");
-                    return item with { TypeField = 0, Magnitude = qty };
-                }
-            }
-
             throw new InvalidOperationException(Lang.F(
-                "«{0}» прислан весовым, а у вас он штучный. Чтобы перевести массу в штуки, укажите у него в «Справочнике объектов» коэффициент «К→М» (масса одной штуки) и исполните документ снова.",
-                item.Name));
+                "«{0}»: в извещении это {1} объект, а у вас – {2}; денежный объект в другой измеритель не переводится. Примите объект под другим названием («Параметры системы» либо индивидуальные настройки контрагента).",
+                item.Name, Lang.T(theirs.Word), Lang.T(mine.Word)));
         }
 
-        if (item.TypeField == 0 && target == 1)
+        // С КОЛИЧЕСТВОМ ПЕРЕВОДА У НАЗВАНИЯ НЕТ (решение пользователя, 13.10.2026): коэффициент такого перевода принадлежит паре
+        // «исходный → итоговый» (из 1 кг муки – 20 пирожков или 1 торт), а здесь превращения нет – только отказ.
+        if (Factors.PairBetween(mine, theirs) is not null)
         {
-            // Пришли штуки, у нас весовой: масса = штук / штук в единице массы.
-            if (factors?.ToQty is > 0d and var perMass)
-            {
-                var mass = Math.Round(item.Magnitude / (decimal)perMass, 3, MidpointRounding.AwayFromZero);
-                if (mass > 0m)
-                {
-                    DebugLog.Write($"приём: «{item.Name}» {item.Magnitude} шт. → {mass} (масса) по М→К {perMass}");
-                    return item with { TypeField = 1, Magnitude = mass };
-                }
-            }
-
             throw new InvalidOperationException(Lang.F(
-                "«{0}» прислан штучным, а у вас он весовой. Чтобы перевести штуки в массу, укажите у него в «Справочнике объектов» коэффициент «М→К» (количество в единице массы) и исполните документ снова.",
-                item.Name));
+                "«{0}»: в извещении это {1} объект, а у вас – {2}; количество в другой измеритель однозначно не переводится. Примите объект под другим названием («Параметры системы» либо индивидуальные настройки контрагента).",
+                item.Name, Lang.T(theirs.Word), Lang.T(mine.Word)));
+        }
+
+        if (Factors.Between(mine, theirs) is not { } pair)
+        {
+            // Объём, длина и площадь между собой не переводятся (решение пользователя).
+            throw new InvalidOperationException(Lang.F(
+                "«{0}»: в извещении это {1} объект, а у вас – {2}; перевод между этими измерителями не предусмотрен. Примите объект под другим названием («Параметры системы» либо индивидуальные настройки контрагента).",
+                item.Name, Lang.T(theirs.Word), Lang.T(mine.Word)));
+        }
+
+        if (repo.FactorsOfName(item.Name)?.To(mine, theirs) is > 0d and var per)
+        {
+            // Штук – целое число и не меньше одной; прочее – до хранимой точности измерителя.
+            var value = mine.Round(item.Magnitude / (decimal)per);
+            if (value >= mine.Epsilon)
+            {
+                DebugLog.Write($"приём: «{item.Name}» {item.Magnitude} ({theirs.Field}) → {value} ({mine.Field}) по {pair.Column} {per}");
+                return item with { TypeField = mine.Code, Magnitude = value };
+            }
         }
 
         throw new InvalidOperationException(Lang.F(
-            "«{0}»: в документе это {1} объект, а у вас – {2}; денежный объект в другой измеритель не переводится. Примите объект под другим названием («Параметры системы» либо индивидуальные настройки контрагента).",
-            item.Name, ObjectTraits.FormatWord(ObjectTraits.FormatOfMeasure(item.TypeField)), ObjectTraits.FormatWord(ours.Format)));
+            "«{0}» прислан как {1} объект, а у вас он {2}. Чтобы перевести величину, укажите у него в «Свойствах объектов» коэффициент «{3}» (сколько единиц поля «{4}» приходится на единицу поля «{5}») и оформите получение снова.",
+            item.Name, Lang.T(theirs.Word), Lang.T(mine.Word), pair.Column, Lang.T(theirs.Field), Lang.T(mine.Field)));
     }
 
     /// <summary>Завести недостающие свойства (только при галочке «Создавать новые свойства…»).</summary>
@@ -235,6 +301,33 @@ public static class IncomingRules
         }
     }
 
+    /// <summary>
+    /// ИЗВЕСТНОМУ НАЗВАНИЮ – ПРИСЛАННЫЕ ЗНАЧЕНИЯ В ПУСТЫЕ СВОЙСТВА (правило 3, после записи получения по извещению):
+    /// окно у известного названия свойства запирает, и записать их могло только это. Наши значения не перезаписываются.
+    /// </summary>
+    public static void FillEmpty(IReferenceRepository repo, string name, IReadOnlyDictionary<string, string>? values)
+    {
+        if (values is null || values.Count == 0 || repo.FindId(Catalog, NameColumn, name) is not { } id)
+        {
+            return;
+        }
+
+        var columns = new HashSet<string>(UserColumns(repo), StringComparer.OrdinalIgnoreCase);
+        foreach (var (field, value) in values)
+        {
+            var f = TextNorm.Normalize(field);
+            if (!columns.Contains(f))
+            {
+                continue;
+            }
+
+            if (repo.FillCatalogValueIfEmpty(System.Convert.ToInt32(id), f, Resolve(f, TextNorm.Normalize(value))))
+            {
+                DebugLog.Write($"приём: у «{name}» заполнено свойство «{f}»");
+            }
+        }
+    }
+
     /// <summary>Пользовательские свойства справочника объектов (без названия, цены, коэффициентов, Фт/Сч/Вщ).</summary>
     private static IEnumerable<string> UserColumns(IReferenceRepository repo)
         => repo.GetColumnNames(Catalog).Where(IsUserColumnName);
@@ -242,8 +335,8 @@ public static class IncomingRules
     private static bool IsUserColumnName(string name)
         => !string.Equals(name, "ID", StringComparison.OrdinalIgnoreCase)
            && !string.Equals(name, NameColumn, StringComparison.OrdinalIgnoreCase)
-           && !ObjectTraits.IsTrait(name)
-           && !PriceCatalog.IsService(name)
+           && !ObjectTraits.IsHiddenColumn(name)
+           && !PriceCatalog.IsHiddenInOperations(name)
            && name.IndexOfAny(new[] { '[', ']', '.', '!', '`' }) < 0;
 
     /// <summary>Синоним → основное значение (синонимы ведутся по имени поля).</summary>

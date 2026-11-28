@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -12,8 +8,8 @@ namespace AL.Tests;
 
 /// <summary>
 /// ПЕРЕХОДЫ «АРХИВ ЦЕН» ↔ «ОПЕРАЦИИ» (решение пользователя, 13.09.2026).
-/// • из «Операций» значок «Посмотреть цены операции» открывает «Архив цен» с выделенными строками,
-///   которые записал блок выделенной операции; не записал ничего — сообщение;
+/// • из «Операций» значок «Посмотреть цены операции» СНЯТ (решение пользователя, 07.10.2026; прежде открывал «Архив цен»
+///   со строками блока выделенной операции);
 /// • из «Архива цен» значок «Перейти к операции» ведёт на ПОЛЬЗОВАТЕЛЬСКУЮ операцию блока строки;
 ///   строку вписал пользователь — сообщение;
 /// • страница «Операции» ищется точно по типу: «16. Исправить» — её наследник и стоит в меню раньше.
@@ -94,10 +90,6 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -110,7 +102,7 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
 
     private object? Scalar(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -139,29 +131,23 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
     private void MarkMoney(string name)
     {
         CatalogRef(name);
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            table = Scalar("SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = 'Справочник объектов' AND [Поле] = 'Название'") as string ?? string.Empty;
-        }
 
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        Scalar($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", name, Currency);
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, Currency);
     }
 
-    /// <summary>Купить у своего 5 болтов за 100 рублей: блок с несколькими операциями и строкой цены.</summary>
-    private int BuyFromOwn()
+    /// <summary>Купить у чужого 5 болтов за 100 рублей: блок с несколькими операциями и строкой цены.</summary>
+    private int Buy()
     {
         MarkMoney("Рубль");
-        var own = _db.AddSubject("Павел", own: true);
+        // У ЧУЖОГО без синхронизации: обмен со своим запрещён (решение пользователя, 12.10.2026).
+        var seller = _db.AddSubject("Пётр");
         var rubles = Add(_db.Me, "Рубль", sum: 100m);
-        var bolts = Add(own, "Болт", qty: 5);
         Add(_db.Me, "Болт", qty: 2);   // у себя болты уже есть — получение авто-соединится (служебная операция)
         var reg = Moment();
         var side = new ExchangeSideInput(reg, reg, null, NoValues, NoValues, NoValues);
-        _db.Repo.ExchangeObjects(_db.Me, own, new[] { new MergePartInput(rubles, true, null, null, null) },
-            new[] { new MergePartInput(bolts, true, null, null, null) }, side, side, 12, Currency);
+        _db.Repo.ExchangeWithoutSync(_db.Me, seller, new[] { new MergePartInput(rubles, true, null, null, null) }, side,
+            new[] { new PlannedExchangeItem("Болт", 0, 5m) }, side, Currency);
         return Convert.ToInt32(Scalar("SELECT MAX([ID]) FROM [Операционные блоки]"));
     }
 
@@ -171,44 +157,9 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
     private static int IdOf(DataRowView? row) => row is null ? 0 : Convert.ToInt32(row["ID"]);
 
     [Fact]
-    public void Из_операций_архив_открывается_с_выделенными_строками_блока()
-    {
-        var block = BuyFromOwn();
-        var rows = _db.Repo.PriceArchiveRowsOfBlock(block);
-        Assert.NotEmpty(rows);
-
-        var page = Operations();
-        page.Load();
-
-        // Выделена служебная операция блока — цены те же: они записаны блоком, а не операцией.
-        page.SelectedRow = page.View!.Cast<DataRowView>()
-            .First(r => Convert.ToInt32(r["Блок"]) == block && IdOf(r) != _db.Repo.UserOperationOfBlock(block));
-        page.OpenPrices();
-
-        var archive = Assert.IsType<PriceArchiveViewModel>(_shell.Shown);
-        Assert.Equal(rows, archive.PendingSelectIds);
-        Assert.Contains(IdOf(archive.SelectedRow), rows);
-        Assert.Empty(_dialog.Messages);
-    }
-
-    [Fact]
-    public void Из_операций_без_цен_сообщение()
-    {
-        Add(_db.Me, "Гвоздь", qty: 3);
-        var page = Operations();
-        page.Load();
-        page.SelectedRow = page.View!.Cast<DataRowView>().First();
-
-        page.OpenPrices();
-
-        Assert.Null(_shell.Shown);
-        Assert.Contains("Эта операция в «Архив цен» ничего не записывала.", _dialog.Messages);
-    }
-
-    [Fact]
     public void Переход_к_блоку_встаёт_на_пользовательскую_операцию()
     {
-        var block = BuyFromOwn();
+        var block = Buy();
         var user = _db.Repo.UserOperationOfBlock(block);
         Assert.NotNull(user);
         Assert.Equal(0, Convert.ToInt32(Scalar("SELECT IIF([Создание] IS NULL, 0, [Создание]) FROM [Операции] WHERE [ID] = ?", user!.Value)));
@@ -230,14 +181,13 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
         var page = Operations();   // «запуск программы»: страница создана, но не открыта
 
         MarkMoney("Рубль");
-        var own = _db.AddSubject("Павел", own: true);
+        var seller = _db.AddSubject("Пётр");   // обмен со своим запрещён (12.10.2026)
         var rubles = Add(_db.Me, "Рубль", sum: 100m);
-        var bolts = Add(own, "Болт", qty: 5);
         var reg = DateTime.Now.AddMinutes(3);   // записана уже после создания страницы
         reg = reg.AddTicks(-(reg.Ticks % TimeSpan.TicksPerMinute));
         var side = new ExchangeSideInput(reg, reg, null, NoValues, NoValues, NoValues);
-        _db.Repo.ExchangeObjects(_db.Me, own, new[] { new MergePartInput(rubles, true, null, null, null) },
-            new[] { new MergePartInput(bolts, true, null, null, null) }, side, side, 12, Currency);
+        _db.Repo.ExchangeWithoutSync(_db.Me, seller, new[] { new MergePartInput(rubles, true, null, null, null) }, side,
+            new[] { new PlannedExchangeItem("Болт", 0, 5m) }, side, Currency);
         var block = Convert.ToInt32(Scalar("SELECT MAX([ID]) FROM [Операционные блоки]"));
 
         page.FocusBlock(block);
@@ -249,7 +199,7 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
     [Fact]
     public void Из_архива_строка_пользователя_к_операции_не_ведёт()
     {
-        _db.Repo.ArchivePrice("Гайка", 3m, null, null, null);
+        _db.Repo.ArchivePrice("Гайка", 3m, FactorValues.Empty, null);
         var archive = PriceArchiveViewModel.Create(_db.Repo, _dialog, _shell, 1);
         archive.Load();
         archive.SelectedRow = archive.View!.Cast<DataRowView>().Single();
@@ -263,7 +213,7 @@ public sealed class ArchiveOperationsLinkTests : IDisposable
     [Fact]
     public void Из_архива_автоматическая_строка_знает_свой_блок()
     {
-        var block = BuyFromOwn();
+        var block = Buy();
         var archive = PriceArchiveViewModel.Create(_db.Repo, _dialog, _shell, 1);
         archive.Load();
         archive.SelectedRow = archive.View!.Cast<DataRowView>().First(r => _db.Repo.PriceArchiveRowsOfBlock(block).Contains(IdOf(r)));

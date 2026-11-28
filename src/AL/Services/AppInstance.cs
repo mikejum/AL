@@ -1,6 +1,4 @@
-using System;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -42,9 +40,9 @@ public static class AppInstance
     /// </summary>
     public static bool IsProgramBase { get; private set; }
 
-    /// <summary>Отметка пути «рядом с программой» в настройках базы.</summary>
-    private static bool IsProgramRelative(string path)
-        => path.StartsWith(@".\", StringComparison.Ordinal) || path.StartsWith("./", StringComparison.Ordinal);
+    /// <summary>Относительные пути базы всегда вычисляются от папки exe.</summary>
+    public static string ResolveDatabasePath(string path)
+        => Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(AppContext.BaseDirectory, path));
 
     /// <summary>
     /// СВЕРИТЬ БАЗУ, НАЗВАННУЮ ПРИ ЗАПУСКЕ, С НАСТРОЙКОЙ. Зовётся один раз, как только прочитан
@@ -53,7 +51,7 @@ public static class AppInstance
     /// 1. Обычная база, названная явно (<c>--base</c> с её полным путём), — всё та же обычная база:
     ///    настройки, журнал и защёлка у неё прежние. Иначе два экземпляра сели бы на один файл
     ///    Access, а ради запрета этого защёлка и заведена (решение пользователя, 13.09.2026).
-    /// 2. Путь в настройках вида <c>.\base.accdb</c> — база рядом с программой: она и есть «своя»
+    /// 2. Относительный путь в настройках (<c>base.accdb</c> или <c>.\base.accdb</c>) — база рядом с программой: она и есть «своя»
     ///    (см. <see cref="IsProgramBase"/>). Ключ запуска сильнее настройки: если базу назвали, она.
     /// </summary>
     public static void Settle(string? configuredPath)
@@ -68,20 +66,8 @@ public static class AppInstance
         var programBase = false;
         try
         {
-            if (Path.IsPathRooted(configured))
-            {
-                usual = Path.GetFullPath(configured);
-            }
-            else if (IsProgramRelative(configured))
-            {
-                usual = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, configured[2..]));
-                programBase = true;
-            }
-            else
-            {
-                usual = Path.GetFullPath(Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AL", configured));
-            }
+            usual = ResolveDatabasePath(configured);
+            programBase = !Path.IsPathRooted(configured);
         }
         catch (Exception)
         {

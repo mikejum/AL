@@ -1,10 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using System.Data.OleDb;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
 using AL.Services;
 
 namespace AL.Data;
@@ -18,13 +13,19 @@ namespace AL.Data;
 /// </summary>
 public sealed partial class AccessReferenceRepository
 {
+    /// <summary>
+    /// Объём, длина, площадь – читаются отдельно от прежней тройки (запрос и PrihodInfo прежних
+    /// столбцов не тронуты); свои столбцы отчёта у них с этапа 6 (см. ReportMeasure).
+    /// </summary>
+    private static readonly IReadOnlyList<Measure> ReportOwnOnly =
+        new[] { Measures.Volume, Measures.Length, Measures.Area };
+
     public DataTable GetBalanceData(IReadOnlyList<int> subjectIds, DateTime toDate,
         IReadOnlyList<CharacteristicKey> characteristics,
         int? planned = 0, bool? composite = null, bool? complex = null,
         int? objectType = null, string? quantity = null,
-        // ОТБОР «Рз» (решение пользователя, 12.09.2026): null — не отбирать, false — свободные,
-        // true — зарезервированные (см. ObjectReserve).
-        bool? reserve = null,
+        // ОТБОР «Рз»: код ObjectReserve.Filter… (null – не отбирать; «О»/«Н» – с 01.10.2026).
+        int? reserve = null,
         DateTime? excludePlannedBefore = null,
         string? reportCurrency = null, DateTime? priceMoment = null,
         bool useRegistrationMoment = false,
@@ -35,7 +36,10 @@ public sealed partial class AccessReferenceRepository
         // ПЛАНОВЫЕ — ПО МОМЕНТУ ОПЕРАЦИИ: задан порог, и плановый объект со сроком ПОЗЖЕ него
         // в отчёт не идёт (решение пользователя, 10.09.2026). null — как прежде, по моменту
         // регистрации: план виден с того дня, как записан.
-        DateTime? plannedNotAfter = null)
+        DateTime? plannedNotAfter = null,
+        bool wear = false,
+        // ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ (09.10.2026): ключи полей по номеру – столбцы «__um0»… с числом у объекта (пусто – неизвестно).
+        IReadOnlyList<string?>? userMeasureKeys = null)
     {
         var table = new DataTable();
         table.Columns.Add("__date", typeof(DateTime));
@@ -49,16 +53,41 @@ public sealed partial class AccessReferenceRepository
         table.Columns.Add("__qty", typeof(double));
         table.Columns.Add("__mass", typeof(double));
         table.Columns.Add("__sum", typeof(decimal));
+        // Объём, длина, площадь (этап 6 «новых измерителей»): как масса.
+        foreach (var m in ReportOwnOnly)
+        {
+            AL.Services.ReportBuild.Check();
+            table.Columns.Add(ReportMeasure.Column(m), typeof(double));
+        }
+
         table.Columns.Add("__cost", typeof(decimal));
+        // Собственная величина объекта (до перевода коэффициентами) – множитель пользовательских
+        // измерителей отчёта (решение пользователя, 05.10.2026).
+        table.Columns.Add(ReportMeasure.OwnAmount, typeof(double));
+        table.Columns.Add(ReportMeasure.NameRef, typeof(int));
 
         // РАБОЧЕЕ ВРЕМЯ — такой же числовой показатель отчёта, как количество, масса и
         // номинал: складывается по остаткам и оборотам наравне с ними.
         table.Columns.Add("__work", typeof(double));
+        table.Columns.Add(Labor.ConsumedReportColumn, typeof(double));   // Пв и Ов (14.10.2026)
+        table.Columns.Add(Labor.SpentReportColumn, typeof(double));
+        var umKeys = userMeasureKeys ?? Array.Empty<string?>();
+        for (var i = 0; i < umKeys.Count; i++)
+        {
+            AL.Services.ReportBuild.Check();
+            table.Columns.Add(ReportMeasure.UserColumn(i), typeof(double)).AllowDBNull = true;
+        }
         // ЦЕНА НЕИЗВЕСТНА (1) — стоимость движения посчитать нечем: цена не задана ни объекту,
         // ни (при отчёте в неосновной валюте) самой валюте отчёта. Сама «__cost» при этом ноль
         // — иного числа взять неоткуда, — но отчёт покажет в ячейке «?», а не ноль: «ничего не
         // стоит» и «неизвестно, сколько стоит» — разные утверждения.
         table.Columns.Add("__costUnknown", typeof(int));
+        // ИЗНОС (решение пользователя, 01.10.2026): сведения WearInfo у приходной строки фактического
+        // объекта, зарезервированного необязательством; у прочих пусто. Столбец – только по просьбе.
+        if (wear)
+        {
+            table.Columns.Add(WearRule.Column, typeof(object));
+        }
 
         // СВЯЗКА СТОРОН: у характеристики приходной стороны (фаза либо отправитель) может быть
         // привязана противоположная, расходная (LinkedExpenseName) — они образуют ОДИН уровень
@@ -69,6 +98,7 @@ public sealed partial class AccessReferenceRepository
         var chars = new List<CharacteristicKey>();
         foreach (var c in chars0)
         {
+            AL.Services.ReportBuild.Check();
             chars.Add(c);
             if (!string.IsNullOrEmpty(c.LinkedExpenseName))
             {
@@ -78,6 +108,7 @@ public sealed partial class AccessReferenceRepository
 
         foreach (var c in chars)
         {
+            AL.Services.ReportBuild.Check();
             // Ключ столбца КВАЛИФИЦИРОВАННЫЙ (у «Контрагент» и фаз — «Категория: Имя»), иначе
             // одноимённые поля разных категорий слились бы в один столбец.
             var colKey = CharacteristicKey.ColumnKey(c.Category, c.Name);
@@ -119,12 +150,16 @@ public sealed partial class AccessReferenceRepository
                 0 => $" AND {notFuture}",
                 1 => $" AND {isFuture}",
                 2 => $" AND ({isFuture} AND {hasContra})",
-                3 => $" AND ({notFuture} OR {noContra})",
+                3 => $" AND ({isFuture} AND {noContra})",
                 // 4 — ПРОСРОЧЕННЫЕ, 5 — НЕ ПРОСРОЧЕННЫЕ (решение пользователя, 16.09.2026).
                 // Просрочка считается от ТЕКУЩЕГО момента, и разбирается она построчно, вместе
                 // с прежней галочкой «Считать без просроченных» (см. ниже): здесь у отбора
                 // «просроченные» лишь сужаем выборку до плановых.
                 4 => $" AND {isFuture}",
+                // 6 — ПОЛОЖИТЕЛЬНЫЕ, 7 — ОТРИЦАТЕЛЬНЫЕ (решение пользователя, 03.10.2026): знак по
+                // всем измерителям, как в списках объектов.
+                6 => " AND " + Measures.NoNegativeSql("o"),
+                7 => " AND " + Measures.AnyNegativeSql("o"),
                 _ => string.Empty
             });
         }
@@ -154,25 +189,15 @@ public sealed partial class AccessReferenceRepository
             // объектов и у значка типа). Плановое обязательство записывается отрицательным
             // числом, и с «больше нуля» отчёт терял его: на экране весы, а отбор «весовой»
             // такую строку не показывал.
-            const string qNon = "(o.[Количество] IS NULL OR o.[Количество] = 0)";
-            const string mNon = "(o.[Масса] IS NULL OR o.[Масса] = 0)";
-            const string sNon = "(o.[Сумма] IS NULL OR o.[Сумма] = 0)";
-            const string qYes = "(o.[Количество] IS NOT NULL AND o.[Количество] <> 0)";
-            const string mYes = "(o.[Масса] IS NOT NULL AND o.[Масса] <> 0)";
-            const string sYes = "(o.[Сумма] IS NOT NULL AND o.[Сумма] <> 0)";
-            iconFilter.Append(ot switch
-            {
-                0 => $" AND ({qYes} OR ({qNon} AND {mNon} AND {sNon}))",
-                1 => $" AND ({qNon} AND {mYes})",
-                2 => $" AND ({qNon} AND {mNon} AND {sYes})",
-                // «КРОМЕ ДЕНЕЖНЫХ» (код 3) — всё, что не денежное: штучное ИЛИ весовое.
-                // Тот же пункт, что и в списках объектов; в отчёте его недоставало.
-                3 => $" AND NOT ({qNon} AND {mNon} AND {sYes})",
-                _ => string.Empty
-            });
+            // Условия — общие с отбором в списках объектов (см. Measures.TypeWhereSql). «КРОМЕ
+            // ДЕНЕЖНЫХ» (код 3) — всё, что не денежное; тот же пункт, что и в списках.
+            // Абстрактный (код 6) – по эталону названия, штучный – без абстрактных (04.10.2026).
+            iconFilter.Append(Measures.TypeFilterSql("o", ot) is { Length: > 0 } typeSql
+                ? $" AND {typeSql}"
+                : string.Empty);
         }
 
-        // «< 0» — ТОЛЬКО отрицательное количество; пустое (NULL) сюда не идёт.
+        // «< 0» — ТОЛЬКО отрицательное количество; пустое (NULL) сюда не идёт («К» – только количество, 03.10.2026).
         if (string.Equals(quantity, "<0", StringComparison.Ordinal))
         {
             iconFilter.Append(" AND o.[Количество] < 0");
@@ -207,100 +232,10 @@ public sealed partial class AccessReferenceRepository
 
         var iconClause = iconFilter.ToString();
 
-        var objChars = chars.Where(c => c.Category == "Объект").ToList();
-        var subjChars = chars.Where(c => c.Category == "Субъект").ToList();
-        // Свойства фаз идут ДВУМЯ категориями — «Фаза (приход)» и «Фаза (расход)» (окно
-        // настройки заводит их раздельно). Прежний код сверял с «Фаза» и НИКОГДА не совпадал,
-        // поэтому свойства фаз всегда оставались пустыми. Разбираем обе стороны отдельно.
-        var phaseIncomeChars = chars.Where(c => c.Category == "Фаза (приход)").ToList();
-        var phaseExpenseChars = chars.Where(c => c.Category == "Фаза (расход)").ToList();
-        var opChars = chars.Where(c => c.Category == "Операция").ToList();
-        // «Контрагент» — поля СУБЪЕКТА, но резолвятся на контрагента объекта (по o.[Контрагент]).
-        var contraChars = chars.Where(c => c.Category == CharacteristicKey.CounterpartyCategory).ToList();
-        // «Отправитель»/«Получатель» — поля СУБЪЕКТА по ключу из служебного поля фазы (см. DealParty):
-        // отправитель — у приходной фазы, получатель — у расходной.
-        var senderChars = chars.Where(c => c.Category == CharacteristicKey.SenderCategory).ToList();
-        var receiverChars = chars.Where(c => c.Category == CharacteristicKey.ReceiverCategory).ToList();
-
-        // ЗАВИСИМЫЕ (ДОПОЛНИТЕЛЬНЫЕ) СПРАВОЧНИКИ. Свойство может лежать не в самом каталоге, а в
-        // доп-таблице, привязанной ПО ЗНАЧЕНИЮ поля-владельца (напр. «Регион» в доп-таблице от
-        // «Название»). У такой характеристики Категория — ПУТЬ («Объект: Название»), а не одна из
-        // базовых. Раньше отчёт такие свойства не заполнял (столбец оставался пустым), и на нижнем
-        // уровне иерархии показывалось «(не задано)»/ничего. Теперь разбираем цепочку связей.
-        // «Период» — не свойство справочника: он вычисляется из даты самого движения (см. ниже,
-        // при сборке строк), поэтому в разбор зависимых справочников не идёт.
+        // «Период» — не свойство справочника: вычисляется из даты самого движения (WritePeriods). Прочие свойства считает общий
+        // кусок (CharacteristicFiller); здесь – лишь нужны ли отчёту фазы операций: у свойств фаз и путей от полей фазы.
         var periodChars = chars.Where(c => c.Category == CharacteristicKey.PeriodCategory).ToList();
-
-        var depChars = chars.Where(c =>
-            c.Category is not ("Объект" or "Субъект" or "Операция"
-                or CharacteristicKey.CounterpartyCategory or CharacteristicKey.PeriodCategory
-                or CharacteristicKey.SenderCategory or CharacteristicKey.ReceiverCategory)
-            && !c.Category.StartsWith("Фаза (", StringComparison.Ordinal)).ToList();
-
-        var links = depChars.Count > 0
-            ? GetExtraReferences()
-            : (IReadOnlyList<ExtraReference>)Array.Empty<ExtraReference>();
-
-        // Путь связи — как в настройке отчёта (BalanceReportSetupViewModel.PathOf): «Объект: Название».
-        static string DepHead(string ownerTable) => ownerTable switch
-        {
-            "Справочник субъектов" => "Субъект",
-            "Справочник объектов" => "Объект",
-            "Поля фазы" => "Фаза",
-            "Поля операции" => "Операция",
-            _ => ownerTable
-        };
-
-        string DepPath(ExtraReference link, int depth)
-        {
-            if (depth > 10)
-            {
-                return link.Field;
-            }
-
-            var owner = links.FirstOrDefault(r =>
-                string.Equals(r.TableName, link.OwnerTable, StringComparison.OrdinalIgnoreCase));
-            return owner is not null
-                ? $"{DepPath(owner, depth + 1)}: {link.Field}"
-                : $"{DepHead(link.OwnerTable)}: {link.Field}";
-        }
-
-        // Цепочка связей от БАЗОВОГО каталога до таблицы-владельца поля (сверху вниз).
-        List<ExtraReference> DepChain(ExtraReference target)
-        {
-            var chain = new List<ExtraReference> { target };
-            var cur = target;
-            for (var guard = 0; guard < 20; guard++)
-            {
-                var owner = links.FirstOrDefault(r =>
-                    string.Equals(r.TableName, cur.OwnerTable, StringComparison.OrdinalIgnoreCase));
-                if (owner is null)
-                {
-                    break;
-                }
-
-                chain.Insert(0, owner);
-                cur = owner;
-            }
-
-            return chain;
-        }
-
-        // План разбора каждого зависимого свойства: цепочка связей + базовый каталог и базовое
-        // поле (ключ первой связи, напр. «Название» в «Справочнике объектов»).
-        var depPlans = new List<(CharacteristicKey Char, List<ExtraReference> Chain, string BaseTable, string BaseField, string? Party)>();
-        foreach (var c in depChars)
-        {
-            var target = links.FirstOrDefault(l =>
-                string.Equals(DepPath(l, 0), CharacteristicKey.SubjectPathOf(c.Category), StringComparison.OrdinalIgnoreCase));
-            if (target is null)
-            {
-                continue; // связь не нашлась — свойство останется пустым
-            }
-
-            var chain = DepChain(target);
-            depPlans.Add((c, chain, chain[0].OwnerTable, chain[0].Field, CharacteristicKey.PartyOfPath(c.Category)));
-        }
+        var needsOperationPhases = chars.Any(c => c.Category.StartsWith("Фаза", StringComparison.Ordinal));
 
         // 0. ЦЕНЫ для числового поля «Стоимость»: цена каждого объекта справочника на выбранный
         //    момент (текущий момент Системы либо конец периода — решает настройка отчёта) и
@@ -320,16 +255,30 @@ public sealed partial class AccessReferenceRepository
         var prices = new Dictionary<int, decimal?>();
         var reportCurrencyRefs = new HashSet<int>();
         var mainCurrencyRefs = new HashSet<int>();
+        // НАЗВАНИЯ СУБЪЕКТНОГО ФОРМАТА: их Ов в «Амортизацию» не идёт; их цена – ставка часа, а не стоимость (решение пользователя,
+        // 10.10.2026) – в «Стоимость» они не входят.
+        var subjectRefs = new HashSet<int>();
+        using (var sc = new OleDbCommand(
+            $"SELECT [ID] FROM [{ObjectTraits.Table}] WHERE [{ObjectTraits.Format}] = {ObjectTraits.SubjectFormat}", conn))
+        using (var sr = sc.ExecuteReader())
+        {
+            while (sr.Read())
+            {
+                AL.Services.ReportBuild.Check();
+                subjectRefs.Add(Convert.ToInt32(sr[0]));
+            }
+        }
+
         if (priceMoment is DateTime priceAt)
         {
             (prices, reportCurrencyRefs, mainCurrencyRefs) =
-                LoadPriceContext(conn, priceAt, reportCurrency, mainCurrency);
+                LoadPriceContext(conn, priceAt, reportCurrency, mainCurrency, earliestIfNone: false);
         }
 
         // КОЭФФИЦИЕНТЫ ПЕРЕВОДА — на свой момент, отдельно от цены (в настройке отчёта у них
         // своя пара радиокнопок: современные или исторические). Момент не задан — переводов
         // не делаем вовсе, и лишних запросов к базе тоже.
-        var factors = new Dictionary<int, (double? ToMass, double? ToQty)>();
+        var factors = new Dictionary<int, FactorValues>();
         if (factorMoment is DateTime factorAt)
         {
             factors = LoadFactorContext(conn, factorAt);
@@ -355,6 +304,7 @@ public sealed partial class AccessReferenceRepository
             {
                 while (r.Read())
                 {
+                    AL.Services.ReportBuild.Check();
                     if (r["Op"] is null or DBNull || r["R"] is not DateTime reg)
                     {
                         continue;
@@ -373,6 +323,7 @@ public sealed partial class AccessReferenceRepository
             {
                 while (r.Read())
                 {
+                    AL.Services.ReportBuild.Check();
                     if (r["Id"] is null or DBNull || r["Op"] is null or DBNull)
                     {
                         continue;
@@ -405,6 +356,7 @@ public sealed partial class AccessReferenceRepository
         {
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["Op"] is null or DBNull || r["D"] is null or DBNull)
                 {
                     continue;
@@ -420,12 +372,24 @@ public sealed partial class AccessReferenceRepository
         //    пользовательское (0) движение против служебного — в оборотах учитываются только
         //    пользовательские, а в остатках наличие объекта учитывается в любом случае.
         var prihod = new Dictionary<int, PrihodInfo>();
+        // ПРИБАВКА Рв И Ов СЛУЖЕБНЫМ ШАГОМ – В ОБОРОТАХ КАК ПОЛЬЗОВАТЕЛЬСКАЯ (решение пользователя, 08.10.2026): иначе остаток
+        // на конец не сходился с началом и оборотами (Ов орудия, Рв полученного в сделке).
+        var workChanges = WorkChangeOperations(conn);
+        // Ключ второй половины резерва – для износа (см. WearRule).
+        var reserveKeys = new Dictionary<int, int>();
+        // МЕСТО ХРАНЕНИЯ объекта (11.10.2026): пусто – основное (в отчёте – имя основного ярлыка).
+        var places = new Dictionary<int, string>();
+        var storageColumn = StorageColumn;
+        var mainPlace = MainStorageName;
         using (var cmd = new OleDbCommand(
             "SELECT o.[ID] AS Id, o.[Дата создания] AS D, o.[Дата выбытия] AS Dep, o.[Количество] AS Q, " +
-            $"o.[Масса] AS M, o.[Сумма] AS S, o.[{WorkTimeRule.Column}] AS Wk, o.[Контрагент] AS Cnt, " +
+            $"o.[Масса] AS M, o.[Сумма] AS S, o.[{WorkTimeRule.Column}] AS Wk, o.[{Labor.ConsumedColumn}] AS Pv, o.[{Labor.SpentColumn}] AS Ov, o.[Контрагент] AS Cnt, " +
+            // Объём, длина, площадь – свои столбцы отчёта (этап 6) и источник перевода коэффициентами.
+            string.Concat(ReportOwnOnly.Select(m => $"o.[{m.Column}] AS Own{m.Code}, ")) +
             "o.[Объект] AS ORef, o.[Субъект] AS SRef, o.[Плановый] AS Pl, " +
             // Резерв объекта — для служебного свойства «Рз» (решение пользователя, 12.09.2026).
             $"o.{Q(ObjectReserve.Column)} AS Rsv, " +
+            $"o.{Q(storageColumn)} AS Loc, " +
             "f.[ID] AS Ph, f.[Операция] AS Op, " +
             "op2.[Создание] AS Cr, op2.[Номер операции] AS OpNum " +
             "FROM (((([Группы] g INNER JOIN [Фаза] f ON g.[Фаза]=f.[ID]) " +
@@ -440,6 +404,7 @@ public sealed partial class AccessReferenceRepository
         {
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["Id"] is null or DBNull)
                 {
                     continue;
@@ -492,7 +457,17 @@ public sealed partial class AccessReferenceRepository
                 var pMass = r["M"] is null or DBNull ? 0d : Convert.ToDouble(r["M"]);
                 var pSum = r["S"] is null or DBNull ? 0m : Convert.ToDecimal(r["S"]);
                 var pWork = r["Wk"] is null or DBNull ? 0d : Convert.ToDouble(r["Wk"]);
+                var pConsumed = r["Pv"] is null or DBNull ? 0d : Convert.ToDouble(r["Pv"]);
+                var pSpent = r["Ov"] is null or DBNull ? 0d : Convert.ToDouble(r["Ov"]);
                 var pRef = r["ORef"] is null or DBNull ? 0 : Convert.ToInt32(r["ORef"]);
+
+                // ОБЪЁМ, ДЛИНА, ПЛОЩАДЬ (этап 6): свои числа – как масса, индекс – код измерителя.
+                var pOwn = new double[Measures.Count];
+                foreach (var m in ReportOwnOnly)
+                {
+                    AL.Services.ReportBuild.Check();
+                    pOwn[m.Code] = r[$"Own{m.Code}"] is { } ov and not DBNull ? Convert.ToDouble(ov) : 0d;
+                }
 
                 var pId = Convert.ToInt32(r["Id"]);
                 var pOp = r["Op"] is null or DBNull ? 0 : Convert.ToInt32(r["Op"]);
@@ -509,10 +484,15 @@ public sealed partial class AccessReferenceRepository
                 // спрашивали, и любой, кто позже возьмётся читать этот столбец, был бы обманут.
                 var pCost = 0m;
                 var pCostUnknown = false;
-                if (priceMoment is not null)
+                if (priceMoment is not null && !subjectRefs.Contains(pRef))
                 {
+                    // ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 6): прежняя тройка давала объёмному, протяжённому,
+                    // плоскому объекту стоимость ноль – цена на объём не умножалась вовсе.
+                    var all = ReportOwnOnly.Aggregate(
+                        Amounts.Of((int)pQty, Math.Abs(pMass) < (double)decimal.MaxValue ? pMass : 0d, pSum),
+                        (acc, m) => pOwn[m.Code] == 0d ? acc : acc.With(m, (decimal)pOwn[m.Code]));
                     (pCost, pCostUnknown) = CostOf(
-                        reportCurrencyRefs.Contains(pRef), pQty, pMass, pSum,
+                        reportCurrencyRefs.Contains(pRef), all,
                         prices.TryGetValue(pRef, out var pPrice) ? pPrice : null,
                         reportCurrencyPrice,
                         mainCurrencyRefs.Contains(pRef));
@@ -546,6 +526,22 @@ public sealed partial class AccessReferenceRepository
                     }
                 }
 
+                // СОБСТВЕННАЯ ВЕЛИЧИНА ОБЪЕКТА – ДО ПЕРЕВОДА (решение пользователя, 05.10.2026): множитель
+                // пользовательских измерителей отчёта (значение числового поля названия × она). Первый
+                // заполненный показатель в порядке перечня – то же правило, что у перевода ниже (штучный и
+                // абстрактный – количество, весовой – масса, денежный – номинал, прочие – свой).
+                var rawOwn = new double[Measures.Count];
+                rawOwn[Measures.Qty.Code] = pQty;
+                rawOwn[Measures.Mass.Code] = pMass;
+                rawOwn[Measures.Sum.Code] = (double)pSum;
+                foreach (var m in ReportOwnOnly)
+                {
+                    AL.Services.ReportBuild.Check();
+                    rawOwn[m.Code] = pOwn[m.Code];
+                }
+
+                var pOwnAmount = Measures.All.Select(m => rawOwn[m.Code]).FirstOrDefault(v => v != 0d);
+
                 // ⚠️ ПЕРЕВОД ИЗМЕРИТЕЛЕЙ — ПОСЛЕ СТОИМОСТИ, И ЭТО ВАЖНО. «Стоимость» есть
                 // «собственный измеритель × цена», и подставь мы выведенную массу раньше,
                 // цена штучного объекта умножалась бы на килограммы (см. CostOf).
@@ -553,25 +549,48 @@ public sealed partial class AccessReferenceRepository
                 // Своим измерителем объекта считаем тот, что заполнен: количество, иначе
                 // масса, иначе номинал, — то же правило, по которому Система всюду решает,
                 // штучный объект, весовой или денежный. Пустой показатель заполняем переводом:
-                // масса = свой × «К→М», количество = свой × «М→К». Заполненный не трогаем
-                // никогда: у объекта есть своё число, и подменять его расчётным нельзя.
+                // ЛЮБОЙ ПУСТОЙ СТОЛБЕЦ – ПО ПРЯМОМУ КОЭФФИЦИЕНТУ (решение пользователя, этап 4 «новых
+                // измерителей»): величина = свой × коэффициент пары «свой ↔ столбец» (FactorValues.To).
+                // Денежный не переводится ни во что. Заполненный не трогаем никогда: у объекта есть
+                // своё число, и подменять его расчётным нельзя.
+                // С ЭТАПА 6 – и в объём, длину, площадь (масса = объём × «М↔О», объём = штуки × «К↔О»).
                 if (factors.TryGetValue(pRef, out var fac))
                 {
-                    var own = pQty != 0d ? pQty : pMass != 0d ? pMass : (double)pSum;
-                    if (own != 0d)
+                    var vals = new double[Measures.Count];
+                    vals[Measures.Qty.Code] = pQty;
+                    vals[Measures.Mass.Code] = pMass;
+                    vals[Measures.Sum.Code] = (double)pSum;
+                    foreach (var m in ReportOwnOnly)
                     {
-                        if (pMass == 0d && fac.ToMass is double toMass)
+                        AL.Services.ReportBuild.Check();
+                        vals[m.Code] = pOwn[m.Code];
+                    }
+
+                    // Свой измеритель – первый заполненный в порядке перечня (К, М, Н, О, Д, П).
+                    var ownMeasure = Measures.All.FirstOrDefault(m => vals[m.Code] != 0d);
+                    if (ownMeasure is not null)
+                    {
+                        var own = vals[ownMeasure.Code];
+                        foreach (var m in Measures.All.Where(m => !m.IsMoney && vals[m.Code] == 0d))
                         {
-                            pMass = Math.Round(own * toMass, 4, MidpointRounding.AwayFromZero);
+                            AL.Services.ReportBuild.Check();
+                            // КОЛИЧЕСТВО — ДО ЦЕЛОГО (решение пользователя): штук пол не бывает ни
+                            // у объекта, ни в отчёте, и «3,3 штуки» в остатке читались бы как
+                            // ошибка. Округляем КАЖДОЕ движение, а не итог: итог есть сумма
+                            // движений, и складывать целые правильнее, чем округлять сумму дробей.
+                            // Прочие – до хранимой точности измерителя.
+                            if (fac.To(ownMeasure, m) is double k)
+                            {
+                                vals[m.Code] = Math.Round(own * k, m.Decimals, MidpointRounding.AwayFromZero);
+                            }
                         }
 
-                        // КОЛИЧЕСТВО — ДО ЦЕЛОГО (решение пользователя): штук пол не бывает ни
-                        // у объекта, ни в отчёте, и «3,3 штуки» в остатке читались бы как
-                        // ошибка. Округляем КАЖДОЕ движение, а не итог: итог есть сумма
-                        // движений, и складывать целые правильнее, чем округлять сумму дробей.
-                        if (pQty == 0d && fac.ToQty is double toQty)
+                        pQty = vals[Measures.Qty.Code];
+                        pMass = vals[Measures.Mass.Code];
+                        foreach (var m in ReportOwnOnly)
                         {
-                            pQty = Math.Round(own * toQty, 0, MidpointRounding.AwayFromZero);
+                            AL.Services.ReportBuild.Check();
+                            pOwn[m.Code] = vals[m.Code];
                         }
                     }
                 }
@@ -603,12 +622,22 @@ public sealed partial class AccessReferenceRepository
                     r["SRef"] is null or DBNull ? 0 : Convert.ToInt32(r["SRef"]),
                     r["Ph"] is null or DBNull ? 0 : Convert.ToInt32(r["Ph"]),
                     pOp,
-                    // Создание=0 — пользовательская операция; иначе служебная/контрагента.
-                    r["Cr"] is not (null or DBNull) && Convert.ToInt32(r["Cr"]) == 0,
+                    // Создание=0 — пользовательская операция; иначе служебная/контрагента. Прибавка Рв/Ов – как пользовательская.
+                    r["Cr"] is not (null or DBNull) && Convert.ToInt32(r["Cr"]) == 0 || workChanges.Contains(pOp),
                     pCostUnknown,
                     pWork,
                     r["Pl"] is not (null or DBNull) && Convert.ToBoolean(r["Pl"]),
-                    ObjectReserve.IsReserved(r["Rsv"]));
+                    ObjectReserve.IsReserved(r["Rsv"]),
+                    pOwn,
+                    pOwnAmount,
+                    pConsumed,
+                    pSpent);
+                places[pId] = ObjectStorage.Norm(r["Loc"] is DBNull ? null : r["Loc"]?.ToString());
+                // Ключ второй половины – и для износа, и для вида резерва («Рз» в иерархии).
+                if (ObjectReserve.IsReserved(r["Rsv"]))
+                {
+                    reserveKeys[pId] = ObjectReserve.KeyOf(r["Rsv"]);
+                }
             }
         }
 
@@ -616,6 +645,12 @@ public sealed partial class AccessReferenceRepository
         {
             return table;
         }
+
+
+        // ИЗНОС: сведения по каждому фактическому объекту, зарезервированному необязательством.
+        var wearInfos = wear
+            ? WearOfVersions(conn, prihod, reserveKeys)
+            : new Dictionary<int, WearInfo>();
 
         // 3. Расход — для ОБОРОТОВ: объекты из прихода, списанные ПОЛЬЗОВАТЕЛЬСКОЙ операцией
         //    (op2.[Создание]=0). Служебные списания (авто-соединение/разрезание и пр.) в обороты
@@ -628,7 +663,7 @@ public sealed partial class AccessReferenceRepository
         // Объекты, у которых расход уже посчитан: выбывают один раз, и второй строкой быть не может.
         var seenExpense = new HashSet<int>();
         using (var cmd = new OleDbCommand(
-            "SELECT g.[Объект] AS Id, f.[Операция] AS Op, f.[ID] AS Ph, o.[Дата выбытия] AS Dv " +
+            "SELECT g.[Объект] AS Id, f.[Операция] AS Op, f.[ID] AS Ph, o.[Дата выбытия] AS Dv, op2.[Создание] AS Cr " +
             "FROM ((([Группы] g INNER JOIN [Фаза] f ON g.[Фаза]=f.[ID]) " +
             "INNER JOIN [Операции] op2 ON f.[Операция]=op2.[ID]) INNER JOIN [Объекты] o ON g.[Объект]=o.[ID]) " +
             // ПОРЯДОК ЗАДАЁМ ЯВНО: у одного объекта расходных строк может оказаться две (дубль
@@ -636,11 +671,12 @@ public sealed partial class AccessReferenceRepository
             // отсекаем ниже — и должны отсечь СТАРУЮ, а не новую: выбыл объект по последней
             // операции, ей и принадлежат фаза, операция и момент движения. Без ORDER BY порядок
             // отдаёт база, то есть какой придётся.
-            "WHERE f.[Расход]=True AND op2.[Создание]=0 ORDER BY f.[Операция] DESC", conn))
+            "WHERE f.[Расход]=True AND (op2.[Создание]=0 OR op2.[Номер операции] IN " + OperationLabor.RowWiseSql + ") ORDER BY f.[Операция] DESC", conn))
         using (var r = cmd.ExecuteReader())
         {
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["Id"] is null or DBNull)
                 {
                     continue;
@@ -659,6 +695,10 @@ public sealed partial class AccessReferenceRepository
 
                 var op = r["Op"] is null or DBNull ? 0 : Convert.ToInt32(r["Op"]);
                 var ph = r["Ph"] is null or DBNull ? 0 : Convert.ToInt32(r["Ph"]);
+                if (r["Cr"] is not (null or DBNull) && Convert.ToInt32(r["Cr"]) != 0 && !workChanges.Contains(op))
+                {
+                    continue;   // служебное «Изменить» – не прибавка Рв/Ов: в обороты не идёт
+                }
 
                 // Дата расхода = ДАТА ВЫБЫТИЯ израсходованного объекта (когда операция его списала).
                 // Прежде бралась «дата операции» = минимальная дата создания её ПРИХОДНЫХ объектов;
@@ -697,13 +737,14 @@ public sealed partial class AccessReferenceRepository
         // взять расходную фазу той же операции, а у расходного — приходную. Одна фаза на сторону.
         var opIncomePhase = new Dictionary<int, int>();
         var opExpensePhase = new Dictionary<int, int>();
-        if (phaseIncomeChars.Count > 0 || phaseExpenseChars.Count > 0)
+        if (needsOperationPhases)
         {
             using var cmd = new OleDbCommand(
                 "SELECT [Операция] AS Op, [ID] AS Ph, [Расход] AS Ex FROM [Фаза]", conn);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["Op"] is null or DBNull || r["Ph"] is null or DBNull)
                 {
                     continue;
@@ -720,421 +761,40 @@ public sealed partial class AccessReferenceRepository
             }
         }
 
-        // 4. Характеристики: объект/субъект — из справочников; фаза/операция — из
-        //    приходной фазы/операции объекта.
-        // Каталожные (объект/субъект) читаем из ОБОИХ справочников: одно и то же имя поля
-        // может быть в обоих (напр. «Страна»), и категория при дедупликации назначается
-        // произвольно — поэтому берём непустое значение из любого справочника.
-        var catalogChars = objChars.Concat(subjChars)
-            .GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToList();
-
-        HashSet<string> objCols, subjCols;
-        try { objCols = new HashSet<string>(GetColumnNames("Справочник объектов"), StringComparer.OrdinalIgnoreCase); }
-        catch { objCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
-        try { subjCols = new HashSet<string>(GetColumnNames("Справочник субъектов"), StringComparer.OrdinalIgnoreCase); }
-        catch { subjCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
-
-        // К именам характеристик добавляем БАЗОВЫЕ поля зависимых цепочек (ключ первой связи —
-        // напр. «Название»), даже если самого «Названия» нет в иерархии: без него не с чего
-        // начать разбор доп-таблиц.
-        var objRefCols = catalogChars.Select(c => c.Name)
-            .Concat(depPlans.Where(p => p.BaseTable == "Справочник объектов").Select(p => p.BaseField))
-            .Where(objCols.Contains)
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-        var subjRefCols = catalogChars.Select(c => c.Name)
-            .Concat(contraChars.Select(c => c.Name)) // поля контрагента — из того же справочника субъектов
-            .Concat(senderChars.Select(c => c.Name))
-            .Concat(receiverChars.Select(c => c.Name))
-            .Concat(depPlans.Where(p => p.BaseTable == "Справочник субъектов").Select(p => p.BaseField))
-            .Where(subjCols.Contains)
-            .Distinct(StringComparer.OrdinalIgnoreCase);
-
-        var objRef = LoadRefValues(conn, "Справочник объектов", objRefCols);
-
-        // СВОЙСТВА НАЗВАНИЯ — ОТДЕЛЬНЫМ ЧТЕНИЕМ: столбцы «Фт», «Сч», «Вщ» из списка полей
-        // справочника исключены (текстом они не показываются нигде, см. Tables.cs), а отчёту
-        // нужны — как типовые свойства объекта (решение пользователя, 12.09.2026).
-        var traitRef = catalogChars.Any(c => ObjectTraits.IsTrait(c.Name))
-            ? LoadRefValues(conn, "Справочник объектов", ObjectTraits.Columns)
-            : new Dictionary<int, Dictionary<string, string>>();
-        var subjRef = LoadRefValues(conn, "Справочник субъектов", subjRefCols);
-
-        var phaseValues = new Dictionary<(int Phase, int Field), string>();
-        var opValues = new Dictionary<(int Op, int Field), string>();
-        // Имена полей фаз уникальны в пределах стороны, но одно имя может быть и в приходе, и в
-        // расходе — поэтому карты полей РАЗДЕЛЬНЫЕ (id прихода и id расхода различаются).
-        var phaseFieldId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);         // приход
-        var phaseExpenseFieldId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);  // расход
-        var opFieldId = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        // Стороны сделки читаются из тех же «Значений фазы» — по ID служебных полей.
-        var partyDeps = depPlans.Any(p => p.Party is CharacteristicKey.SenderCategory or CharacteristicKey.ReceiverCategory);
-        var (senderFieldId, receiverFieldId) = senderChars.Count > 0 || receiverChars.Count > 0 || partyDeps
-            ? GetDealPartyFieldIds()
-            : (0, 0);
-
-        if (phaseIncomeChars.Count > 0 || phaseExpenseChars.Count > 0
-            || senderChars.Count > 0 || receiverChars.Count > 0 || partyDeps
-            || depPlans.Any(p => p.BaseTable == "Поля фазы"))
+        // 4. ХАРАКТЕРИСТИКИ – ОБЩИМ КУСКОМ С «ТРАССИРОВКОЙ» (CharacteristicFiller, 13.10.2026; код перенесён без изменений):
+        //    значения свойств движения – объект, его приходная и расходная фаза, операция движения. Нужны значения фаз ОБЕИХ
+        //    сторон: приходные фазы объектов + расходная фаза их операции (для приходных движений) и расходные фазы + приходная
+        //    фаза расходующей операции; операции – и создатели объектов, и расходующие.
+        var movementPhases = new HashSet<int>();
+        foreach (var v in prihod.Values)
         {
-            foreach (var fld in GetPhaseFields(isExpense: false))
-            {
-                phaseFieldId[fld.Name] = fld.Id;
-            }
-
-            foreach (var fld in GetPhaseFields(isExpense: true))
-            {
-                phaseExpenseFieldId[fld.Name] = fld.Id;
-            }
-
-            // Нужны значения ОБЕИХ сторон: приходные фазы объектов + расходная фаза их операции
-            // (для приходных движений) и расходные фазы + приходная фаза расходующей операции.
-            var phaseIds = new HashSet<int>();
-            foreach (var v in prihod.Values)
-            {
-                if (v.Phase > 0) { phaseIds.Add(v.Phase); }
-                if (v.Op > 0 && opExpensePhase.TryGetValue(v.Op, out var ep) && ep > 0) { phaseIds.Add(ep); }
-            }
-
-            foreach (var rr in rashod)
-            {
-                if (rr.Phase > 0) { phaseIds.Add(rr.Phase); }
-                if (rr.Op > 0 && opIncomePhase.TryGetValue(rr.Op, out var ip) && ip > 0) { phaseIds.Add(ip); }
-            }
-
-            if (phaseIds.Count > 0)
-            {
-                using var cmd = new OleDbCommand(
-                    $"SELECT [Фаза], [Поле], [Значение] FROM [Значения фазы] WHERE [Фаза] IN ({string.Join(",", phaseIds)})", conn);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    if (r["Фаза"] is not (null or DBNull) && r["Поле"] is not (null or DBNull))
-                    {
-                        phaseValues[(Convert.ToInt32(r["Фаза"]), Convert.ToInt32(r["Поле"]))] =
-                            r["Значение"] is null or DBNull ? string.Empty : r["Значение"].ToString() ?? string.Empty;
-                    }
-                }
-            }
+            AL.Services.ReportBuild.Check();
+            if (v.Phase > 0) { movementPhases.Add(v.Phase); }
+            if (v.Op > 0 && opExpensePhase.TryGetValue(v.Op, out var ep) && ep > 0) { movementPhases.Add(ep); }
         }
 
-
-        // ⚠️ «ДЕЙСТВИЕ» — ПО СВЯЗИ ОПЕРАЦИИ С БЛОКОМ, а не из «Значений операции». Значений у
-        // него там нет и быть не может: действие принадлежит БЛОКУ, а операция знает лишь свой
-        // блок. Связь однозначная — у операции ровно один блок, у блока ровно одно действие
-        // (см. OperationAction).
-        var opAction = new Dictionary<int, string>();
-        if (opChars.Any(c => AL.Data.OperationAction.IsAction(c.Name)))
+        foreach (var rr in rashod)
         {
-            var opIdSet = new HashSet<int>(prihod.Values.Select(v => v.Op).Where(x => x > 0));
-            foreach (var rr in rashod)
-            {
-                if (rr.Op > 0)
-                {
-                    opIdSet.Add(rr.Op);
-                }
-            }
-
-            if (opIdSet.Count > 0)
-            {
-                using var cmd = new OleDbCommand(
-                    "SELECT op.[ID] AS O, b.[Действие] AS D FROM ([Операции] AS op "
-                    + "LEFT JOIN [Операционные блоки] AS b ON op.[Блок] = b.[ID]) "
-                    + $"WHERE op.[ID] IN ({string.Join(",", opIdSet)})", conn);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    if (r["O"] is null or DBNull)
-                    {
-                        continue;
-                    }
-
-                    opAction[Convert.ToInt32(r["O"])] = r["D"] is null or DBNull
-                        ? AL.Data.OperationAction.Undefined
-                        : AL.Data.OperationAction.NameOf(Convert.ToInt32(r["D"]));
-                }
-            }
-        }
-        if (opChars.Count > 0 || depPlans.Any(p => p.BaseTable == "Поля операции"))
-        {
-            foreach (var fld in GetOperationFields())
-            {
-                opFieldId[fld.Name] = fld.Id;
-            }
-
-            // И приходные операции (создатели объектов), и расходующие — у расходного движения
-            // «Операция» = операция, которая объект израсходовала.
-            var opIdSet = new HashSet<int>(prihod.Values.Select(v => v.Op).Where(x => x > 0));
-            foreach (var rr in rashod)
-            {
-                if (rr.Op > 0) { opIdSet.Add(rr.Op); }
-            }
-
-            var ids = opIdSet.ToList();
-            if (ids.Count > 0)
-            {
-                using var cmd = new OleDbCommand(
-                    $"SELECT [Операция], [Поле], [Значение] FROM [Значения операции] WHERE [Операция] IN ({string.Join(",", ids)})", conn);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    if (r["Операция"] is not (null or DBNull) && r["Поле"] is not (null or DBNull))
-                    {
-                        opValues[(Convert.ToInt32(r["Операция"]), Convert.ToInt32(r["Поле"]))] =
-                            r["Значение"] is null or DBNull ? string.Empty : r["Значение"].ToString() ?? string.Empty;
-                    }
-                }
-            }
+            AL.Services.ReportBuild.Check();
+            if (rr.Phase > 0) { movementPhases.Add(rr.Phase); }
+            if (rr.Op > 0 && opIncomePhase.TryGetValue(rr.Op, out var ip) && ip > 0) { movementPhases.Add(ip); }
         }
 
-        // Доп-таблицы, участвующие в разборе, — по ключевому столбцу (поле-владелец): значение
-        // ключа → строка (все столбцы). Одна таблица грузится один раз, даже если её используют
-        // несколько зависимых свойств.
-        var depTables = new Dictionary<string, Dictionary<string, Dictionary<string, string>>>(
-            StringComparer.OrdinalIgnoreCase);
-
-        Dictionary<string, Dictionary<string, string>> LoadKeyedTable(string tableName, string keyColumn)
+        var movementOps = new HashSet<int>(prihod.Values.Select(v => v.Op).Where(x => x > 0));
+        foreach (var rr in rashod)
         {
-            var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
-            try
-            {
-                using var cmd = new OleDbCommand($"SELECT * FROM {Q(tableName)}", conn);
-                using var rr = cmd.ExecuteReader();
-
-                var names = new List<string>();
-                for (var i = 0; i < rr.FieldCount; i++)
-                {
-                    names.Add(rr.GetName(i));
-                }
-
-                while (rr.Read())
-                {
-                    var rowd = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var n in names)
-                    {
-                        var v = rr[n];
-                        rowd[n] = v is null or DBNull ? string.Empty : v.ToString() ?? string.Empty;
-                    }
-
-                    var key = rowd.TryGetValue(keyColumn, out var kv) ? kv : string.Empty;
-                    if (key.Length > 0 && !result.ContainsKey(key))
-                    {
-                        result[key] = rowd;
-                    }
-                }
-            }
-            catch
-            {
-                // таблицы может не быть — свойство останется пустым
-            }
-
-            return result;
+            AL.Services.ReportBuild.Check();
+            if (rr.Op > 0) { movementOps.Add(rr.Op); }
         }
 
-        foreach (var plan in depPlans)
-        {
-            foreach (var link in plan.Chain)
-            {
-                if (!depTables.ContainsKey(link.TableName))
-                {
-                    depTables[link.TableName] = LoadKeyedTable(link.TableName, link.Field);
-                }
-            }
-        }
-
-        // Разбор одного зависимого свойства для конкретного движения: базовое значение из каталога,
-        // затем по цепочке связей — из доп-таблицы в доп-таблицу — до искомого столбца.
-        // Субъект стороны сделки, записанный в служебном поле фазы (0 — не записан).
-        int PartySubject(int phase, int fieldId)
-            => fieldId > 0 && phaseValues.TryGetValue((phase, fieldId), out var key)
-               && int.TryParse(key, out var sid) ? sid : 0;
-
-        string ResolveDep(
-            (CharacteristicKey Char, List<ExtraReference> Chain, string BaseTable, string BaseField, string? Party) plan,
-            PrihodInfo p, int incomePhase, int expensePhase)
-        {
-            string cur;
-            switch (plan.BaseTable)
-            {
-                case "Справочник объектов":
-                    cur = objRef.TryGetValue(p.ObjRef, out var od) && od.TryGetValue(plan.BaseField, out var ov) ? ov : string.Empty;
-                    break;
-                case "Справочник субъектов":
-                    // ЧЕЙ СУБЪЕКТ (решение пользователя, 17.09.2026): у свойства стороны сделки —
-                    // контрагента объекта, отправителя из приходной фазы, получателя из расходной
-                    // (см. DealParty); у прочих — владельца объекта. Прежде разбор шёл только от
-                    // владельца, и связанные справочники сторон в отчёт не выбирались вовсе.
-                    var who = plan.Party switch
-                    {
-                        CharacteristicKey.CounterpartyCategory => p.Counterparty,
-                        CharacteristicKey.SenderCategory => PartySubject(incomePhase, senderFieldId),
-                        CharacteristicKey.ReceiverCategory => PartySubject(expensePhase, receiverFieldId),
-                        _ => p.SubjRef
-                    };
-                    cur = who != 0 && subjRef.TryGetValue(who, out var sd) && sd.TryGetValue(plan.BaseField, out var sv) ? sv : string.Empty;
-                    break;
-                case "Поля фазы":
-                    cur = phaseFieldId.TryGetValue(plan.BaseField, out var pf) && phaseValues.TryGetValue((p.Phase, pf), out var pv) ? pv : string.Empty;
-                    break;
-                case "Поля операции":
-                    cur = opFieldId.TryGetValue(plan.BaseField, out var of) && opValues.TryGetValue((p.Op, of), out var opv) ? opv : string.Empty;
-                    break;
-                default:
-                    return string.Empty;
-            }
-
-            if (cur.Length == 0)
-            {
-                return string.Empty;
-            }
-
-            for (var i = 0; i < plan.Chain.Count; i++)
-            {
-                var link = plan.Chain[i];
-                if (!depTables.TryGetValue(link.TableName, out var tbl) || !tbl.TryGetValue(cur, out var rowd))
-                {
-                    return string.Empty;
-                }
-
-                if (i < plan.Chain.Count - 1)
-                {
-                    // Переход глубже: ключ следующей связи — столбец в текущей строке.
-                    cur = rowd.TryGetValue(plan.Chain[i + 1].Field, out var nv) ? nv : string.Empty;
-                    if (cur.Length == 0)
-                    {
-                        return string.Empty;
-                    }
-                }
-                else
-                {
-                    return rowd.TryGetValue(plan.Char.Name, out var fv) ? fv : string.Empty;
-                }
-            }
-
-            return string.Empty;
-        }
+        var fillCharacteristics = CharacteristicFiller(conn, chars, prihod.Keys.ToList(), movementPhases, movementOps,
+            reserveKeys, places);
 
         // incomePhase/expensePhase/opId — контекст ДВИЖЕНИЯ: у прихода это приходная фаза объекта
         // и расходная фаза той же операции; у расхода — расходная фаза (израсходовавшая объект) и
         // приходная фаза той же расходующей операции. opId — операция движения (создатель/расходчик).
-        void Fill(DataRow row, PrihodInfo p, int incomePhase, int expensePhase, int opId)
-        {
-            foreach (var c in catalogChars)
-            {
-                // «ТИП ОБЪЕКТА» — СЛУЖЕБНОЕ СВОЙСТВО БЕЗ СТОЛБЦА (решение пользователя,
-                // 10.09.2026): вещь либо обязательство, и знак величины говорит, в какую
-                // сторону обещание (см. ObjectKind). Выводится из самого движения, а не из
-                // справочника, поэтому стои́т первым — прежде такая характеристика осталась бы
-                // пустой.
-                if (ObjectKind.IsField(c.Name))
-                {
-                    row[c.Name] = ObjectKind.Of(p.Planned, p.Counterparty, p.Qty, p.Mass, p.Sum);
-                    continue;
-                }
-
-                // «Рз» — ТОЖЕ СВОЙСТВО САМОГО ДВИЖЕНИЯ (решение пользователя, 12.09.2026):
-                // отложен объект под основание или свободен (см. ObjectReserve).
-                if (ObjectReserve.IsField(c.Name))
-                {
-                    row[c.Name] = p.Reserved ? ObjectReserve.HeldWord : ObjectReserve.FreeWord;
-                    continue;
-                }
-
-                // «Пл» — тоже свойство самого движения (решение пользователя, 19.09.2026).
-                if (ObjectPlanned.IsField(c.Name))
-                {
-                    row[c.Name] = ObjectPlanned.WordOf(p.Planned);
-                    continue;
-                }
-
-                // «Фт», «Сч», «Вщ» — СВОЙСТВА НАЗВАНИЯ: живут в эталоне, а не столбцами
-                // справочника (см. ObjectTraits), поэтому и здесь берутся оттуда.
-                if (ObjectTraits.IsTrait(c.Name))
-                {
-                    row[c.Name] = traitRef.TryGetValue(p.ObjRef, out var tv)
-                                  && tv.TryGetValue(c.Name, out var code) && int.TryParse(code, out var num)
-                        ? ObjectTraits.WordOf(c.Name, num)
-                        : string.Empty;
-                    continue;
-                }
-
-                var value = string.Empty;
-                if (objRef.TryGetValue(p.ObjRef, out var od) && od.TryGetValue(c.Name, out var ov) && ov.Length > 0)
-                {
-                    value = ov;
-                }
-
-                if (value.Length == 0 && subjRef.TryGetValue(p.SubjRef, out var sd) && sd.TryGetValue(c.Name, out var sv))
-                {
-                    value = sv;
-                }
-
-                row[c.Name] = value;
-            }
-
-            // «Контрагент»: те же поля субъекта, но по КОНТРАГЕНТУ объекта (o.[Контрагент]).
-            // Ключ столбца квалифицированный, чтобы не совпасть с одноимённым полем «Субъект».
-            foreach (var c in contraChars)
-            {
-                var value = p.Counterparty != 0
-                            && subjRef.TryGetValue(p.Counterparty, out var cd) && cd.TryGetValue(c.Name, out var cv)
-                    ? cv
-                    : string.Empty;
-                row[CharacteristicKey.ColumnKey(c.Category, c.Name)] = value;
-            }
-
-            // «Отправитель» — субъект из приходной фазы, «Получатель» — из расходной (ключ в
-            // служебном поле фазы, см. DealParty); свойства — из справочника субъектов.
-            string PartyValue(int phase, int fieldId, string name)
-                => fieldId > 0 && phaseValues.TryGetValue((phase, fieldId), out var key)
-                   && int.TryParse(key, out var sid) && subjRef.TryGetValue(sid, out var pd)
-                   && pd.TryGetValue(name, out var pv)
-                    ? pv
-                    : string.Empty;
-
-            foreach (var c in senderChars)
-            {
-                row[CharacteristicKey.ColumnKey(c.Category, c.Name)] = PartyValue(incomePhase, senderFieldId, c.Name);
-            }
-
-            foreach (var c in receiverChars)
-            {
-                row[CharacteristicKey.ColumnKey(c.Category, c.Name)] = PartyValue(expensePhase, receiverFieldId, c.Name);
-            }
-
-            // «Фаза (приход)» — по приходной фазе и приходным полям; «Фаза (расход)» — по расходной.
-            foreach (var c in phaseIncomeChars)
-            {
-                row[CharacteristicKey.ColumnKey(c.Category, c.Name)] =
-                    phaseFieldId.TryGetValue(c.Name, out var fid)
-                    && phaseValues.TryGetValue((incomePhase, fid), out var v) ? v : string.Empty;
-            }
-
-            foreach (var c in phaseExpenseChars)
-            {
-                row[CharacteristicKey.ColumnKey(c.Category, c.Name)] =
-                    phaseExpenseFieldId.TryGetValue(c.Name, out var fid)
-                    && phaseValues.TryGetValue((expensePhase, fid), out var v) ? v : string.Empty;
-            }
-
-            foreach (var c in opChars)
-            {
-                // «Действие» берётся не из значений, а по связи с блоком (см. opAction выше).
-                row[c.Name] = AL.Data.OperationAction.IsAction(c.Name)
-                    ? (opAction.TryGetValue(opId, out var act) ? act : AL.Data.OperationAction.Undefined)
-                    : opFieldId.TryGetValue(c.Name, out var fid) && opValues.TryGetValue((opId, fid), out var v)
-                        ? v
-                        : string.Empty;
-            }
-
-            foreach (var plan in depPlans)
-            {
-                row[CharacteristicKey.ColumnKey(plan.Char.Category, plan.Char.Name)] =
-                    ResolveDep(plan, p, incomePhase, expensePhase);
-            }
-        }
+        void Fill(DataRow row, PrihodInfo p, int incomePhase, int expensePhase, int opId, int objectId, bool expense)
+            => fillCharacteristics(CharacteristicSink.Of(row), p, incomePhase, expensePhase, opId, objectId, expense);
 
         // ПРОМЕЖУТОЧНЫЕ ПЕРИОДЫ (год/квартал/месяц/неделя/день) — из МОМЕНТА САМОГО ДВИЖЕНИЯ,
         // того же, по которому отчёт решает, в какой оборот движение попадает (с оглядкой на
@@ -1151,14 +811,30 @@ public sealed partial class AccessReferenceRepository
         {
             foreach (var c in periodChars)
             {
+                AL.Services.ReportBuild.Check();
                 row[CharacteristicKey.ColumnKey(c.Category, c.Name)] =
                     CharacteristicKey.PeriodLabel(c.Name, moment);
+            }
+        }
+
+        // Числа пользовательских измерителей у объектов (09.10.2026): записанные, у старых – по названию.
+        var umValues = umKeys.Any(k => k is not null)
+            ? GetUserMeasureValues(prihod.Keys.ToList())
+            : new Dictionary<int, IReadOnlyDictionary<string, double>>();
+        void WriteUserMeasures(DataRow row, int objectId)
+        {
+            for (var i = 0; i < umKeys.Count; i++)
+            {
+                AL.Services.ReportBuild.Check();
+                row[ReportMeasure.UserColumn(i)] = umKeys[i] is { } k && umValues.TryGetValue(objectId, out var map)
+                    && map.TryGetValue(k, out var v) ? v : DBNull.Value;
             }
         }
 
         // 5. Ряды-движения (до конечной даты периода — дальше отчёту не нужно).
         foreach (var kv in prihod)
         {
+            AL.Services.ReportBuild.Check();
             var p = kv.Value;
             if (p.Date > toDate)
             {
@@ -1176,11 +852,27 @@ public sealed partial class AccessReferenceRepository
             row["__qty"] = p.Qty;
             row["__mass"] = p.Mass;
             row["__sum"] = p.Sum;
+            foreach (var m in ReportOwnOnly)
+            {
+                AL.Services.ReportBuild.Check();
+                row[ReportMeasure.Column(m)] = p.Own(m);
+            }
+
             row["__cost"] = p.Cost;
+            row[ReportMeasure.OwnAmount] = p.OwnAmount;
+            row[ReportMeasure.NameRef] = p.ObjRef;
             row["__costUnknown"] = p.CostUnknown ? 1 : 0;
+            if (wearInfos.TryGetValue(kv.Key, out var wi))
+            {
+                row[WearRule.Column] = wi;
+            }
+
             row["__work"] = p.Work;
+            row[Labor.ConsumedReportColumn] = p.Consumed;
+            row[Labor.SpentReportColumn] = p.Spent;
+            WriteUserMeasures(row, kv.Key);
             // Приход: приходная фаза объекта; расходная фаза — той же операции.
-            Fill(row, p, p.Phase, opExpensePhase.GetValueOrDefault(p.Op), p.Op);
+            Fill(row, p, p.Phase, opExpensePhase.GetValueOrDefault(p.Op), p.Op, kv.Key, expense: false);
             table.Rows.Add(row);
         }
 
@@ -1193,6 +885,12 @@ public sealed partial class AccessReferenceRepository
 
             var p = prihod[id];
             var row = table.NewRow();
+            // Расход тоже несёт сведения об износе: стоимость с учётом износа – на момент выбытия.
+            if (wearInfos.TryGetValue(id, out var wo))
+            {
+                row[WearRule.Column] = wo;
+            }
+
             row["__date"] = date;
             WritePeriods(row, date);
             row["__kind"] = 1;
@@ -1203,12 +901,61 @@ public sealed partial class AccessReferenceRepository
             row["__qty"] = p.Qty;
             row["__mass"] = p.Mass;
             row["__sum"] = p.Sum;
+            foreach (var m in ReportOwnOnly)
+            {
+                AL.Services.ReportBuild.Check();
+                row[ReportMeasure.Column(m)] = p.Own(m);
+            }
+
             row["__cost"] = p.Cost;
+            row[ReportMeasure.OwnAmount] = p.OwnAmount;
+            row[ReportMeasure.NameRef] = p.ObjRef;
             row["__costUnknown"] = p.CostUnknown ? 1 : 0;
             row["__work"] = p.Work;
+            row[Labor.ConsumedReportColumn] = p.Consumed;
+            row[Labor.SpentReportColumn] = p.Spent;
+            WriteUserMeasures(row, id);
             // Расход: расходная фаза (израсходовала объект) и приходная фаза той же операции.
-            Fill(row, p, opIncomePhase.GetValueOrDefault(rop), rph, rop);
+            Fill(row, p, opIncomePhase.GetValueOrDefault(rop), rph, rop, id, expense: true);
             table.Rows.Add(row);
+        }
+
+        // НЕСКОЛЬКО ЗНАЧЕНИЙ СВОЙСТВА (партнёры по труду – «Орудие», «Предмет»; решение пользователя, 19.10.2026): строка движения
+        // разворачивается – по строке на значение, числа повторяются в каждой; значения одного партнёра (Название, Имя…) – по номеру.
+        var multiColumns = chars.Where(c => CharacteristicKey.IsLaborCategory(c.Category, true) || CharacteristicKey.IsLaborCategory(c.Category, false))
+            .Select(c => CharacteristicKey.ColumnKey(c.Category, c.Name)).Where(table.Columns.Contains).Distinct().ToList();
+        if (multiColumns.Count > 0)
+        {
+            foreach (var row in table.Rows.Cast<DataRow>().ToList())
+            {
+                AL.Services.ReportBuild.Check();
+                var parts = multiColumns.Select(k => CharacteristicKey.SplitValues(row[k] as string)).ToList();
+                var count = parts.Max(p => p.Length);
+                if (count < 2)
+                {
+                    continue;
+                }
+
+                for (var n = 1; n < count; n++)
+                {
+                    AL.Services.ReportBuild.Check();
+                    var copy = table.NewRow();
+                    copy.ItemArray = row.ItemArray;
+                    for (var c = 0; c < multiColumns.Count; c++)
+                    {
+                        AL.Services.ReportBuild.Check();
+                        copy[multiColumns[c]] = parts[c].Length == 1 ? parts[c][0] : n < parts[c].Length ? parts[c][n] : string.Empty;
+                    }
+
+                    table.Rows.Add(copy);
+                }
+
+                for (var c = 0; c < multiColumns.Count; c++)
+                {
+                    AL.Services.ReportBuild.Check();
+                    row[multiColumns[c]] = parts[c][0];
+                }
+            }
         }
 
         return table;
@@ -1227,10 +974,59 @@ public sealed partial class AccessReferenceRepository
         // обязательство или плановое необязательство.
         bool Planned = false,
         // ОТЛОЖЕН ЛИ ОБЪЕКТ — для служебного свойства «Рз» (см. ObjectReserve).
-        bool Reserved = false);
+        bool Reserved = false,
+        // ОБЪЁМ, ДЛИНА, ПЛОЩАДЬ (этап 6): индекс – код измерителя; null – нули.
+        double[]? OwnValues = null,
+        // СОБСТВЕННАЯ ВЕЛИЧИНА (до перевода) – множитель пользовательских измерителей (05.10.2026).
+        double OwnAmount = 0d,
+        // ПВ И ОВ – накопители Труда (решение пользователя, 14.10.2026).
+        double Consumed = 0d, double Spent = 0d)
+    {
+        public double Own(Measure m) => OwnValues is { } v && m.Code < v.Length ? v[m.Code] : 0d;
+    }
 
 
     /// <summary>Значения указанных столбцов справочника по ID записи.</summary>
+    /// <summary>Значения ветвей групп субъектов: имя — у субъекта своей группы, пусто — у прочих.</summary>
+    private static void AddSubjectGroupValues(OleDbConnection conn,
+        Dictionary<int, Dictionary<string, string>> subjRef, IReadOnlyList<string> groupNames)
+    {
+        try
+        {
+            using var cmd = new OleDbCommand(
+                $"SELECT [ID], [Имя], {Q(SubjectSide.Column)} FROM {Q(SubjectSide.Table)}", conn);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                AL.Services.ReportBuild.Check();
+                if (r[0] is null or DBNull)
+                {
+                    continue;
+                }
+
+                var id = Convert.ToInt32(r[0]);
+                var name = r[1] is null or DBNull ? string.Empty : (r[1].ToString() ?? string.Empty).Trim();
+                var group = SubjectSide.Read(r[2]);
+                if (!subjRef.TryGetValue(id, out var map))
+                {
+                    subjRef[id] = map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                }
+
+                foreach (var g in groupNames)
+                {
+                    AL.Services.ReportBuild.Check();
+                    // «ТИПАЖ» (решение пользователя, 19.10.2026) – название группы субъекта.
+                    map[g] = string.Equals(g, SubjectSide.KindTitle, StringComparison.OrdinalIgnoreCase) ? SubjectSide.KindOf(group)
+                        : SubjectSide.GroupOf(g) == group ? name : string.Empty;
+                }
+            }
+        }
+        catch
+        {
+            // столбца групп нет — ветви остаются пустыми
+        }
+    }
+
     private static Dictionary<int, Dictionary<string, string>> LoadRefValues(
         OleDbConnection conn, string tableName, IEnumerable<string> columns)
     {
@@ -1248,6 +1044,7 @@ public sealed partial class AccessReferenceRepository
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["ID"] is null or DBNull)
                 {
                     continue;
@@ -1257,6 +1054,7 @@ public sealed partial class AccessReferenceRepository
                 var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var c in cols)
                 {
+                    AL.Services.ReportBuild.Check();
                     // Денежные столбцы (напр. «Цена») ACE отдаёт с четырьмя знаками — показываем
                     // их ТОЧНО ТАК ЖЕ, КАК СПРАВОЧНИК: два знака обязательно, четыре — если есть
                     // («0.00##»). Жёсткое «0.00» показывало цену вида 0,0040 как 0,00, и в отчёте
@@ -1280,24 +1078,24 @@ public sealed partial class AccessReferenceRepository
         return result;
     }
 
-    /// <summary>Число, запись справочника и числа объекта — для склейки и расчётов.</summary>
-    private static (int ObjRef, int Qty, double Mass, decimal Sum) ReadObjectNumbers(
+    /// <summary>
+    /// Запись справочника и величины объекта по всем измерителям (пусто – null) — для склейки и
+    /// расчётов операций. Прежде читалась тройка К/М/Н, и пустое количество становилось единицей:
+    /// объём, длина и площадь терялись (этап 6 «новых измерителей», 02.10.2026).
+    /// </summary>
+    private static (int ObjRef, Amounts A) ReadObjectRefAmounts(
         OleDbConnection conn, OleDbTransaction tx, int objectId)
     {
         using var cmd = new OleDbCommand(
-            "SELECT [Объект], [Количество], [Масса], [Сумма] FROM [Объекты] WHERE [ID] = ?", conn, tx);
+            $"SELECT [Объект], {Measures.ColumnsSql()} FROM [Объекты] WHERE [ID] = ?", conn, tx);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
         using var r = cmd.ExecuteReader();
         if (!r.Read())
         {
-            return (0, 1, 0d, 0m);
+            return (0, Amounts.Empty);
         }
 
-        return (
-            r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]),
-            r["Количество"] is null or DBNull ? 1 : Convert.ToInt32(r["Количество"]),
-            r["Масса"] is null or DBNull ? 0d : Convert.ToDouble(r["Масса"]),
-            r["Сумма"] is null or DBNull ? 0m : Convert.ToDecimal(r["Сумма"]));
+        return (r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]), Amounts.Read(r));
     }
 
 
@@ -1320,6 +1118,7 @@ public sealed partial class AccessReferenceRepository
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
+                AL.Services.ReportBuild.Check();
                 if (r["Obj"] is null or DBNull)
                 {
                     continue;
@@ -1340,6 +1139,7 @@ public sealed partial class AccessReferenceRepository
 
         foreach (var id in ids)
         {
+            AL.Services.ReportBuild.Check();
             using var cmd = new OleDbCommand(
                 // Составность и вещественность — по эталону названия (снятие чтений из «Объектов»).
                 $"SELECT [Объект], [Количество], [Масса], [Сумма], {ObjectTraits.CompositeOfObjectSql()}, " +
@@ -1363,5 +1163,180 @@ public sealed partial class AccessReferenceRepository
         }
 
         return list;
+    }
+}
+
+public sealed partial class AccessReferenceRepository
+{
+    /// <summary>
+    /// СЛУЖЕБНЫЕ ПРИБАВКИ Рв И Ов (решение пользователя, 08.10.2026): служебные «Изменить» (9) и «Рабочее время» (15), где у
+    /// объекта, выбывшего и вернувшегося, те же название и величины, а изменилось только рабочее либо отработанное время
+    /// («Работа выполнена» в Ов субъекта, Ов орудия «Выполнить работу», Рв на передаваемое, зарплата). В оборотах отчёта они
+    /// показываются как пользовательские. Копия с резервом и обнуление величины сюда не попадают: там Рв и Ов прежние.
+    /// </summary>
+    private static string LaborKey(Labor l)
+        => string.Join(";", WorkTimeRule.Units(l.Work), WorkTimeRule.Units(l.Consumed), WorkTimeRule.Units(l.Spent));
+
+    private static HashSet<int> WorkChangeOperations(OleDbConnection conn)
+    {
+        var sides = new Dictionary<int, (List<(int Ref, string Amounts, string Work)> Out,
+            List<(int Ref, string Amounts, string Work)> In)>();
+        using (var cmd = new OleDbCommand(
+                   $"SELECT op.[ID], f.[Расход], o.[Объект], {Labor.ColumnsSql("o")}, {Measures.ColumnsSql("o")} "
+                   + "FROM (([Операции] AS op INNER JOIN [Фаза] AS f ON f.[Операция] = op.[ID]) "
+                   + "INNER JOIN [Группы] AS g ON g.[Фаза] = f.[ID]) INNER JOIN [Объекты] AS o ON g.[Объект] = o.[ID] "
+                   + "WHERE (op.[Создание] = 1 AND op.[Номер операции] IN (9, 15)) OR op.[Номер операции] = " + OperationLabor.Operation, conn))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                AL.Services.ReportBuild.Check();
+                var op = Convert.ToInt32(r[0]);
+                if (!sides.TryGetValue(op, out var s))
+                {
+                    sides[op] = s = (new(), new());
+                }
+
+                var item = (r[2] is null or DBNull ? 0 : Convert.ToInt32(r[2]),
+                    string.Join(";", Measures.All.Select(m => Amounts.Read(r).Value(m).ToString(System.Globalization.CultureInfo.InvariantCulture))),
+                    LaborKey(Labor.Read(r)));
+                (r[1] is not (null or DBNull) && Convert.ToBoolean(r[1]) ? s.Out : s.In).Add(item);
+            }
+        }
+
+        var result = new HashSet<int>();
+        foreach (var (op, s) in sides)
+        {
+            if (s.Out.Count == 0 || s.Out.Count != s.In.Count)
+            {
+                continue;
+            }
+
+            // Объекты – попарно (название и величины), хоть у одной пары изменилось Труд.
+            var outs = s.Out.OrderBy(x => x.Ref).ThenBy(x => x.Amounts, StringComparer.Ordinal).ThenBy(x => x.Work, StringComparer.Ordinal).ToList();
+            var ins = s.In.OrderBy(x => x.Ref).ThenBy(x => x.Amounts, StringComparer.Ordinal).ThenBy(x => x.Work, StringComparer.Ordinal).ToList();
+            var same = true;
+            var changed = false;
+            for (var i = 0; i < outs.Count && same; i++)
+            {
+                AL.Services.ReportBuild.Check();
+                same = outs[i].Ref == ins[i].Ref && outs[i].Amounts == ins[i].Amounts;
+                changed |= outs[i].Work != ins[i].Work;   // Труд, Пв либо Ов (14.10.2026)
+            }
+
+            if (same && changed)
+            {
+                result.Add(op);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// ПРЕЖНИЕ ВЕРСИИ ЗАРЕЗЕРВИРОВАННОЙ ВЕЩИ (ошибка, найденная 08.10.2026): «Изменить» и «Рабочее время» (9, 15; в том числе
+    /// служебные – Ов орудия «Выполнить работу») переносят резерв на преемника и у прежнего объекта его стирают
+    /// (RepointReserve). Отчёт видел прежнюю версию свободной – износ и амортизация за время до перехода пропадали («×»).
+    /// Теперь версия, выбывшая таким переходом в зарезервированного преемника (цепочкой), считается под тем же основанием,
+    /// если появилась не раньше начала резервирования (ReservedFromOf преемника). Возвращает ключи резерва с прежними версиями.
+    /// </summary>
+    private Dictionary<int, WearInfo> WearOfVersions(OleDbConnection conn,
+        IReadOnlyDictionary<int, PrihodInfo> prihod, IReadOnlyDictionary<int, int> reserveKeys)
+    {
+        var (keys, continued) = WithReservedPredecessors(conn, prihod, reserveKeys);
+        var wear = WearInfosOf(conn, keys.Where(kv => !prihod[kv.Key].Planned));
+        foreach (var id in continued)
+        {
+            AL.Services.ReportBuild.Check();
+            if (wear.TryGetValue(id, out var w))
+            {
+                wear[id] = w with { CountFrom = prihod[id].Date };
+            }
+        }
+
+        return wear;
+    }
+
+    private static (Dictionary<int, int> Keys, HashSet<int> Continued) WithReservedPredecessors(OleDbConnection conn,
+        IReadOnlyDictionary<int, PrihodInfo> prihod, IReadOnlyDictionary<int, int> reserveKeys)
+    {
+        var result = new Dictionary<int, int>(reserveKeys);
+        var continued = new HashSet<int>();
+
+        // Переходы «тот же объект»: операции 9 и 15, где выбывший и появившийся – одного названия, по одному на название.
+        var sides = new Dictionary<int, (List<(int Id, int Ref)> Out, List<(int Id, int Ref)> In)>();
+        using (var cmd = new OleDbCommand(
+                   "SELECT op.[ID], f.[Расход], g.[Объект], o.[Объект] FROM (([Операции] AS op INNER JOIN [Фаза] AS f ON f.[Операция] = op.[ID]) "
+                   + "INNER JOIN [Группы] AS g ON g.[Фаза] = f.[ID]) INNER JOIN [Объекты] AS o ON g.[Объект] = o.[ID] "
+                   + "WHERE op.[Номер операции] IN " + OperationLabor.RowWiseSql, conn))
+        using (var r = cmd.ExecuteReader())
+        {
+            while (r.Read())
+            {
+                AL.Services.ReportBuild.Check();
+                var op = Convert.ToInt32(r[0]);
+                if (!sides.TryGetValue(op, out var s))
+                {
+                    sides[op] = s = (new(), new());
+                }
+
+                var item = (Convert.ToInt32(r[2]), r[3] is null or DBNull ? 0 : Convert.ToInt32(r[3]));
+                (r[1] is not (null or DBNull) && Convert.ToBoolean(r[1]) ? s.Out : s.In).Add(item);
+            }
+        }
+
+        var next = new Dictionary<int, int>();
+        foreach (var (_, s) in sides)
+        {
+            foreach (var o in s.Out)
+            {
+                AL.Services.ReportBuild.Check();
+                var same = s.In.Where(i => i.Ref == o.Ref).ToList();
+                if (same.Count == 1 && s.Out.Count(x => x.Ref == o.Ref) == 1)
+                {
+                    next[o.Id] = same[0].Id;
+                }
+            }
+        }
+
+        var from = new Dictionary<int, DateTime?>();
+        foreach (var (id, p) in prihod)
+        {
+            if (result.ContainsKey(id) || p.Planned || p.Departure is null)
+            {
+                continue;
+            }
+
+            var cur = id;
+            var chain = new List<int>();
+            for (var guard = 0; guard < 64 && next.TryGetValue(cur, out var succ); guard++)
+            {
+                AL.Services.ReportBuild.Check();
+                cur = succ;
+                chain.Add(cur);
+                if (!reserveKeys.TryGetValue(cur, out var ground))
+                {
+                    continue;
+                }
+
+                if (!from.TryGetValue(cur, out var start))
+                {
+                    var (measure, value, _) = MeasureAndValue(conn, null, cur);
+                    start = ReservedFromOf(conn, cur, ground, measure, value);
+                    from[cur] = start;
+                }
+
+                if (start is DateTime s0 && p.Date >= s0)
+                {
+                    result[id] = ground;
+                    continued.UnionWith(chain.Where(prihod.ContainsKey));   // версии после этой – только со своего появления
+                }
+
+                break;
+            }
+        }
+
+        // Промежуточные версии цепочки получают основание сами: каждая выбывшая проходит этот цикл.
+        return (result, continued);
     }
 }

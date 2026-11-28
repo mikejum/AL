@@ -1,6 +1,4 @@
-﻿using System;
-using System.Linq;
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -17,7 +15,17 @@ namespace AL.Views;
 /// </summary>
 public partial class BalanceReportSetupView : UserControl
 {
-    public BalanceReportSetupView() => InitializeComponent();
+    public BalanceReportSetupView()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, e) =>
+        {
+            if (e.OldValue is BalanceReportSetupViewModel old) old.SaveNameFocusRequested -= FocusSaveName;
+            if (e.NewValue is BalanceReportSetupViewModel current) current.SaveNameFocusRequested += FocusSaveName;
+        };
+    }
+
+    private void FocusSaveName() => ReportNameFocus.Request(SaveReportName);
 
     private BalanceReportSetupViewModel? Vm => DataContext as BalanceReportSetupViewModel;
 

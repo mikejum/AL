@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -20,16 +17,20 @@ namespace AL.ViewModels;
 /// при правке последней неотредактированной — сброс и пропорциональное распределение.
 /// Количество и Сумма — независимые у каждой части (Количество — целое ≥ 1; Сумма — ≥ 0);
 /// у части с названием исходного объекта они не больше, чем у исходного. Ошибочный ввод
-/// (отрицательное, больше допустимого, нечисло) откатывается к прежнему значению.
+/// (отрицательное, больше допустимого, нечисло) остаётся в поле для исправления.
 /// </summary>
 public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTimeAware
 {
+    private readonly OperationInputFeedback _inputFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
     public const string FComment = "Комментарий";
 
-    private enum NumField { Qty, Mass, Sum }
+    // ПОКАЗАТЕЛИ ЧАСТЕЙ — ПО ПЕРЕЧНЮ ИЗМЕРИТЕЛЕЙ (этап 3 «новых измерителей», 27.09.2026): прежний
+    // переключатель NumField (количество/масса/номинал) заменён самим измерителем (Measure).
+    // Объём, длина и площадь ведут себя как масса: делятся с сохранением суммы долей, при
+    // «Разделить» идут пропорционально количеству.
 
     private readonly IReferenceRepository _repo;
 
@@ -70,7 +71,22 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
 
     private SplitSource _source = null!;
-    private bool _hasQty, _hasMass, _hasSum;
+
+    /// <summary>Есть ли у исходного объекта показатель измерителя (не ноль) — по коду измерителя.</summary>
+    private readonly bool[] _has = new bool[Measures.Count];
+
+    private bool HasQty => Has(Measures.Qty);
+    private bool HasSum => Has(Measures.Sum);
+
+    /// <summary>Есть ли у исходного хоть один сохраняющий показатель (масса, объём, длина, площадь).</summary>
+    private bool AnyConserved => Measures.Conserved.Any(Has);
+
+    /// <summary>
+    /// ОПРЕДЕЛЯЮЩИЙ СОХРАНЯЮЩИЙ ИЗМЕРИТЕЛЬ исходного — первый заполненный из масса, объём, длина,
+    /// площадь (у весового — масса). Null — такого нет (штучный либо денежный объект).
+    /// </summary>
+    private Measure? MainConserved => Measures.Conserved.FirstOrDefault(Has);
+
     private bool _adjusting;
 
     /// <summary>
@@ -80,9 +96,17 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// </summary>
     private readonly bool _byCount;
 
-    private readonly HashSet<SplitPartRowViewModel> _fixedQty = new();
-    private readonly HashSet<SplitPartRowViewModel> _fixedMass = new();
-    private readonly HashSet<SplitPartRowViewModel> _fixedSum = new();
+    /// <summary>Части с «зафиксированной» правкой — по одному набору на измеритель (по коду).</summary>
+    private readonly HashSet<SplitPartRowViewModel>[] _fixed =
+        Measures.All.Select(_ => new HashSet<SplitPartRowViewModel>()).ToArray();
+
+    private void ClearFixed()
+    {
+        foreach (var set in _fixed)
+        {
+            set.Clear();
+        }
+    }
 
     public SplitOperationViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell, int sourceId, bool byCount = false)
@@ -110,7 +134,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// <summary>Пользовательские столбцы справочника объектов — для столбцов свойств у частей.</summary>
     public IReadOnlyList<string> CatalogPropertyColumns => _catalog.PropertyColumns();
 
-    public string HeaderText => "2. " + (_byCount
+    public string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : "2. " + (_byCount
         ? "Разделить объект по количеству"
         : "Разрезать объект на части");
 
@@ -118,7 +142,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// НАДПИСЬ КНОПКИ — ПО ОПЕРАЦИИ, А НЕ ПО ОКНУ (замечено пользователем). Окно одно на две
     /// операции, и постоянное «Разрезать» обещало в «Разделить по количеству» не то действие.
     /// </summary>
-    public string CommitText => _byCount ? "Разделить" : "Разрезать";
+    public string CommitText => CorrectionOperationId.HasValue ? "Исправить" : _byCount ? "Разделить" : "Разрезать";
 
     /// <summary>
     /// ГЛАВА ПОМОЩИ — ПО ОПЕРАЦИИ, А НЕ ПО ОКНУ. Окно одно на две операции, и тема прежде
@@ -140,8 +164,9 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// исключается и НЕ перераспределяется — поэтому сумма масс оставшихся весовых частей
     /// оказывается меньше массы исходного объекта. Только для элементарного весового
     /// источника в обычном «Разрезать» (не в «Разделить по количеству»).
+    /// Объёмный, протяжённый, плоский источник — так же, как весовой (этап 3, 27.09.2026).
     /// </summary>
-    private bool AllowPieceParts => IsElementary && _hasMass && !_hasQty && !_byCount;
+    private bool AllowPieceParts => IsElementary && AnyConserved && !HasQty && !_byCount;
 
     /// <summary>
     /// РАЗРЕЗАНИЕ СОСТАВНОГО ОБЪЕКТА: часть можно сделать ВЕСОВОЙ (просьба 10.09.2026).
@@ -178,6 +203,13 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
     /// <summary>Ярлык «Стало»: части объекта.</summary>
     public ObservableCollection<SplitPartRowViewModel> Parts { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures); части подключены.</summary>
+    // В новом интерфейсе величин строки не подключаются: форма части показывает «Число» и «Единицу измерения», а не поля
+    // измерителей (05.10.2026).
+    public ShownMeasures Shown => _shown ??= UnitInput ? new ShownMeasures() : new ShownMeasures().Track(Parts);
+
+    private ShownMeasures? _shown;
 
     /// <summary>
     /// Ярлык «Стало»: свойства фаз и операции (правятся).
@@ -229,12 +261,17 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         LastPartCommand.NotifyCanExecuteChanged();
     }
 
-    [RelayCommand(CanExecute = nameof(CanGoBackPart))] private void FirstPart() => MovePart(0);
-    [RelayCommand(CanExecute = nameof(CanGoBackPart))] private void PrevPart() => MovePart(_partIndex - 1);
-    [RelayCommand(CanExecute = nameof(CanGoForwardPart))] private void NextPart() => MovePart(_partIndex + 1);
-    [RelayCommand(CanExecute = nameof(CanGoForwardPart))] private void LastPart() => MovePart(Parts.Count - 1);
+    [RelayCommand(CanExecute = nameof(CanGoBackPart))] private void FirstPart() => MovePart(0, preserveFocus: true);
+    [RelayCommand(CanExecute = nameof(CanGoBackPart))] private void PrevPart() => MovePart(_partIndex - 1, preserveFocus: true);
+    [RelayCommand(CanExecute = nameof(CanGoForwardPart))] private void NextPart() => MovePart(_partIndex + 1, preserveFocus: true);
+    [RelayCommand(CanExecute = nameof(CanGoForwardPart))] private void LastPart() => MovePart(Parts.Count - 1, preserveFocus: true);
 
-    private void MovePart(int index)
+    /// <summary>Форма запоминает активное поле перед перелистыванием частей.</summary>
+    public event Action? PartCurrentChanging;
+
+    internal void RefreshRestoredRows() => MovePart(_partIndex);
+
+    private void MovePart(int index, bool preserveFocus = false)
     {
         if (Parts.Count == 0)
         {
@@ -244,8 +281,15 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             return;
         }
 
-        _partIndex = Math.Clamp(index, 0, Parts.Count - 1);
-        PartCurrent = Parts[_partIndex];
+        var nextIndex = Math.Clamp(index, 0, Parts.Count - 1);
+        var next = Parts[nextIndex];
+        if (preserveFocus && !ReferenceEquals(PartCurrent, next))
+        {
+            PartCurrentChanging?.Invoke();
+        }
+
+        _partIndex = nextIndex;
+        PartCurrent = next;
         OnPropertyChanged(nameof(PartPosition));
         NotifyNavPart();
     }
@@ -257,10 +301,11 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         {
             src = _repo.GetSplitSource(_sourceId);
             _latestArrival = _repo.GetLatestArrival(new[] { _sourceId });
+            _catalog.UseSourcePlaces(new[] { _sourceId });   // умолчание места частей – место исходного (11.10.2026)
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось считать информацию об объекте.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось считать информацию об объекте. {ex.Message}");
             return false;
         }
 
@@ -270,7 +315,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             return false;
         }
 
-        if (!src.Available)
+        if (!src.Available && CorrectionOperationId is null)
         {
             _dialog.ShowMessage("Объект выбыл: операция с ним невозможна.");
             return false;
@@ -283,14 +328,17 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // составного источника репозиторий проставит Составной=нет, Сложный=нет: разрезание
         // структуру теряет, и составного объекта после него в базе не остаётся.
 
-        _hasQty = (src.Quantity ?? 0) != 0;
-        _hasMass = src.Mass is not null && src.Mass.Value != 0d;
-        _hasSum = src.Sum is not null && src.Sum.Value != 0m;
+        // Показатели исходного — по всем измерителям (прежде тройка признаков).
+        foreach (var m in Measures.All)
+        {
+            _has[m.Code] = src.Amounts.Value(m) != 0m;
+        }
 
         BuildBeforeFields();
         BuildCharacteristics();
 
         BuildElementaryParts();
+        _partsIsFormMode = Parts.Count == 1 || UserSettings.Current.GetFormMode(ViewModeKey, fallback: false);
 
         MovePart(0);
         return true;
@@ -305,9 +353,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         BeforeFields.Add(new FieldEntry
         {
             Name = "Фт", IconKind = "ObjectType", IsReadOnly = true,
+            // Измеритель — первый ненулевой показатель по перечню (тот же порядок, что прежде).
             IconValue = ObjectNumericRule.IsCurrencyName(CurrencyNames, _source.Name)
-                ? 2
-                : ((_source.Quantity ?? 0) != 0 ? 0 : ((_source.Mass ?? 0d) != 0d ? 1 : ((_source.Sum ?? 0m) != 0m ? 2 : 0)))
+                ? Measures.Sum.Code
+                : (_source.Amounts.FirstNonZero()?.Code ?? Measures.Qty.Code)
         });
         BeforeFields.Add(new FieldEntry { Name = "Сч", IconKind = "Composite", IconValue = _source.Composite, IsReadOnly = true });
         BeforeFields.Add(new FieldEntry { Name = "Вщ", IconKind = "Complex", IconValue = _source.Complex, IsReadOnly = true });
@@ -330,11 +379,11 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
 
         // СЛУЖЕБНЫЕ ПОЛЯ СПРАВОЧНИКА В ОПЕРАЦИЯХ НЕ ПОКАЗЫВАЮТСЯ — ни «Цена», ни коэффициенты
-        // перевода «К→М»/«М→К» (см. PriceCatalog). Задают и правят их только в самом
+        // перевода «К↔М» и прочие (см. PriceCatalog). Задают и правят их только в самом
         // справочнике объектов; операция ими не распоряжается.
         foreach (var kv in _source.CatalogFields)
         {
-            if (AL.Data.PriceCatalog.IsService(kv.Key))
+            if (AL.Data.PriceCatalog.IsHiddenInOperations(kv.Key))
             {
                 continue;
             }
@@ -342,28 +391,56 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             BeforeFields.Add(new FieldEntry { Name = kv.Key, Value = kv.Value, IsReadOnly = true });
         }
 
-        BeforeFields.Add(new FieldEntry { Name = "Количество", Value = FmtInt(_source.Quantity), IsReadOnly = true });
-        BeforeFields.Add(new FieldEntry { Name = "Масса", Value = FmtDouble(_source.Mass), IsReadOnly = true });
-        BeforeFields.Add(new FieldEntry { Name = "Номинал", Value = FmtMoney(_source.Sum), IsReadOnly = true });
+        // МЕСТО ХРАНЕНИЯ ИСХОДНОГО – после «Названия», как в прочих окнах (решение пользователя, 21.10.2026; прежде в «Было» его не было).
+        if (_catalog.SourcePlaceField(_sourceId) is { } place)
+        {
+            var at = BeforeFields.ToList().FindIndex(f => f.Name == "Название");
+            BeforeFields.Insert(at < 0 ? BeforeFields.Count : at + 1, place);
+        }
+
+        BeforeFields.Add(ObjectCounterpartyField.Read(_repo, _sourceId));
+
+        // Числовые показатели — по перечню измерителей: количество, масса, номинал, объём, длина, площадь.
+        // О, Д, П – по правилу показа: включены либо есть у исходного (MeasureDisplay).
+        Shown.Update(new[] { _source.Amounts });
+        if (UnitInput)
+        {
+            AddBeforeUnitFields(); // «Число» и «Ед.» (05.10.2026)
+        }
+        else
+        {
+            foreach (var m in Shown.All)
+            {
+                BeforeFields.Add(new FieldEntry { Name = m.Field, Value = Fmt(m, _source.Amounts[m]), IsReadOnly = true });
+            }
+        }
 
         // РАБОЧЕЕ ВРЕМЯ ИСХОДНОГО — только просмотр и только при включённом показе. Без него
         // непонятно, откуда берутся доли, показанные у частей на стороне «Стало». Строка
         // готова всегда: показ переключают и посреди операции (см. RefreshWorkTime).
-        _beforeWorkField = new FieldEntry
+        // ПВ И ОВ ВМЕСТО ТРУДА (решение пользователя, 16.10.2026: Труд – расчётный).
+        _sourceLabor = _repo.GetLabors(new[] { _source.ObjectId }).GetValueOrDefault(_source.ObjectId, AL.Data.Labor.Of(_source.WorkTime ?? 0d));
+        _beforeLaborFields = new[]
         {
-            Name = AL.Data.WorkTimeRule.Column,
-            Value = AL.Data.WorkTimeRule.EditText(_source.WorkTime),
-            IsReadOnly = true
+            new FieldEntry { Name = AL.Data.Labor.ConsumedShort, Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Consumed), IsReadOnly = true },
+            new FieldEntry { Name = AL.Data.Labor.SpentShort, Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Spent), IsReadOnly = true },
         };
 
         if (AL.Services.UserSettings.Current.ShowWorkTime)
         {
-            BeforeFields.Add(_beforeWorkField);
+            foreach (var f in _beforeLaborFields)
+            {
+                BeforeFields.Add(f);
+            }
         }
     }
 
-    /// <summary>Строка «Рв» стороны «Было» — держим отдельно, её показ переключается.</summary>
-    private FieldEntry? _beforeWorkField;
+
+    /// <summary>Строки «Пв» и «Ов» стороны «Было» — держим отдельно, их показ переключается.</summary>
+    private FieldEntry[]? _beforeLaborFields;
+
+    /// <summary>Накопители Труда исходного (Пв, Ов).</summary>
+    private AL.Data.Labor _sourceLabor;
 
     /// <summary>
     /// РАСПРЕДЕЛИТЬ ТРУД ИСХОДНОГО ОБЪЕКТА ПО ЧАСТЯМ — то же, что сделает запись в базу
@@ -386,9 +463,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
         // ШТУЧНОСТЬ ИСХОДНОГО — по тому же предикату, что в хранилище: масса сравнивается в
         // хранимых долях, иначе объект с массой мельче 0,0001 сошёл бы за штучный.
-        var srcIsPiece = (_source.Quantity ?? 0) != 0
-                         && MassUnits(_source.Mass) == 0L
-                         && (_source.Sum ?? 0m) == 0m;
+        // Штучный — количество есть, а прочих показателей нет ни в одной хранимой доле (по всем
+        // измерителям, как в SplitObjectElementary).
+        var srcIsPiece = HasQty
+                         && Measures.All.All(m => m.IsPiece || m.Units(_source.Amounts[m]) == 0L);
 
         var weights = new double[Parts.Count];
         for (var i = 0; i < Parts.Count; i++)
@@ -398,16 +476,18 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                 ? ParseNum(row.QtyField.Value)
                 : srcIsPiece
                     ? 1d
-                    : ParseNum(row.MassField.Value) + ParseNum(row.SumField.Value);
+                    // Вес — все показатели части, кроме количества (прежде масса + номинал).
+                    : Measures.All.Where(m => !m.IsPiece).Sum(m => ParseNum(row.FieldOf(m).Value));
         }
 
         // ВМЕСТЕ С ТРУДОМ, ВЛОЖЕННЫМ В ЭТОЙ ОПЕРАЦИИ (строка «Работа выполнена»): запись в базу
         // считает именно так (см. SplitObjectElementary), и окно обязано показывать то же —
         // иначе обещанные доли не сошлись бы с записанными.
-        var shares = AL.Data.WorkTimeRule.Split((_source.WorkTime ?? 0d) + Labour.Current, weights);
+        // Пв и Ов делятся каждое (Labor.Split), работа этой операции – в Пв.
+        var shares = AL.Data.Labor.Split(_sourceLabor + Labour.Current, weights);
         for (var i = 0; i < Parts.Count; i++)
         {
-            Parts[i].WorkField.Value = AL.Data.WorkTimeRule.EditText(shares[i]);
+            Parts[i].ShowLabor(shares[i]);
         }
     }
 
@@ -421,11 +501,15 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // и только потом свойства фаз.
         var now = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now , IsReadOnly = true }));
-        Fields.Add(new FieldEntry
+        var opTimeField = new FieldEntry
         {
-            Name = FOpTime, IsDate = true,
+            Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _sourcePlanned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _latestArrival, DateFormat, _sourcePlanned)
-        });
+        };
+        OperationTimeRule.RejectPlannedOnChange(opTimeField,
+            () => Fields.First(f => f.Name == FRegTime).DateValue ?? AppClock.Now,
+            () => !_sourcePlanned, _dialog, DateFormat);
+        Fields.Add(opTimeField);
         // УМОЛЧАНИЯ — СВОЕЙ СТРОКИ (тест пользователя № 28, 14.09.2026): у «Разделить» (4) они свои.
         // Прежде окно брало строку «Разрезать» (3) при любом режиме, и строки 4 не работали.
         var defaultsOp = _byCount ? 4 : 3;
@@ -448,7 +532,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это не характеристика, а число
         // самой операции. Сбор значений (Collect) идёт по группе и номеру справочного поля,
         // которых у него нет, — значит, в свойства фаз и операции оно не попадёт.
-        Labour.AddTo(Fields);
+        Labour.AddTo(Fields, defaultsOp);
         Labour.Changed -= RefreshPartWork;
         Labour.Changed += RefreshPartWork;
     }
@@ -470,6 +554,31 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
     }
 
+    /// <summary>Название новой части «Разделить»: «[Название] 2», «[Название] 3»…</summary>
+    private string DividedName()
+    {
+        var baseName = _source.Name.Trim();
+        for (var n = 2; n < 1000; n++)
+        {
+            var candidate = $"{baseName} {n}";
+            if (Parts.Any(p => string.Equals(p.Name.Trim(), candidate, StringComparison.CurrentCultureIgnoreCase)))
+            {
+                continue;
+            }
+
+            if (!AL.Services.DefaultObjectName.Occupied(_repo, candidate, format: null,
+                    structure: _source.Composite ? 2 : 1, matter: _source.Composite || _source.Complex ? 2 : 1))
+            {
+                return candidate;
+            }
+        }
+
+        return baseName + " 2";
+    }
+
+    /// <summary>Названия частей, предложенные окном: коэффициент пары с ними не пишется (решение пользователя, 22.10.2026).</summary>
+    private readonly HashSet<string> _autoNames = new(StringComparer.CurrentCultureIgnoreCase);
+
     private SplitPartRowViewModel AddPartRow()
     {
         // «Количество» части при разделении — всегда есть, минимум 1 (по числу частей),
@@ -482,17 +591,33 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // новые части зовутся «Новое название» (пользователь переименует), а ПОСЛЕДНЯЯ часть – сам
         // исходный объект под своим названием с запертым количеством (она и есть «плавающий»
         // остаток, см. RecomputeCountEqual); исходное название ставит BuildElementaryParts.
+        // «РАЗДЕЛИТЬ»: НОВАЯ ЧАСТЬ – «[Название] 2», следующая – «… 3» (решение пользователя, 09.10.2026; прежде «Новое название»):
+        // номер – первый, не занятый другой частью окна и эталоном с другими свойствами.
         var partName = _byCount
-            ? AL.Services.Lang.T("Новое название")
+            ? DividedName()
             : AL.Services.DefaultObjectName.Free(_repo,
                 AL.Services.DefaultObjectName.Part(_source.Name, Parts.Count + 1),
                 format: null, structure: 1, matter: _source.Composite || _source.Complex ? 2 : 1);
+        _autoNames.Add(partName.Trim());   // коэффициент пары пишется только при пользовательском названии части (22.10.2026)
         // Количество части нужно только ШТУЧНОМУ источнику. У весового/денежного количества нет
         // (доли считаются по массе/номиналу), поэтому единицу не показываем — иначе часть выглядела
         // бы штучной («ненужные единицы»).
         // Весовой источник: «Количество» тоже редактируемо — часть можно сделать штучной.
-        var row = new SplitPartRowViewModel(partName, editable: true,
-            hasQty: _hasQty || AllowPieceParts, _hasMass || AllowMassParts, _hasSum, withFlags: true,
+        // Сохраняющие показатели (масса, объём, длина, площадь) правятся, когда они есть у
+        // источника либо часть составного можно ими наделить (AllowMassParts); номинал — у денежного.
+        var editableMeasures = new List<Measure>();
+        if (HasQty || AllowPieceParts)
+        {
+            editableMeasures.Add(Measures.Qty);
+        }
+
+        editableMeasures.AddRange(Measures.Conserved.Where(m => Has(m) || AllowMassParts));
+        if (HasSum)
+        {
+            editableMeasures.Add(Measures.Sum);
+        }
+
+        var row = new SplitPartRowViewModel(partName, editable: true, editableMeasures, withFlags: true,
             nameSuggestions: _repo.GetObjectCatalogNames(),
             // «Рв» у части — ТОЛЬКО ПРОСМОТР: его не задают, а получают делением труда
             // исходного объекта. Строка формы заводится лишь при включённом показе, иначе
@@ -508,12 +633,12 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         row.PlannedStatus = ComplectRow.PlannedCode(_source.Planned, _source.Obligation, _source.Deadline ?? DateTime.MaxValue);
         // «Рз» — резервирование (решение пользователя, 12.09.2026).
         row.Reserved = SourceReserved;
-        if (_hasQty)
+        if (HasQty)
         {
             // ЧЕРЕЗ SetVal, а не литералом: так поле и буфер отката (LastQty) заполняются
             // одним и тем же путём. Обработчики правки ещё не подключены, пересчёта эта
             // запись не вызывает.
-            SetVal(row, NumField.Qty, 1);
+            SetVal(row, Measures.Qty, 1);
         }
         // Свойства порождаемой части: у нового имени редактируемы (уйдут в справочник при
         // записи), у совпавшего с существующим — read-only из справочника. При смене
@@ -531,9 +656,17 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                 _catalog.AdjustCore(row.NameField.Value, row.CatalogProps);
             }
         };
-        row.QtyField.PropertyChanged += (s, e) => OnFieldChanged(row, NumField.Qty, e);
-        row.MassField.PropertyChanged += (s, e) => OnFieldChanged(row, NumField.Mass, e);
-        row.SumField.PropertyChanged += (s, e) => OnFieldChanged(row, NumField.Sum, e);
+        foreach (var m in Measures.All)
+        {
+            var measure = m;
+            row.FieldOf(measure).PropertyChanged += (s, e) => OnFieldChanged(row, measure, e);
+        }
+
+        if (UnitInput)
+        {
+            AttachPartUnit(row); // «Число» и «Единица измерения» (05.10.2026)
+        }
+
         Parts.Add(row);
         return row;
     }
@@ -546,12 +679,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // части досталось бы 0.
         if (_byCount)
         {
-            var totalQty = (int)Total(NumField.Qty);
+            var totalQty = (int)Total(Measures.Qty);
             if (Parts.Count >= totalQty)
             {
-                _dialog.ShowMessage(
-                    $"Частей не может быть больше количества объекта ({totalQty}): " +
-                    "каждой части нужна хотя бы одна единица.");
+                _dialog.ShowMessage(NumericField.ExceedsOriginalMessage);
                 return;
             }
 
@@ -602,11 +733,9 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// </summary>
     private void RecomputeCountEqual()
     {
-        _fixedQty.Clear();
-        _fixedMass.Clear();
-        _fixedSum.Clear();
+        ClearFixed();
 
-        var total = (int)Total(NumField.Qty);
+        var total = (int)Total(Measures.Qty);
         var n = Parts.Count;
         if (n == 0)
         {
@@ -620,11 +749,11 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             var used = 0;
             for (var i = 0; i < n - 1; i++)
             {
-                SetVal(Parts[i], NumField.Qty, baseVal);
+                SetVal(Parts[i], Measures.Qty, baseVal);
                 used += baseVal;
             }
 
-            SetVal(Parts[n - 1], NumField.Qty, total - used);
+            SetVal(Parts[n - 1], Measures.Qty, total - used);
 
             ApplyCountReadOnly();
             RecomputeMassSumByCount();
@@ -638,16 +767,18 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         RefreshPartWork();
     }
 
-    /// <summary>Количество правится у всех частей, кроме последней («плавающей»); масса и
-    /// сумма — только чтение всегда.</summary>
+    /// <summary>Количество правится у всех частей, кроме последней («плавающей»); масса,
+    /// сумма и прочие показатели — только чтение всегда.</summary>
     private void ApplyCountReadOnly()
     {
         for (var i = 0; i < Parts.Count; i++)
         {
             var isLast = i == Parts.Count - 1;
             Parts[i].QtyField.IsReadOnly = isLast;
-            Parts[i].MassField.IsReadOnly = true;
-            Parts[i].SumField.IsReadOnly = true;
+            foreach (var m in Measures.All.Where(m => !m.IsPiece))
+            {
+                Parts[i].FieldOf(m).IsReadOnly = true;
+            }
         }
     }
 
@@ -661,13 +792,13 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             return; // последняя — только чтение
         }
 
-        var total = (int)Total(NumField.Qty);
+        var total = (int)Total(Measures.Qty);
 
-        var parsed = ParseNumOrNull(GetVal(row, NumField.Qty));
+        var parsed = ParseNumOrNull(GetVal(row, Measures.Qty));
         if (!parsed.HasValue || parsed.Value < 1 || parsed.Value != System.Math.Floor(parsed.Value))
         {
-            RevertField(row, NumField.Qty,
-                "«Количество» части – целое число не меньше 1. Значение возвращено к прежнему.");
+            ReportInvalidField(row, Measures.Qty,
+                NumericField.PositiveIntegerMessage);
             return;
         }
 
@@ -682,20 +813,20 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                 continue;
             }
 
-            sumOthers += ReferenceEquals(p, row) ? v : (int)System.Math.Round(ParseNum(GetVal(p, NumField.Qty)));
+            sumOthers += ReferenceEquals(p, row) ? v : (int)System.Math.Round(ParseNum(GetVal(p, Measures.Qty)));
         }
 
         var lastQty = total - sumOthers;
         if (lastQty < 1)
         {
-            RevertField(row, NumField.Qty,
+            ReportInvalidField(row, Measures.Qty,
                 // БЕЗ «НЕ ХВАТАЕТ НА ПОСЛЕДНЮЮ ЧАСТЬ» (решение пользователя): там как раз
                 // ИЗБЫТОК — на остальные части расписано больше, чем есть у исходного объекта.
                 // ЧЕРЕЗ Lang.F: числа подставляются в переведённый шаблон, иначе сообщение с
                 // числами в словаре не найти вовсе (оно у каждого набора чисел своё).
                 AL.Services.Lang.F(
                     "Всего {0}, а на остальные части уже приходится {1}. Уменьшите количество "
-                        + "или уберите часть. Значение возвращено к прежнему.",
+                        + "или уберите часть.",
                     total, sumOthers));
             return;
         }
@@ -703,8 +834,8 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         _adjusting = true;
         try
         {
-            SetVal(row, NumField.Qty, v);
-            SetVal(last, NumField.Qty, lastQty);
+            SetVal(row, Measures.Qty, v);
+            SetVal(last, Measures.Qty, lastQty);
             RecomputeMassSumByCount();
         }
         finally
@@ -713,51 +844,35 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
     }
 
-    /// <summary>Масса и сумма каждой части — пропорционально её количеству; последней
-    /// части — остаток (чтобы доли точно сложились в исходные массу и сумму).</summary>
+    /// <summary>Масса, сумма и прочие сопутствующие показатели каждой части — пропорционально
+    /// её количеству; последней части — остаток (чтобы доли точно сложились в исходные величины).
+    /// По всем измерителям, кроме количества (этап 3, 27.09.2026): объём, длина, площадь — как масса.</summary>
     private void RecomputeMassSumByCount()
     {
-        var total = Total(NumField.Qty);
+        var total = Total(Measures.Qty);
         if (total <= 0)
         {
             return;
         }
 
         var n = Parts.Count;
-        var srcMass = Total(NumField.Mass);
-        var srcSum = Total(NumField.Sum);
-        double massUsed = 0, sumUsed = 0;
-
-        for (var i = 0; i < n; i++)
+        foreach (var m in Measures.All.Where(m => !m.IsPiece && Has(m)))
         {
-            var q = (int)System.Math.Round(ParseNum(GetVal(Parts[i], NumField.Qty)));
-
-            if (i < n - 1)
+            var src = Total(m);
+            var used = 0d;
+            for (var i = 0; i < n; i++)
             {
-                if (_hasMass)
+                var q = (int)System.Math.Round(ParseNum(GetVal(Parts[i], Measures.Qty)));
+                if (i < n - 1)
                 {
-                    var m = System.Math.Round(srcMass * q / total, 4, MidpointRounding.AwayFromZero);
-                    SetVal(Parts[i], NumField.Mass, m);
-                    massUsed += m;
+                    // Доля — с точностью хранения измерителя (масса 4 знака, номинал 2).
+                    var v = System.Math.Round(src * q / total, m.Decimals, MidpointRounding.AwayFromZero);
+                    SetVal(Parts[i], m, v);
+                    used += v;
                 }
-
-                if (_hasSum)
+                else
                 {
-                    var s = System.Math.Round(srcSum * q / total, 2, MidpointRounding.AwayFromZero);
-                    SetVal(Parts[i], NumField.Sum, s);
-                    sumUsed += s;
-                }
-            }
-            else
-            {
-                if (_hasMass)
-                {
-                    SetVal(Parts[i], NumField.Mass, srcMass - massUsed);
-                }
-
-                if (_hasSum)
-                {
-                    SetVal(Parts[i], NumField.Sum, srcSum - sumUsed);
+                    SetVal(Parts[i], m, src - used);
                 }
             }
         }
@@ -765,18 +880,17 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
     // ==================== Пересчёт числовых полей ====================
 
-    private void OnFieldChanged(SplitPartRowViewModel row, NumField f, PropertyChangedEventArgs e)
+    private void OnFieldChanged(SplitPartRowViewModel row, Measure f, PropertyChangedEventArgs e)
     {
         // «Количество» у весового источника редактируемо (часть становится штучной), хотя
         // у самого источника количества нет — поэтому обычной проверки Has(Qty) недостаточно.
-        var editable = f switch
-        {
-            NumField.Qty => Has(NumField.Qty) || AllowPieceParts,
-            // Масса части составного объекта правится, даже когда у самого объекта её нет
-            // (см. AllowMassParts): часть можно сделать весовой.
-            NumField.Mass => Has(NumField.Mass) || AllowMassParts,
-            _ => Has(f)
-        };
+        // Масса (объём, длина, площадь) части составного объекта правится, даже когда у самого
+        // объекта её нет (см. AllowMassParts): часть можно сделать весовой.
+        var editable = f.IsPiece
+            ? Has(Measures.Qty) || AllowPieceParts
+            : f.IsMoney
+                ? Has(f)
+                : Has(f) || AllowMassParts;
         if (_adjusting || e.PropertyName != nameof(FieldEntry.Value) || !editable)
         {
             return;
@@ -795,6 +909,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         try
         {
             HandleEdit(row, f);
+            RecomputeConcomitant(); // новый интерфейс: сопутствующие – по «Числу»
 
             // Числа части изменились — вместе с ними меняется и доля труда.
             RefreshPartWork();
@@ -811,15 +926,15 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
     }
 
-    private void HandleEdit(SplitPartRowViewModel row, NumField f)
+    private void HandleEdit(SplitPartRowViewModel row, Measure f)
     {
         // ТЕКСТ В ЧИСЛОВОМ ПОЛЕ — НЕДОПУСТИМЫЙ ФОРМАТ, одним сообщением во всех ветвях (тест
         // пользователя № 16, 14.09.2026): прежде ветви отвечали по-своему («целое число не меньше
         // 1», «нужно ввести число») либо молча читали текст нулём.
-        var text = Field(row, f).Value;
+        var text = row.FieldOf(f).Value;
         if (!string.IsNullOrWhiteSpace(text) && ParseNumOrNull(text) is null)
         {
-            RevertField(row, f, ObjectNumericRule.FormatMessage(Field(row, f).Name));
+            ReportInvalidField(row, f, ObjectNumericRule.FormatMessage(row.FieldOf(f).Name));
             return;
         }
 
@@ -827,7 +942,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // считаются пропорционально количеству. Количество делится (сумма = исходному).
         if (_byCount)
         {
-            if (f == NumField.Qty)
+            if (f == Measures.Qty)
             {
                 HandleCountEdit(row);
             }
@@ -837,7 +952,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
         // Весовой источник: правка «Количества» части превращает её в штучную (Масса=0,
         // масса не перераспределяется). Пустое/0 — часть снова весовая.
-        if (f == NumField.Qty && AllowPieceParts)
+        if (f == Measures.Qty && AllowPieceParts)
         {
             HandlePieceToggle(row);
             return;
@@ -846,38 +961,55 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // «Количество» — независимое (целое ≥ 1). Делимая мера (сумма долей строго равна
         // мере исходного объекта): МАССА у весового объекта и НОМИНАЛ у денежного. Номинал у
         // неденежного объекта (legacy, где есть и масса, и сумма) остаётся независимым.
-        if (f == NumField.Qty)
+        if (f == Measures.Qty)
         {
-            HandleIndependent(row, NumField.Qty, integer: true, min: 1);
+            HandleIndependent(row, Measures.Qty, integer: true, min: 1);
             return;
         }
 
-        if (f == NumField.Sum && !(_hasSum && !_hasMass))
+        if (f == Measures.Sum && !(HasSum && !AnyConserved))
         {
-            HandleIndependent(row, NumField.Sum, integer: false, min: 0.01);
+            HandleIndependent(row, Measures.Sum, integer: false, min: 0.01);
             return;
         }
 
         // Весовой источник со штучными частями: доля штучных «ушла» в штуки и не
         // перераспределяется, поэтому масса частей больше не делится автоматически —
         // каждая масса независима и ограничена доступным остатком массы исходного.
-        if (f == NumField.Mass && AllowPieceParts && AnyPiecePart())
+        // Объём, длина, площадь — так же (этап 3, 27.09.2026).
+        if (!f.IsMoney && AllowPieceParts && AnyPiecePart())
         {
-            HandleMassIndependent(row);
+            HandleMassIndependent(row, f);
             return;
         }
 
         // Составной источник: масса части ЗАДАЁТСЯ, а не делится (см. AllowMassParts). Своей
         // массы у составного объекта обычно нет, и делить нечего; есть — она и ограничивает.
-        if (f == NumField.Mass && AllowMassParts)
+        if (!f.IsMoney && AllowMassParts)
         {
-            HandleMassIndependent(row);
+            HandleMassIndependent(row, f);
             return;
         }
 
-        // Масса (весовой) или номинал (денежный) — делятся с сохранением суммы долей.
+        // Масса (весовой), объём, длина, площадь или номинал (денежный) — делятся с сохранением
+        // суммы долей.
         HandleDivide(row, f);
     }
+
+    /// <summary>
+    /// СЛОВА ИЗМЕРИТЕЛЯ ДЛЯ СООБЩЕНИЙ: подпись в кавычках, «отрицательной/отрицательным»,
+    /// родительный падеж («массы»), винительный («массу»). У перечня измерителей падежей нет —
+    /// склоняются здесь; у прежних трёх слова те же, что и раньше.
+    /// </summary>
+    private static (string Label, string Neg, string Gen, string Acc) Words(Measure m) => m.Code switch
+    {
+        0 => ("«Количество»", "отрицательным", "количества", "количество"),
+        1 => ("«Масса»", "отрицательной", "массы", "массу"),
+        2 => ("«Номинал»", "отрицательным", "номинала", "номинал"),
+        3 => ("«Объём»", "отрицательным", "объёма", "объём"),
+        4 => ("«Длина»", "отрицательной", "длины", "длину"),
+        _ => ("«Площадь»", "отрицательной", "площади", "площадь"),
+    };
 
     /// <summary>
     /// Правка ДЕЛИМОЙ меры части: масса у весового объекта, номинал у денежного. Сумма долей
@@ -885,12 +1017,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// сумму»). Отредактированные части «фиксируются», остаток раскладывается по остальным.
     /// Раньше алгоритм работал только для массы; номинал денежного теперь делится так же.
     /// </summary>
-    private void HandleDivide(SplitPartRowViewModel row, NumField f)
+    private void HandleDivide(SplitPartRowViewModel row, Measure f)
     {
-        var label = f == NumField.Sum ? "«Номинал»" : "«Масса»";
-        var neg = f == NumField.Sum ? "отрицательным" : "отрицательной";
-        var noun = f == NumField.Sum ? "номинала" : "массы";
-        var digits = f == NumField.Sum ? 2 : 4;
+        var (label, neg, noun, _) = Words(f);
+        var digits = f.Decimals;
 
         var fixedSet = FixedSet(f);
         var nonFixed = Parts.Where(p => !fixedSet.Contains(p)).ToList();
@@ -898,27 +1028,26 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
         var total = Total(f);
         var otherFixedSum = Parts.Where(p => !ReferenceEquals(p, row) && fixedSet.Contains(p))
-            .Sum(p => ParseNum(GetLast(p, f)));
+            .Sum(p => ParseNum(p.LastOf(f)));
         var maxAllowed = soleNonFixed ? total : Math.Max(0, total - otherFixedSum);
 
         var parsed = ParseNumOrNull(GetVal(row, f));
         if (!parsed.HasValue)
         {
-            RevertField(row, f, $"{label}: нужно ввести число. Значение возвращено к прежнему.");
+            ReportInvalidField(row, f, NumericField.InvalidFormatMessage);
             return;
         }
 
         if (parsed.Value < 0)
         {
-            RevertField(row, f, $"{label} не может быть {neg}. Значение возвращено к прежнему.");
+            ReportInvalidField(row, f, $"{label} не может быть {neg}.");
             return;
         }
 
         if (parsed.Value > maxAllowed + 1e-6)
         {
-            var capText = Shown(maxAllowed, digits);
-            RevertField(row, f,
-                $"{label} части не может превышать доступный остаток {noun} исходного объекта ({capText}). Значение возвращено к прежнему.");
+            ReportInvalidField(row, f,
+                OperationInputFeedback.ExceedsOriginal);
             return;
         }
 
@@ -941,7 +1070,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                 fixedSet.Add(row);
                 SetVal(row, f, v);
                 var nf = Parts.Where(p => !fixedSet.Contains(p)).ToList();
-                var fixedSum = Parts.Where(p => fixedSet.Contains(p)).Sum(p => ParseNum(GetLast(p, f)));
+                var fixedSum = Parts.Where(p => fixedSet.Contains(p)).Sum(p => ParseNum(p.LastOf(f)));
                 DistributeEqual(nf, f, Math.Max(0, total - fixedSum));
             }
         }
@@ -952,33 +1081,33 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     }
 
     /// <summary>Независимое числовое поле части (Количество/Сумма): проверка и установка.</summary>
-    private void HandleIndependent(SplitPartRowViewModel row, NumField f, bool integer, double min)
+    private void HandleIndependent(SplitPartRowViewModel row, Measure f, bool integer, double min)
     {
         // Ни количество, ни сумма частей не привязаны к исходному объекту: количество
         // может быть больше (из объекта изъяли несколько мелких частей), сумма
         // назначается свободно. Делится только масса.
         var parsed = ParseNumOrNull(GetVal(row, f));
-        var label = f == NumField.Qty ? "Количество" : "Номинал";
+        var label = f.IsPiece ? "Количество" : f.Field;
 
         string? err = null;
         if (!parsed.HasValue)
         {
-            err = $"«{label}»: нужно ввести число. Значение возвращено к прежнему.";
+            err = NumericField.InvalidFormatMessage;
         }
         else if (integer && Math.Abs(parsed.Value - Math.Round(parsed.Value)) > 1e-9)
         {
-            err = "«Количество» должно быть целым числом. Значение возвращено к прежнему.";
+            err = NumericField.IntegerMessage;
         }
         else if (parsed.Value < min)
         {
-            err = f == NumField.Qty
-                ? "«Количество» части не может быть меньше 1. Значение возвращено к прежнему."
-                : "«Номинал» части должен быть больше нуля. Значение возвращено к прежнему.";
+            err = f == Measures.Qty
+                ? NumericField.MinimumQuantityMessage
+                : NumericField.GreaterThanZeroMessage;
         }
 
         if (err is not null)
         {
-            RevertField(row, f, err);
+            ReportInvalidField(row, f, err);
             return;
         }
 
@@ -1011,7 +1140,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             _adjusting = true;
             try
             {
-                SetVal(row, NumField.Qty, 0);
+                SetVal(row, Measures.Qty, 0);
             }
             finally
             {
@@ -1024,15 +1153,15 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         var parsed = ParseNumOrNull(text);
         if (!parsed.HasValue || parsed.Value < 1 || Math.Abs(parsed.Value - Math.Round(parsed.Value)) > 1e-9)
         {
-            RevertField(row, NumField.Qty,
-                "«Количество» части – целое число не меньше 1. Значение возвращено к прежнему.");
+            ReportInvalidField(row, Measures.Qty,
+                NumericField.PositiveIntegerMessage);
             return;
         }
 
         _adjusting = true;
         try
         {
-            SetVal(row, NumField.Qty, (int)Math.Round(parsed.Value, MidpointRounding.AwayFromZero));
+            SetVal(row, Measures.Qty, (int)Math.Round(parsed.Value, MidpointRounding.AwayFromZero));
         }
         finally
         {
@@ -1045,24 +1174,26 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// установка без перераспределения. Ограничение — доступный остаток массы исходного
     /// объекта (сумма масс весовых частей не больше массы исходного).
     /// </summary>
-    private void HandleMassIndependent(SplitPartRowViewModel row)
+    private void HandleMassIndependent(SplitPartRowViewModel row, Measure f)
     {
-        var parsed = ParseNumOrNull(GetVal(row, NumField.Mass));
+        // Измеритель — масса либо любой из новых (объём, длина, площадь): слова — по нему.
+        var (label, neg, noun, _) = Words(f);
+        var parsed = ParseNumOrNull(GetVal(row, f));
         if (!parsed.HasValue)
         {
-            RevertField(row, NumField.Mass, "«Масса»: нужно ввести число. Значение возвращено к прежнему.");
+            ReportInvalidField(row, f, NumericField.InvalidFormatMessage);
             return;
         }
 
         if (parsed.Value < 0)
         {
-            RevertField(row, NumField.Mass,
-                "«Масса» не может быть отрицательной. Значение возвращено к прежнему.");
+            ReportInvalidField(row, f,
+                $"{label} не может быть {neg}.");
             return;
         }
 
-        var srcMass = Total(NumField.Mass);
-        var others = Parts.Where(p => !ReferenceEquals(p, row)).Sum(p => ParseNum(GetVal(p, NumField.Mass)));
+        var srcMass = Total(f);
+        var others = Parts.Where(p => !ReferenceEquals(p, row)).Sum(p => ParseNum(GetVal(p, f)));
         var maxAllowed = Math.Max(0d, srcMass - others);
 
         // У СОСТАВНОГО ОБЪЕКТА БЕЗ СОБСТВЕННОЙ МАССЫ ОГРАНИЧЕНИЯ НЕТ: делить нечего, массу
@@ -1070,16 +1201,15 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // у весового источника.
         if ((!AllowMassParts || srcMass > 1e-9) && parsed.Value > maxAllowed + 1e-6)
         {
-            var capText = Shown(maxAllowed, 4);
-            RevertField(row, NumField.Mass,
-                $"«Масса» части не может превышать доступный остаток массы исходного объекта ({capText}). Значение возвращено к прежнему.");
+            ReportInvalidField(row, f,
+                OperationInputFeedback.ExceedsOriginal);
             return;
         }
 
         _adjusting = true;
         try
         {
-            SetVal(row, NumField.Mass, parsed.Value);
+            SetVal(row, f, parsed.Value);
         }
         finally
         {
@@ -1087,80 +1217,84 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
     }
 
-
-    /// <summary>
-    /// Масса в наименьших хранимых долях (0,0001) — как в репозитории. Целые доли
-    /// сравниваются точно, без погрешности двоичной дроби.
-    /// </summary>
-    private static long MassUnits(double? value)
-        => value is null ? 0L : (long)Math.Round(value.Value * 10000d, MidpointRounding.AwayFromZero);
 
     /// <summary>
     /// Массы не хватает, чтобы каждой части досталось хотя бы 0,0001. Поделить её без
     /// нулевых частей нельзя, поэтому при записи она обнуляется служебной операцией
     /// «Изменить», а все части получают нуль. Окно показывает это заранее: массы частей
-    /// нулевые и не правятся.
+    /// нулевые и не правятся. ТО ЖЕ У ОБЪЁМА, ДЛИНЫ, ПЛОЩАДИ (этап 6 «новых измерителей», 02.10.2026;
+    /// так пишет и база, см. TooSmallToSplit): доли сравниваются в хранимых единицах измерителя.
     /// </summary>
-    private bool MassIndivisible
-        => _hasMass && MassUnits(Total(NumField.Mass)) > 0 && MassUnits(Total(NumField.Mass)) < Parts.Count;
+    private bool Indivisible(Measure m)
+        => Has(m) && m.Units(_source.Amounts[m]) > 0 && m.Units(_source.Amounts[m]) < Parts.Count;
 
     /// <summary>Сбросить правки и разделить каждое числовое поле поровну.</summary>
     private void RecomputeEqual()
     {
-        _fixedQty.Clear();
-        _fixedMass.Clear();
-        _fixedSum.Clear();
+        ClearFixed();
 
-        var indivisible = MassIndivisible;
+        var indivisible = Measures.Conserved.Where(Indivisible).ToList();
         foreach (var p in Parts)
         {
             // Массу штучной части не блокируем: пользователь должен иметь возможность её
             // очистить (проверка «одно поле» при сохранении попросит убрать лишнее).
             // Масса части составного объекта правится всегда (см. AllowMassParts): её задают,
-            // а не получают делением.
-            p.MassField.IsReadOnly = AllowMassParts ? false : (!_hasMass || indivisible);
+            // а не получают делением. Объём, длина, площадь — как масса (и обнуление за нехваткой
+            // долей, этап 6 «новых измерителей», 02.10.2026; так пишет и база, см. SplitObjectElementary).
+            foreach (var m in Measures.Conserved)
+            {
+                p.FieldOf(m).IsReadOnly = AllowMassParts ? false : (!Has(m) || indivisible.Contains(m));
+            }
         }
 
         _adjusting = true;
         try
         {
-            // Масса делится (сохраняется). Сумма — равный старт (далее правится независимо).
-            // Количество — по 1 у каждой части (по числу частей).
-            if (indivisible)
+            // Масса (объём, длина, площадь) делится (сохраняется). Сумма — равный старт (далее
+            // правится независимо). Количество — по 1 у каждой части (по числу частей).
+            foreach (var m in Measures.Conserved)
             {
-                foreach (var p in Parts)
+                if (!Has(m))
                 {
-                    SetVal(p, NumField.Mass, 0);
-                }
-            }
-            else if (AllowPieceParts && AnyPiecePart())
-            {
-                // Весовой источник со штучными частями: массу делим только между весовыми
-                // частями; штучные массы не несут (их доля «ушла» в штуки).
-                foreach (var p in Parts.Where(IsPiecePart))
-                {
-                    SetVal(p, NumField.Mass, 0);
+                    continue;
                 }
 
-                var weightParts = Parts.Where(p => !IsPiecePart(p)).ToList();
-                if (weightParts.Count > 0)
+                if (indivisible.Contains(m))
                 {
-                    DistributeEqual(weightParts, NumField.Mass, Total(NumField.Mass));
+                    foreach (var p in Parts)
+                    {
+                        SetVal(p, m, 0);
+                    }
+                }
+                else if (AllowPieceParts && AnyPiecePart())
+                {
+                    // Весовой источник со штучными частями: массу делим только между весовыми
+                    // частями; штучные массы не несут (их доля «ушла» в штуки).
+                    foreach (var p in Parts.Where(IsPiecePart))
+                    {
+                        SetVal(p, m, 0);
+                    }
+
+                    var weightParts = Parts.Where(p => !IsPiecePart(p)).ToList();
+                    if (weightParts.Count > 0)
+                    {
+                        DistributeEqual(weightParts, m, Total(m));
+                    }
+                }
+                else
+                {
+                    DistributeEqual(Parts.ToList(), m, Total(m));
                 }
             }
-            else
-            {
-                DistributeEqual(Parts.ToList(), NumField.Mass, Total(NumField.Mass));
-            }
 
-            DistributeEqual(Parts.ToList(), NumField.Sum, Total(NumField.Sum));
+            DistributeEqual(Parts.ToList(), Measures.Sum, Total(Measures.Sum));
             // Количество ставим по 1 только у ШТУЧНОГО источника; у весового/денежного его нет
             // (не показываем «ненужные единицы»).
-            if (_hasQty)
+            if (HasQty)
             {
                 foreach (var p in Parts)
                 {
-                    SetVal(p, NumField.Qty, 1);
+                    SetVal(p, Measures.Qty, 1);
                 }
             }
         }
@@ -1169,11 +1303,13 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             _adjusting = false;
         }
 
+        RecomputeConcomitant(); // новый интерфейс: сопутствующие – по «Числу»
+
         // Числа частей пересчитаны — вместе с ними и доли труда.
         RefreshPartWork();
     }
 
-    private void DistributeEqual(List<SplitPartRowViewModel> list, NumField f, double remainder)
+    private void DistributeEqual(List<SplitPartRowViewModel> list, Measure f, double remainder)
     {
         if (!Has(f) || list.Count == 0)
         {
@@ -1181,7 +1317,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
 
         var n = list.Count;
-        if (f == NumField.Qty)
+        if (f.IsPiece)
         {
             var totalInt = (int)Math.Round(remainder, MidpointRounding.AwayFromZero);
             var baseVal = totalInt / n;
@@ -1196,10 +1332,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
         else
         {
-            // Сумма хранится с двумя знаками, масса — с четырьмя. Делим с той же
-            // точностью: иначе доли не сложатся обратно в исходное значение после
+            // Сумма хранится с двумя знаками, масса (объём, длина, площадь) — с четырьмя. Делим
+            // с той же точностью: иначе доли не сложатся обратно в исходное значение после
             // округления при записи в базу.
-            var digits = f == NumField.Sum ? 2 : 4;
+            var digits = f.Decimals;
             var share = Math.Round(remainder / n, digits, MidpointRounding.AwayFromZero);
             double used = 0;
             for (var i = 0; i < n - 1; i++)
@@ -1212,14 +1348,14 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
     }
 
-    private void DistributeProportional(List<SplitPartRowViewModel> list, NumField f, double remainder)
+    private void DistributeProportional(List<SplitPartRowViewModel> list, Measure f, double remainder)
     {
         if (!Has(f) || list.Count == 0)
         {
             return;
         }
 
-        var basis = list.Select(p => ParseNum(GetLast(p, f))).ToArray();
+        var basis = list.Select(p => ParseNum(p.LastOf(f))).ToArray();
         var basisSum = basis.Sum();
         if (basisSum <= 1e-9)
         {
@@ -1228,7 +1364,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
 
         var n = list.Count;
-        if (f == NumField.Qty)
+        if (f.IsPiece)
         {
             var totalInt = (int)Math.Round(remainder, MidpointRounding.AwayFromZero);
             var used = 0;
@@ -1243,10 +1379,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         }
         else
         {
-            // Сумма хранится с двумя знаками, масса — с четырьмя. Делим с той же
-            // точностью: иначе доли не сложатся обратно в исходное значение после
+            // Сумма хранится с двумя знаками, масса (объём, длина, площадь) — с четырьмя. Делим
+            // с той же точностью: иначе доли не сложатся обратно в исходное значение после
             // округления при записи в базу.
-            var digits = f == NumField.Sum ? 2 : 4;
+            var digits = f.Decimals;
             double used = 0;
             for (var i = 0; i < n - 1; i++)
             {
@@ -1260,8 +1396,8 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     }
 
     /// <summary>
-    /// Есть неверный ввод (проверка «по изменению значения» отложила откат и сообщение).
-    /// Ставится СИНХРОННО в <see cref="RevertField"/>, поэтому окно, зафиксировав правку
+    /// Есть неверный ввод (проверка «по изменению значения» отложила указание на ошибку).
+    /// Ставится СИНХРОННО в <see cref="ReportInvalidField"/>, поэтому окно, зафиксировав правку
     /// перед сохранением (<c>CommitEdit</c>), успевает увидеть флаг и не записывать — иначе
     /// значение молча «исправлялось» и сохранялось без сообщения.
     /// </summary>
@@ -1306,12 +1442,12 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     {
         var show = AL.Services.UserSettings.Current.ShowWorkTime;
 
-        if (_beforeWorkField is not null)
+        foreach (var f in _beforeLaborFields ?? Array.Empty<FieldEntry>())
         {
-            var at = BeforeFields.IndexOf(_beforeWorkField);
+            var at = BeforeFields.IndexOf(f);
             if (show && at < 0)
             {
-                BeforeFields.Add(_beforeWorkField);   // последней, как и при построении
+                BeforeFields.Add(f);   // последними, как и при построении
             }
             else if (!show && at >= 0)
             {
@@ -1334,9 +1470,11 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         HasInvalid = false;
         foreach (var p in Parts)
         {
-            p.QtyField.Invalid = false;
-            p.MassField.Invalid = false;
-            p.SumField.Invalid = false;
+            foreach (var m in Measures.All)
+            {
+                p.FieldOf(m).Invalid = false;
+            }
+
             p.NameField.Invalid = false;
         }
     }
@@ -1349,6 +1487,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// </summary>
     private bool _saveCommitting;
     private string? _saveMessage;
+    private FieldEntry? _saveField;
 
     /// <summary>
     /// Начать фиксацию правок перед сохранением. ВАЖНО: окно зовёт это на
@@ -1366,7 +1505,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
         _saveCommitting = true;
         _saveMessage = null;
-        _saveReverts.Clear();
+        _saveField = null;
         ClearInvalid();
     }
 
@@ -1378,132 +1517,99 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     public bool FinishSaveCommit()
     {
         _saveCommitting = false;
-
-        // ВОЗВРАТ ЗНАЧЕНИЙ — ДО СООБЩЕНИЯ И ПОСЛЕ НЕГО, по той же причине, что и при обычной
-        // правке: окно с сообщением забирает фокус и вынуждает редактор ячейки дописать в поле
-        // набранный текст поверх возвращённого.
-        RestoreSaveReverts();
-
-        if (_saveMessage is not null)
+        _inputFeedback.CompletePending();
+        if (_saveMessage is not null && _saveField is not null)
         {
-            var m = _saveMessage;
+            var message = _saveMessage;
+            var field = _saveField;
             _saveMessage = null;
-            _dialog.ShowMessage(m);
+            _saveField = null;
+            _inputFeedback.Show(_dialog, field, message);
         }
-
-        RestoreSaveReverts();
-        _saveReverts.Clear();
-
         return HasInvalid;
     }
 
-    /// <summary>Ячейки, которые надо вернуть к прежнему значению после сообщения о записи.</summary>
-    private readonly List<(SplitPartRowViewModel Row, NumField Field, string Last)> _saveReverts = new();
-
-    private void RestoreSaveReverts()
+    private void ReportInvalidField(SplitPartRowViewModel row, Measure f, string message)
     {
-        if (_saveReverts.Count == 0)
-        {
-            return;
-        }
-
-        _adjusting = true;
-        try
-        {
-            foreach (var (row, f, last) in _saveReverts)
-            {
-                // ЗНАЧЕНИЕ ВЕРНУЛИ, А ПОМЕТКУ ОСТАВЛЯЕМ: по ней курсор встанет на эту ячейку.
-                // Пометка снимается сама, как только человек впишет туда новое значение.
-                var field = Field(row, f);
-                field.Value = last;
-                field.Invalid = true;
-            }
-        }
-        finally
-        {
-            _adjusting = false;
-        }
-    }
-
-    private void RevertField(SplitPartRowViewModel row, NumField f, string message)
-    {
-        // СИНХРОННО: пометить поле и общий флаг — до отложенного отката/сообщения. По ним
-        // окно вернёт курсор на ошибочное значение и не выполнит запись.
         HasInvalid = true;
-        Field(row, f).Invalid = true;
-
-        // ПРИ СОХРАНЕНИИ ЗНАЧЕНИЕ ТОЖЕ ВОЗВРАЩАЕМ К ПРЕЖНЕМУ (решение пользователя). Прежде
-        // ошибочное число оставалось в ячейке: курсор на неё вставал, но исправлять её человеку
-        // приходилось руками, хотя сообщение обещало возврат. Ошибочную ячейку курсор находит
-        // ПО ПОМЕТКЕ (FieldEntry.Invalid), а не по значению, — поэтому возврат ему не мешает.
-        //
-        // Сам возврат — после сообщения (см. FinishSaveCommit): окно с сообщением забирает
-        // фокус, и редактор ячейки успевает дописать в поле набранный текст поверх нашего.
+        var field = row.FieldOf(f);
+        _inputFeedback.Begin(field, message);
         if (_saveCommitting)
         {
             _saveMessage ??= message;
-            _saveReverts.Add((row, f, GetLast(row, f)));
+            _saveField ??= field;
+            return;
+        }
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+            _inputFeedback.Show(_dialog, field, message)), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private HashSet<SplitPartRowViewModel> FixedSet(Measure f) => _fixed[f.Code];
+
+    /// <summary>Есть ли у исходного объекта показатель измерителя (не ноль).</summary>
+    private bool Has(Measure f) => _has[f.Code];
+
+    /// <summary>Числа исходного объекта — по измерителю (пусто — ноль).</summary>
+    private double Total(Measure f) => (double)_source.Amounts.Value(f);
+
+    /// <summary>
+    /// ПАРА «ИСХОДНОЕ → ЧАСТЬ» ПРИ РАЗРЕЗАНИИ (решение пользователя, 13.10.2026): часть с новым названием в другом измерителе,
+    /// связанном с исходным через количество (шкаф → доски кг, сыр кг → кусочки шт), даёт коэффициент пары = величина части ÷
+    /// израсходованная на неё величина исходного. Израсходовано – собственная величина исходного за вычетом частей в том же
+    /// измерителе (остатка под прежним названием и прочих). Такая часть должна быть одна – иначе неизвестно, сколько исходного
+    /// ушло на каждую, и пары не пишутся. «Разделить» пар не пишет: деление кучи – не превращение.
+    /// </summary>
+    private void StageCutPairs(string sourceName, IReadOnlyList<SplitPartInput> parts)
+    {
+        var own = Measures.ByCodeOrNull(_repo.MeasureOfObjectName(sourceName)) ?? _source.Amounts.FirstNonZero();
+        if (own is not { IsMoney: false } || sourceName.Length == 0)
+        {
             return;
         }
 
-        var last = GetLast(row, f);
-        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        var other = new List<(SplitPartInput Part, Measure Measure, Factor Kind)>();
+        var sameMeasure = 0d;
+        foreach (var p in parts)
         {
-            void Restore()
+            var name = (p.Name ?? string.Empty).Trim();
+            var m = (string.Equals(name, sourceName, StringComparison.CurrentCultureIgnoreCase)
+                        ? own
+                        : Measures.ByCodeOrNull(_repo.MeasureOfObjectName(name))) ?? p.Amounts.FirstNonZero();
+            if (m is null)
             {
-                _adjusting = true;
-                try
-                {
-                    Field(row, f).Value = last;
-                }
-                finally
-                {
-                    _adjusting = false;
-                }
+                continue;
             }
 
-            // ВОЗВРАЩАЕМ ЗНАЧЕНИЕ ДВАЖДЫ — ДО СООБЩЕНИЯ И ПОСЛЕ НЕГО.
-            //
-            // Числовые ячейки привязаны «по уходу с поля» (UpdateSourceTrigger=LostFocus), а
-            // окно с сообщением фокус как раз и забирает: открываясь, оно вынуждает редактор
-            // ячейки дописать в поле НАБРАННЫЙ пользователем текст — поверх того, что мы
-            // только что вернули. Пользователь читал «значение возвращено к прежнему» и видел
-            // в поле своё ошибочное число (замечено им).
-            //
-            // Первый возврат нужен на случай, когда правку никто не дописывает (значение
-            // пришло не из редактора), второй — чтобы перебить дописанное. Оба идут под
-            // _adjusting: это наша правка, разбирать её как пользовательскую незачем.
-            Restore();
-            _dialog.ShowMessage(message);
-            Restore();
+            if (m == own && !(own.IsPiece && !string.Equals(name, sourceName, StringComparison.CurrentCultureIgnoreCase)))
+            {
+                sameMeasure += (double)p.Amounts.Value(m);
+            }
+            else if (!string.Equals(name, sourceName, StringComparison.CurrentCultureIgnoreCase)
+                     && (m == own ? Factors.QtyQty : Factors.PairBetween(own, m)) is { } kind)
+            {
+                other.Add((p, m, kind));
+            }
+        }
 
-            // Общее правило: после сообщения курсор — на неладное значение (см. FieldFocus).
-            // Пометку возврат снял (сеттер Value), по ней окно поле не найдёт — называем сами.
-            FieldFocus.Request(Field(row, f));
-        }), System.Windows.Threading.DispatcherPriority.Background);
+        // У штучного исходного в «том же измерителе» – только остаток под прежним названием: новые штучные части – К↔К.
+        var consumed = Total(own) - sameMeasure;
+        if (other.Count != 1 || consumed <= 1e-12)
+        {
+            return;
+        }
+
+        var (part, measure, pairKind) = other[0];
+        if (_autoNames.Contains(part.Name.Trim()))
+        {
+            return;   // название части предложено окном – коэффициента нет (решение пользователя, 22.10.2026)
+        }
+
+        var value = (double)part.Amounts.Value(measure) / consumed;
+        if (value > 0d)
+        {
+            _repo.StagePairFactor(_sourceId, sourceName, part.Name.Trim(), pairKind, value);
+        }
     }
-
-    private HashSet<SplitPartRowViewModel> FixedSet(NumField f) => f switch
-    {
-        NumField.Qty => _fixedQty,
-        NumField.Mass => _fixedMass,
-        _ => _fixedSum,
-    };
-
-    private bool Has(NumField f) => f switch
-    {
-        NumField.Qty => _hasQty,
-        NumField.Mass => _hasMass,
-        _ => _hasSum,
-    };
-
-    /// <summary>Числа исходного объекта.</summary>
-    private double Total(NumField f) => f switch
-    {
-        NumField.Qty => _source.Quantity ?? 0,
-        NumField.Mass => _source.Mass ?? 0d,
-        _ => (double)(_source.Sum ?? 0m),
-    };
 
     // ==================== ПОКАЗ ПЕРЕСЧЁТА ====================
     //
@@ -1532,14 +1638,14 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     /// <summary>Ячейка, которую правил САМ пользователь: её не мигаем – он её и так видит.</summary>
     private SplitPartRowViewModel? _editedRow;
 
-    private NumField _editedField;
+    private Measure? _editedField;
 
     /// <summary>Запомнить ячейку, если система МЕНЯЕТ в ней значение (и не по просьбе окна).</summary>
-    private void NoteRecalculated(SplitPartRowViewModel p, NumField f, string text)
+    private void NoteRecalculated(SplitPartRowViewModel p, Measure f, string text)
     {
         if (!_watchRecalc
             || (ReferenceEquals(p, _editedRow) && f == _editedField)
-            || string.Equals(Field(p, f).Value, text, StringComparison.Ordinal))
+            || string.Equals(p.FieldOf(f).Value, text, StringComparison.Ordinal))
         {
             return;
         }
@@ -1547,49 +1653,46 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         var at = Parts.IndexOf(p);
         if (at >= 0)
         {
-            _recalculated.Add((at, f switch
+            // Имя поля — по перечню измерителей («QtyField», «VolumeField» …).
+            // Новый интерфейс: видно только «Число» – и только у измерителя выбранной единицы.
+            if (p.UnitMeasure is not null)
             {
-                NumField.Qty => "QtyField",
-                NumField.Mass => "MassField",
-                _ => "SumField"
-            }));
+                if (p.UnitMeasure == f)
+                {
+                    _recalculated.Add((at, nameof(SplitPartRowViewModel.UnitNumberField)));
+                }
+
+                return;
+            }
+
+            _recalculated.Add((at, SplitPartRowViewModel.FieldNameOf(f)));
         }
     }
 
-    private static FieldEntry Field(SplitPartRowViewModel p, NumField f) => f switch
-    {
-        NumField.Qty => p.QtyField,
-        NumField.Mass => p.MassField,
-        _ => p.SumField,
-    };
+    private static string GetVal(SplitPartRowViewModel p, Measure f) => p.FieldOf(f).Value;
 
-    private static string GetVal(SplitPartRowViewModel p, NumField f) => Field(p, f).Value;
-
-    private static string GetLast(SplitPartRowViewModel p, NumField f) => f switch
+    private void SetVal(SplitPartRowViewModel p, Measure f, double v)
     {
-        NumField.Qty => p.LastQty,
-        NumField.Mass => p.LastMass,
-        _ => p.LastSum,
-    };
-
-    private void SetVal(SplitPartRowViewModel p, NumField f, double v)
-    {
-        var text = f switch
-        {
-            NumField.Qty => FmtInt((int)Math.Round(v, MidpointRounding.AwayFromZero)),
-            NumField.Sum => FmtMoney((decimal)v),
-            _ => FmtDouble(v),
-        };
+        if (_inputFeedback.IsInvalid(p.FieldOf(f))) return;
+        _inputFeedback.Reset(p.FieldOf(f));
+        var text = f.IsPiece
+            ? FmtInt((int)Math.Round(v, MidpointRounding.AwayFromZero))
+            : f.IsMoney
+                ? FmtMoney((decimal)v)
+                : FmtDouble(v);
 
         NoteRecalculated(p, f, text);
-        Field(p, f).Value = text;
-        switch (f)
-        {
-            case NumField.Qty: p.LastQty = text; break;
-            case NumField.Mass: p.LastMass = text; break;
-            default: p.LastSum = text; break;
-        }
+        p.FieldOf(f).Value = text;
+        p.SetLast(f, text);
     }
+
+    /// <summary>Показ величины по измерителю: количество целым, номинал с копейками, прочие — четыре знака.</summary>
+    private static string Fmt(Measure m, decimal? v)
+        => m.IsPiece
+            ? FmtInt(v is null ? null : decimal.ToInt32(Math.Round(v.Value, 0, MidpointRounding.AwayFromZero)))
+            : m.IsMoney
+                ? FmtMoney(v)
+                : FmtDouble(v is null ? null : (double)v.Value);
 
     // ==================== ОШИБКА → КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ ====================
     //
@@ -1600,7 +1703,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     // Сообщения без пометки называют поле сами.
 
     /// <summary>Сообщение и просьба поставить курсор в поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     private FieldEntry? FieldNamed(string name) => Fields
@@ -1626,6 +1729,9 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
     public bool TryCommit()
     {
+        if (!_inputFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, BeforeFields, Fields, Parts.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем — и у частей, и у свойств операции,
         // и у «Работы выполнена» (см. InvalidMarks).
         ClearInvalid();
@@ -1647,32 +1753,35 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             return Fail("Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", FieldNamed(FOpTime));
         }
 
+        if (!OperationTimeRule.ValidateRegistration(_repo, new[] { _sourceId }, regDate, _dialog, FieldNamed(FRegTime))) return false;
+
         if (regDate > now)
         {
             return Fail("Момент регистрации не может быть позже текущего момента.", FieldNamed(FRegTime));
         }
 
         // ВЛОЖЕННЫЙ В ЭТОЙ ОПЕРАЦИИ ТРУД (строка «Работа выполнена») — читаем до записи: ошибка в
-        // числе должна остановить операцию, а не пропасть молча.
+        // числе должна остановить операцию, а не пропасть молча. Денежному объекту труд относится
+        // в общем порядке (прежний запрет снят, решение пользователя, 30.09.2026).
         if (!Labour.TryRead(out var addedWork, out var workError))
         {
             // Ярлык переключать не нужно: нижняя таблица стои́т ПОД ярлыками и видна
             // всегда — помеченную ячейку пользователь увидит сразу.
-            _dialog.ShowMessage(workError ?? "Ошибочное значение рабочего времени.");
-            return false;
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
         }
 
-        // ДЕНЕЖНЫЙ ОБЪЕКТ ТРУДА НЕ ПРИНИМАЕТ (решение пользователя). Части денежного объекта
-        // тоже денежные, значит вложить труд этой операцией некуда: деньги — мера чужого
-        // труда, а не вместилище своего. Строку «Работа выполнена» не прячем — она общая на
-        // все операции, — а объясняем отказ.
-        if (addedWork > 0d && _hasSum && !_hasQty && !_hasMass)
+        if (!Labour.ToolChanged && CorrectionOperationId is int original && _originalInputs?.IsTextOnly(opTime, addedWork, CorrectionInputs()) == true)
         {
-            Labour.Field.Invalid = true;
-            _dialog.ShowMessage(
-                "Денежному объекту рабочее время не назначается: вложить труд можно в вещь, "
-                    + "но не в сумму.");
-            return false;
+            try
+            {
+                LatestOperationEdit.SaveText(_repo, original, Get(FComment), Fields, Collect, CorrectionInitiator);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _dialog.ShowError($"Не удалось записать исправление. {ex.Message}");
+                return false;
+            }
         }
 
         // Общее правило: операция с объектом всегда позже его поступления.
@@ -1694,11 +1803,11 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // мимо неё (иначе оно тихо прочиталось бы нулём).
         foreach (var part in Parts)
         {
-            if (ObjectNumericRule.FirstBad(part.QtyField, part.MassField, part.SumField) is { } badField)
+            if (ObjectNumericRule.FirstBad(Measures.All.Select(part.FieldOf).ToArray()) is { } badField)
             {
                 ShowPart(part);
                 badField.Invalid = true;
-                return Fail(ObjectNumericRule.FormatMessage(badField.Name), badField);
+                return Fail(ObjectNumericRule.FormatMessage(badField.Name, badField.Value), badField);
             }
         }
 
@@ -1741,10 +1850,10 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                     // Валюта — только номинал. Часть наследует тип источника, и тип берётся
                     // по тому же приоритету, что ниже (количество → масса → номинал): денежной
                     // часть выходит ТОЛЬКО когда у источника нет ни количества, ни массы.
-                    // Проверять по одному _hasSum нельзя: у сплава номинал может стоять рядом
+                    // Проверять по одному HasSum нельзя: у сплава номинал может стоять рядом
                     // с массой, и денежным он от этого не становится.
                     var curErr = ObjectNumericRule.ValidateCurrencyName(
-                        currencyNames, name, isMoney: !_hasQty && !_hasMass);
+                        currencyNames, name, isMoney: !HasQty && !AnyConserved);
                     if (curErr is not null)
                     {
                         p.NameField.Invalid = true;
@@ -1758,106 +1867,120 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                     // не превращаются в штучные и наоборот). Пишем только «родное» поле
                     // источника, остальные — 0/пусто. Приоритет как у определения типа:
                     // количество → масса → номинал.
-                    int? qty;
-                    double? mass;
-                    decimal? sum;
-                    if (_hasQty && AllowMassParts)
-                    {
-                        // СОСТАВНОЙ ИСТОЧНИК: часть выходит штучной ЛИБО весовой — как решил
-                        // человек (просьба 10.09.2026, см. AllowMassParts). Правило Системы
-                        // прежнее: ровно одно числовое поле.
-                        var pq = (int)Math.Round(ParseNum(p.QtyField.Value), MidpointRounding.AwayFromZero);
-                        var pm = ParseNum(p.MassField.Value);
+                    // ВЕЛИЧИНЫ ЧАСТИ — ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): прежняя тройка
+                    // считается прежним правилом, объём, длина и площадь — как масса.
+                    Amounts amounts;
+                    var pq = (int)Math.Round(ParseNum(p.QtyField.Value), MidpointRounding.AwayFromZero);
+                    // Заполненные сохраняющие показатели части (масса, объём, длина, площадь).
+                    var filled = Measures.Conserved.Where(m => ParseNum(p.FieldOf(m).Value) > 0d).ToList();
+                    decimal ValueOf(Measure m) => (decimal)ParseNum(p.FieldOf(m).Value);
 
-                        if (pq > 0 && pm > 0d)
+                    if (HasQty && AllowMassParts)
+                    {
+                        // СОСТАВНОЙ ИСТОЧНИК: часть выходит штучной ЛИБО весовой (объёмной,
+                        // протяжённой, плоской) — как решил человек (просьба 10.09.2026, см.
+                        // AllowMassParts). Правило Системы прежнее: ровно одно числовое поле.
+                        if (pq > 0 && filled.Count > 0)
                         {
                             p.QtyField.Invalid = true;
-                            p.MassField.Invalid = true;
+                            p.FieldOf(filled[0]).Invalid = true;
                             ShowPart(p);
-                            _dialog.ShowMessage(
-                                $"У части «{name}» заполнены и «Количество», и «Масса». Оставьте только одно числовое поле.");
-                            return false;
+                            return Fail($"У части «{name}» заполнены и «Количество», и {Words(filled[0]).Label}. Оставьте только одно числовое поле.",
+                                p.FieldOf(filled[0]));
                         }
 
-                        if (pm > 0d)
+                        if (filled.Count > 1)
                         {
-                            qty = 0;
-                            mass = pm;
-                            sum = null;
+                            p.FieldOf(filled[0]).Invalid = true;
+                            p.FieldOf(filled[1]).Invalid = true;
+                            ShowPart(p);
+                            return Fail($"У части «{name}» заполнены и {Words(filled[0]).Label}, и {Words(filled[1]).Label}. Оставьте только одно числовое поле.",
+                                p.FieldOf(filled[1]));
                         }
-                        else
-                        {
-                            qty = Math.Max(1, pq);
-                            mass = null;
-                            sum = null;
-                        }
+
+                        amounts = filled.Count > 0
+                            ? Amounts.Of(0, null, null).With(filled[0], ValueOf(filled[0]))
+                            : Amounts.Of(Math.Max(1, pq), null, null);
                     }
-                    else if (_hasQty)     // штучный источник → штучные части
+                    else if (HasQty)     // штучный источник → штучные части
                     {
-                        qty = Math.Max(1, (int)Math.Round(ParseNum(p.QtyField.Value), MidpointRounding.AwayFromZero));
-                        mass = null;
-                        sum = null;
+                        // Сопутствующие показатели (масса, номинал, объём, длина, площадь) — как
+                        // показаны в окне: при «Разделить» в доле количества, при «Разрезать» —
+                        // как поделил пользователь (пусто — показателя нет).
+                        amounts = Amounts.Of(Math.Max(1, pq), null, null);
+                        foreach (var m in Measures.All.Where(m => !m.IsPiece && Has(m)))
+                        {
+                            var v = ValueOf(m);
+                            amounts = amounts.With(m, v == 0m ? null : v);
+                        }
                     }
-                    else if (_hasMass)    // весовой источник → весовые части (количество 0)
+                    else if (AnyConserved)    // весовой (объёмный, …) источник → такие же части (количество 0)
                     {
                         // Часть можно сделать штучной, задав ей «Количество»: тогда пишем
                         // количество, а масса пуста (одно числовое поле). Иначе — весовая часть.
-                        var pq = (int)Math.Round(ParseNum(p.QtyField.Value), MidpointRounding.AwayFromZero);
-                        var pm = ParseNum(p.MassField.Value);
+                        var main = MainConserved!;
 
                         // Ровно одно числовое поле на часть: если заполнены и количество, и
                         // масса — просим убрать одно (значения НЕ очищаем молча).
-                        if (AllowPieceParts && pq > 0 && pm > 0d)
+                        if (AllowPieceParts && pq > 0 && filled.Count > 0)
                         {
                             p.QtyField.Invalid = true;
-                            p.MassField.Invalid = true;
+                            p.FieldOf(filled[0]).Invalid = true;
                             ShowPart(p);
-                            _dialog.ShowMessage(
-                                $"У части «{name}» заполнены и «Количество», и «Масса». Оставьте только одно числовое поле.");
-                            return false;
+                            return Fail($"У части «{name}» заполнены и «Количество», и {Words(filled[0]).Label}. Оставьте только одно числовое поле.",
+                                p.FieldOf(filled[0]));
                         }
 
                         if (AllowPieceParts && pq > 0)
                         {
-                            qty = pq;
-                            mass = null;
-                            sum = null;
+                            amounts = Amounts.Of(pq, null, null);
                         }
                         else
                         {
-                            qty = 0;
-                            mass = pm;
-                            sum = null;
-                            if ((mass ?? 0d) <= 0d)
+                            amounts = Amounts.Of(0, null, null);
+                            foreach (var m in Measures.Conserved.Where(Has))
                             {
-                                p.MassField.Invalid = true;
+                                amounts = amounts.With(m, ValueOf(m));
+                            }
+
+                            if (amounts.Value(main) <= 0m)
+                            {
+                                p.FieldOf(main).Invalid = true;
                                 ShowPart(p);
-                                _dialog.ShowMessage(
-                                    $"У части «{name}» задайте массу больше нуля либо "
-                                        + $"количество.");
-                                return false;
+                                return Fail(NumericField.GreaterThanZeroMessage, p.FieldOf(main));
                             }
                         }
                     }
                     else                  // денежный источник → денежные части (количество 0)
                     {
-                        qty = 0;
-                        mass = null;
-                        sum = (decimal)ParseNum(p.SumField.Value);
+                        var sum = (decimal)ParseNum(p.SumField.Value);
                         // «Хватает копеек»: номинал делится на любое число частей, пока каждой
                         // достаётся хотя бы копейка (0,01). Ноль/минус — частей больше, чем копеек.
                         if (sum < 0.01m)
                         {
                             p.SumField.Invalid = true;
                             ShowPart(p);
-                            _dialog.ShowMessage(
-                                $"На часть «{name}» не хватает копеек: номинал {FmtMoney(_source.Sum)} " +
-                                "нельзя разделить на столько частей. Уменьшите число частей.");
-                            return false;
+                            return Fail("Уменьшите число частей.", p.SumField);
                         }
+
+                        amounts = Amounts.Of(0, null, sum);
                     }
 
-                    parts.Add(new SplitPartInput(name, qty, mass, sum));
+                    // ЧАСТЬ В ДРУГОМ ИЗМЕРИТЕЛЕ – ТОЛЬКО ПРИ ПРЯМОЙ ПАРЕ КОЭФФИЦИЕНТА (решение пользователя,
+                    // 01.10.2026): объём, длина и площадь между собой не переводятся. Собственный
+                    // измеритель исходного – по эталону названия («Фт»). То же – в базе.
+                    var ownMeasure = Measures.ByCodeOrNull(_repo.MeasureOfObjectName(_source.Name))
+                                     ?? _source.Amounts.FirstNonZero();
+                    if (ownMeasure is not null && MeasureConversion.ResultMeasure(amounts) is { } partMeasure
+                        && !MeasureConversion.Joins(ownMeasure, _source.Amounts, partMeasure))
+                    {
+                        p.FieldOf(partMeasure).Invalid = true;
+                        ShowPart(p);
+                        _dialog.ShowMessage(MeasureConversion.PartMessage(name, _source.Name, ownMeasure, partMeasure));
+                        return false;
+                    }
+
+                    parts.Add(SplitPartInput.Of(name, amounts));
                 }
 
                 // Весовой источник со штучными частями: их доля «уходит» в штуки, поэтому
@@ -1865,21 +1988,22 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                 // (равенство означало бы, что штучные части не забрали массы).
                 if (AllowPieceParts && parts.Any(p => (p.Quantity ?? 0) > 0))
                 {
-                    var srcMass = Total(NumField.Mass);
-                    var weightSum = parts.Where(p => p.Mass is not null).Sum(p => p.Mass!.Value);
+                    // По определяющему сохраняющему измерителю источника: масса у весового, объём у
+                    // объёмного и т. д. (этап 3, 27.09.2026).
+                    var main = MainConserved!;
+                    var srcMass = Total(main);
+                    var weightSum = parts.Where(p => (p.Quantity ?? 0) == 0).Sum(p => (double)p.Amounts.Value(main));
                     if (weightSum >= srcMass - 1e-9)
                     {
                         // Пометить весовые части — курсор вернётся на первую из них.
                         foreach (var wp in Parts.Where(r => !IsPiecePart(r)))
                         {
-                            wp.MassField.Invalid = true;
+                            wp.FieldOf(main).Invalid = true;
                         }
 
                         ShowPart(Parts.FirstOrDefault(r => !IsPiecePart(r)));
-                        _dialog.ShowMessage(
-                            $"Суммарная масса весовых частей ({Shown(weightSum, 4)}) "
-                                + $"должна быть меньше массы исходного объекта ({FmtDouble(_source.Mass)}).");
-                        return false;
+                        return Fail(NumericField.ExceedsOriginalMessage,
+                            Parts.FirstOrDefault(r => !IsPiecePart(r))?.FieldOf(main));
                     }
                 }
 
@@ -1938,19 +2062,19 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                     // Ограничение по количеству — только для ШТУЧНОГО источника. У весового
                     // источника количества нет (0), а часть могла стать штучной (её количество
                     // новое и с исходным «0» сравнивать нельзя).
-                    if (_hasQty && (one.Quantity ?? 0) > (int)Total(NumField.Qty))
+                    if (HasQty && (one.Quantity ?? 0) > (int)Total(Measures.Qty))
                     {
                         ShowPart(oneRow);
                         return Fail(
-                            $"У части с названием «{srcName}» количество не может превышать количество исходного объекта.",
+                            OperationInputFeedback.ExceedsOriginal,
                             oneRow?.QtyField);
                     }
 
-                    if ((one.Sum ?? 0m) > (decimal)Total(NumField.Sum))
+                    if ((one.Sum ?? 0m) > (decimal)Total(Measures.Sum))
                     {
                         ShowPart(oneRow);
                         return Fail(
-                            $"У части с названием «{srcName}» номинал не может превышать номинал исходного объекта.",
+                            OperationInputFeedback.ExceedsOriginal,
                             oneRow?.SumField);
                     }
                 }
@@ -1969,24 +2093,41 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
                     }
                 }
 
+                var sourceName = _repo.GetObjectsInfo(new[] { _sourceId }).FirstOrDefault()?.Name ?? string.Empty;
+                if (!_byCount && UserSettings.Current.AutoFactors && !(_source.Planned || opTime > regDate))
+                {
+                    StageCutPairs(sourceName.Trim(), parts);
+                }
+
                 _repo.SplitObjectElementary(_sourceId, parts, regDate, opTime, commentOrNull,
                     expensePhaseValues, incomePhaseValues, operationValues, createdNames,
-                    byCount: _byCount, addedWork: addedWork);
+                    byCount: _byCount, addedWork: addedWork, CorrectionOperationId, CorrectionInitiator);
+
+                // КАРТИНКА ИСХОДНОГО – ЧАСТЯМ БЕЗ СВОЕЙ (решение пользователя, 11.10.2026).
+                foreach (var p in Parts)
+                {
+                    AL.Services.ObjectPictures.CopyIfMissing(sourceName, p.NameField.Value);
+                }
             }
 
             return true;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось разделить объект.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось разделить объект. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
     }
 
     /// <summary>Проверка деления по количеству перед записью.</summary>
     private bool ValidateCountSplit()
     {
-        var total = (int)Total(NumField.Qty);
+        var total = (int)Total(Measures.Qty);
         var sum = 0;
         foreach (var p in Parts)
         {
@@ -1995,8 +2136,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             {
                 p.QtyField.Invalid = true;
                 ShowPart(p);
-                _dialog.ShowMessage("Количество каждой части должно быть не меньше 1.");
-                return false;
+                return Fail(NumericField.MinimumQuantityMessage, p.QtyField);
             }
 
             sum += q;
@@ -2004,10 +2144,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
 
         if (Parts.Count > total)
         {
-            _dialog.ShowMessage(AL.Services.Lang.F(
-                "Невозможно выполнить операцию: число частей ({0}) больше количества объекта ({1}).",
-                Parts.Count, total));
-            return false;
+            return Fail(NumericField.ExceedsOriginalMessage, Parts.FirstOrDefault()?.QtyField);
         }
 
         if (sum != total)
@@ -2016,9 +2153,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             // (последняя часть «плавающая», её количество заперто — см. RecomputeCountEqual).
             var first = Parts.FirstOrDefault(r => !r.QtyField.IsReadOnly);
             ShowPart(first);
-            return Fail(AL.Services.Lang.F(
-                "Число на выходе ({0}) не равняется числу на входе ({1}). Внесите исправления.",
-                sum, total), first?.QtyField);
+            return Fail(NumericField.EqualOriginalMessage, first?.QtyField);
         }
 
         return true;
@@ -2032,7 +2167,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
     // ==================== Формат/разбор ====================
 
     /// <summary>Отформатированное число для сообщения.</summary>
-    private static string Shown(double value, int digits)
+    private static string ShownNumber(double value, int digits)
         => Math.Round(value, digits).ToString(CultureInfo.CurrentCulture);
 
     private double ParseNum(string? s)

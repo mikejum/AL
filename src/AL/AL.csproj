@@ -22,14 +22,31 @@
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="System.Data.OleDb" Version="8.0.1" />
+    <!-- Шифрование состояния базы и журнала изменений средствами Windows (DPAPI; регистрация, 24.10.2026). -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <!-- PDF-выгрузка форм: PDFsharp-WPF ЗАКРЕПЛЁН на 6.2.2 – последняя версия под MIT (новые – AGPL; решение пользователя, 14.10.2026). Не обновлять. -->
+    <PackageReference Include="PDFsharp-WPF" Version="[6.2.2]" />
+    <!-- Диаграммы отчётов: OxyPlot.Wpf ЗАКРЕПЛЁН на 2.2.0 (MIT; решение пользователя, 23.10.2026) – смена версии только с проверкой лицензии. -->
+    <PackageReference Include="OxyPlot.Wpf" Version="[2.2.0]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ДАТА СБОРКИ – в сборку (заставка: «версия от …», решение пользователя, 11.10.2026). -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>BuildDate</_Parameter1>
+      <_Parameter2>$([System.DateTime]::Now.ToString("dd.MM.yyyy"))</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>
     <!-- Значок как ресурс — чтобы главное окно могло взять его через pack-URI. -->
     <Resource Include="AL.ico" />
+    <Resource Include="Assets/zero-object.gif" />
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="..\..\release\default-reports.json" Link="default-reports.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\release\pictures\*.png" Link="default-pics\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="appsettings.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

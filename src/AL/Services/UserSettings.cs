@@ -1,6 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.IO;
 using System.Text.Json;
 
@@ -8,7 +5,7 @@ namespace AL.Services;
 
 /// <summary>
 /// Пользовательские настройки, сохраняемые между сеансами в файле
-/// %LOCALAPPDATA%\AL\settings.json: параметры системы, режим просмотра (Таблица/Форма)
+/// settings.json в папке программы: параметры системы, режим просмотра (Таблица/Форма)
 /// по каждому отчёту и ширина столбцов таблиц. Загружается лениво при первом обращении.
 /// </summary>
 public sealed class UserSettings
@@ -29,6 +26,12 @@ public sealed class UserSettings
     }
 
     // ---- Сохраняемые поля (сериализуются в JSON) ----
+
+    /// <summary>Открытая вкладка страницы единиц измерения (столбец измерителя, включая пользовательские).</summary>
+    public string MeasureUnitsTab { get; set; } = string.Empty;
+
+    /// <summary>Открытая валюта на странице единиц номинала.</summary>
+    public string MeasureUnitsCurrencyTab { get; set; } = string.Empty;
 
     /// <summary>Параметр системы: учитывать будущие объекты в отчётах (по умолчанию да).</summary>
     public bool IncludeFutureInReports { get; set; } = true;
@@ -52,7 +55,7 @@ public sealed class UserSettings
 
     /// <summary>
     /// Параметр системы: ВЫСЧИТЫВАТЬ КОЭФФИЦИЕНТЫ ПЕРЕВОДА АВТОМАТИЧЕСКИ (решение пользователя,
-    /// 19.09.2026; по умолчанию да). Включено — новые «К→М»/«М→К», определённые «Собрать»,
+    /// 19.09.2026; по умолчанию да). Включено — новые «К↔М» и прочие, определённые «Собрать»,
     /// «Сплавить» и «Изменить», пишутся в справочник без вопроса; выключено — не пишутся вовсе.
     /// </summary>
     public bool AutoFactors { get; set; } = true;
@@ -70,44 +73,52 @@ public sealed class UserSettings
     /// </summary>
     public bool FactorAtPeriodEnd { get; set; }
 
-    /// <summary>
-    /// Параметр системы: ПОКАЗЫВАТЬ В ТАБЛИЦАХ ПОЛЕ «РАБОЧЕЕ ВРЕМЯ» (по умолчанию нет).
-    /// Выключено — столбец «Рв» не выводится и правка рабочего времени в «Изменить»
-    /// недоступна; операция «Рабочее время» работает независимо от этой настройки.
-    /// </summary>
-    public bool ShowWorkTime { get; set; }
+    /// <summary>Трудовое время показывается всегда. Старое сохранённое значение игнорируется.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowWorkTime { get => true; set { } }
+
 
     /// <summary>
-    /// Параметр системы: ВКЛЮЧИТЬ РЕЗЕРВИРОВАНИЕ (решение пользователя, 17.09.2026; по умолчанию нет).
-    /// Порядок тяжеловесный: выключено — резерв не ставится нигде и поле «Рз» скрыто. Уже
-    /// записанные ссылки не трогаются и снимаются обычным порядком при выбытии половин.
+    /// ПОЛЯ «ОБЪЁМ», «ДЛИНА», «ПЛОЩАДЬ» ПОКАЗЫВАЮТСЯ ВСЕГДА, ВЕЛИЧИНА – «ЧИСЛОМ» И «ЕДИНИЦЕЙ ИЗМЕРЕНИЯ» (решения пользователя,
+    /// 06.10.2026; галочки «Параметров системы» удалены при подготовке к релизу, 20.10.2026). В настройках не хранятся:
+    /// переключатели остались только для тестов прежнего вида (см. MeasureDisplay, NumberUnitPreview).
     /// </summary>
-    public bool ReserveEnabled { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowVolume { get; set; } = true;
+
+    /// <summary>См. <see cref="ShowVolume"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowLength { get; set; } = true;
+
+    /// <summary>См. <see cref="ShowVolume"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ShowArea { get; set; } = true;
+
+    /// <summary>См. <see cref="ShowVolume"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NumberUnitMode { get; set; } = true;
 
     /// <summary>
-    /// Параметр системы: ЦЕНА ЕДИНИЦЫ РАБОЧЕГО ВРЕМЕНИ в основной валюте. null — не задана,
-    /// и вложенный труд в стоимость не переводится. По ней отчёт «Остатки и обороты» считает
-    /// стоимость с учётом труда (отдельным флажком настройки отчёта).
+    /// Параметр системы: ПРИНУДИТЕЛЬНЫЙ РАСЧЁТ ТРУДОВОЙ СТОИМОСТИ (решение пользователя, 30.09.2026; по
+    /// умолчанию нет – 15.11.2026). Включено – в окнах действий строка «Работа выполнена» обязательна. Настраивается независимо от показа трудового времени.
     /// </summary>
-    public decimal? WorkTimePrice { get; set; }
+    public bool ForceCostCalculation { get; set; } = false;
 
-    // ---- Значки «значений по умолчанию» в столбцах (по умолчанию — не показывать) ----
-    // Сч, Вщ, Пл, Тип рисуются значками. У каждого есть значение по умолчанию
-    // (элементарный, простой, неплановый, операция пользователя). Эти значки в
-    // столбцах выводятся, только если соответствующий флаг включён; прочие значки —
-    // всегда.
+    /// <summary>
+    /// Параметр системы: ВКЛЮЧИТЬ РЕЗЕРВИРОВАНИЕ (решение пользователя, 17.09.2026; по умолчанию нет – решение пользователя, 15.11.2026).
+    /// Выключено — новые резервы не создаются. Уже записанные ссылки остаются видимыми
+    /// и снимаются обычным порядком при выбытии половин.
+    /// </summary>
+    public bool ReserveEnabled { get; set; } = false;
 
-    /// <summary>Показывать значок элементарных объектов (Составной = нет). По умолчанию — да.</summary>
-    public bool ShowElementaryIcon { get; set; } = true;
+    /// <summary>
+    /// ВЫБОРКА ПО ЗАПРОСУ (решение пользователя, 09.10.2026): флажок в шапке окон списков – таблица заполняется только по кнопке
+    /// «Показать» (см. ReportViewModelBase.LoadOnDemandMode). По умолчанию снят – всё как прежде.
+    /// </summary>
+    public bool LoadOnDemand { get; set; } = false;
 
-    /// <summary>Показывать значок простых объектов (Сложный = нет). По умолчанию — да.</summary>
-    public bool ShowSimpleIcon { get; set; } = true;
-
-    /// <summary>Показывать значок неплановых объектов и операций (Плановый = нет). По умолчанию — да.</summary>
-    public bool ShowNonPlannedIcon { get; set; } = true;
-
-    /// <summary>Показывать значок операций пользователя (Создание = 0). По умолчанию — да.</summary>
-    public bool ShowUserTypeIcon { get; set; } = true;
+    // «ЦЕНА ЕДИНИЦЫ РАБОЧЕГО ВРЕМЕНИ» СНЯТА (решение пользователя, 10.10.2026): цена часа не используется. Прежний ключ в
+    // settings.json при чтении пропускается.
 
     // ---- Глубина деревьев ----
 
@@ -127,12 +138,49 @@ public sealed class UserSettings
     /// </summary>
     public int TreeDepth { get; set; } = DefaultTreeDepth;
 
+    /// <summary>
+    /// ГЛУБИНА ТРАССИРОВКИ ИЕРАРХИИ (решение пользователя, 14.10.2026): общий параметр системы для всех обходов истории –
+    /// «Трассировка», «История», «Составные части». По умолчанию наибольшая; прежний TreeDepth (скрыт с 06.10.2026) не читается –
+    /// в файлах настроек осело его умолчание 12, а обходы с тех пор шли на всю глубину.
+    /// </summary>
+    public int TraceDepth { get; set; } = MaxTreeDepth;
+
+    /// <summary>Действующая глубина обходов (в пределах).</summary>
+    public static int Depth => ClampTreeDepth(Current.TraceDepth);
+
     /// <summary>Загнать глубину в допустимые пределы.</summary>
     public static int ClampTreeDepth(int value)
         => value < MinTreeDepth ? MinTreeDepth : value > MaxTreeDepth ? MaxTreeDepth : value;
 
     /// <summary>Сохранённые пользователем настройки отчётов «Остатки-обороты».</summary>
     public System.Collections.Generic.List<SavedReport> SavedReports { get; set; } = new();
+
+    /// <summary>Сохранённые отчёты «Трассировки» (решение пользователя, 13.10.2026; см. TraceReportStore).</summary>
+    public System.Collections.Generic.List<SavedTraceReport> SavedTraceReports { get; set; } = new();
+
+    /// <summary>
+    /// ОТЧЁТЫ ГОТОВОЙ ВЕРСИИ, УЖЕ ПРЕДЛОЖЕННЫЕ (решение пользователя, 16.10.2026; см. DefaultReports): ключи «trace:Название». Отчёт из
+    /// файла заводится один раз – удалённый пользователем больше не появляется.
+    /// </summary>
+    public System.Collections.Generic.List<string> DefaultReportsOffered { get; set; } = new();
+
+    /// <summary>Картинки иконок готовой версии уже скопированы в pics при первом запуске (DefaultPictures, 23.10.2026).</summary>
+    public bool DefaultPicturesInstalled { get; set; }
+
+    /// <summary>Логин последнего входа в Систему (регистрация, 24.10.2026): окно входа предлагает его первым.</summary>
+    public string LastOperatorLogin { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Названия, у которых пользователь очистил иконку (ObjectPictures.Delete): похожая картинка им сама не подбирается
+    /// (ObjectPictures.AdoptSimilar, решение пользователя, 24.10.2026) – иначе очищенная иконка тут же возвращалась бы.
+    /// </summary>
+    public System.Collections.Generic.List<string> PicturesDeclined { get; set; } = new();
+
+    /// <summary>Формы – листы с текстом и ссылками на отчёты (решение пользователя, 14.10.2026; см. FormStore).</summary>
+    public System.Collections.Generic.List<SavedForm> SavedForms { get; set; } = new();
+
+    /// <summary>Отчёт «Трассировки», выбранный в кнопке-списке «1. Объекты».</summary>
+    public string? ChosenTraceReport { get; set; }
 
     /// <summary>
     /// Параметр системы: основная валюта. Значение берётся из словаря обязательного поля
@@ -144,6 +192,22 @@ public sealed class UserSettings
 
     /// <summary>Основная валюта новой базы (в написании словаря — с заглавной, см. TextNorm).</summary>
     public const string DefaultMainCurrency = "Рубли";
+
+    /// <summary>
+    /// ОСНОВНАЯ ВАЛЮТА НЕ БЫВАЕТ ПУСТОЙ (решение пользователя, 06.10.2026): поле теперь только выбирает из словаря, и стёртое
+    /// прежде значение вернуть было бы нечем – пустое становится «Рубли». true – значение поставлено.
+    /// </summary>
+    public bool EnsureMainCurrency()
+    {
+        if (!string.IsNullOrWhiteSpace(MainCurrency))
+        {
+            return false;
+        }
+
+        MainCurrency = DefaultMainCurrency;
+        Save();
+        return true;
+    }
 
     /// <summary>
     /// Параметр системы: брать текущую дату-время с часов компьютера (по умолчанию да).
@@ -177,13 +241,6 @@ public sealed class UserSettings
     /// половина обычно нужна другая.
     /// </summary>
     public int CounterpartyTab { get; set; }
-
-    /// <summary>
-    /// ПАПКА ЗАГРУЗКИ — куда программа сама кладёт выгружаемые файлы (пакеты обмена).
-    /// Задаётся в «Параметрах системы». Пусто — берётся обычное место «Загрузок»
-    /// (см. <see cref="AL.Services.DownloadFolder"/>).
-    /// </summary>
-    public string DownloadFolder { get; set; } = string.Empty;
 
     /// <summary>
     /// ПАПКА ИСХОДЯЩЕЙ КОРРЕСПОНДЕНЦИИ — куда программа кладёт наши накладные и ответы.
@@ -236,6 +293,21 @@ public sealed class UserSettings
     /// Включено — «Загрузить в Систему» в «Корреспонденции» притушена.
     /// </summary>
     public bool AutoLoadMail { get; set; } = true;
+
+    /// <summary>
+    /// ЧТО ЕЩЁ УДАЛЯЕТ «ОЧИСТИТЬ БАЗУ» (решение пользователя, 16.10.2026; по умолчанию – нет): отчёты «Остатков и оборотов», отчёты
+    /// «Трассировки», «Формы». Прежде очистка всегда удаляла отчёты «Остатков и оборотов» и «Трассировки» (кроме трёх), формы – никогда.
+    /// </summary>
+    public bool ClearDeletesBalanceReports { get; set; }
+
+    public bool ClearDeletesTraceReports { get; set; }
+
+    public bool ClearDeletesForms { get; set; }
+
+    /// <summary>Удалять картинки иконок (папка pics рядом с базой) при очистке базы (решение пользователя, 17.10.2026; по умолчанию – нет).</summary>
+    public bool ClearDeletesPictures { get; set; }
+
+    public Dictionary<string, bool> DatabaseSectionChoices { get; set; } = new();
 
     /// <summary>
     /// МЕТОД ВЫБЫТИЯ МНОЖЕСТВЕННЫХ ОБЪЕКТОВ (решение пользователя, 08.09.2026): какие партии кучи
@@ -344,19 +416,24 @@ public sealed class UserSettings
 
     // ---- Хранилище ----
 
+    /// <summary>
+    /// ПАПКА НАСТРОЕК ДЛЯ ТЕСТОВ (05.10.2026): тесты, менявшие основную валюту и прочее, сохраняли настоящий
+    /// settings.json пользователя (так в нём оказался «RUB»). Задано – файл настроек живёт здесь, а не в
+    /// папке exe. Ставит его сборка тестов при загрузке, до первого обращения к <see cref="Current"/>.
+    /// </summary>
+    public static string? DirectoryOverride { get; set; }
+
+    /// <summary>Все версии хранят профиль внутри папки exe; тестовая папка имеет приоритет.</summary>
+    public static string SettingsDirectory => DirectoryOverride ?? AppContext.BaseDirectory;
+
     private static string FilePath
     {
         get
         {
-            var dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AL");
-
-            // У КАЖДОЙ БАЗЫ СВОИ НАСТРОЙКИ. Копия, запущенная на другой базе (см. AppInstance),
-            // не должна делить с обычной ни текущего субъекта, ни папок, ни порта: две копии
-            // мешали бы друг другу ровно в том, ради чего вторую и запускают. У обычной базы имя
-            // файла прежнее — настройки, нажитые за месяцы, при этом не теряются.
-            var tag = AppInstance.Tag;
-            return Path.Combine(dir, tag.Length == 0 ? "settings.json" : $"settings-{tag}.json");
+            // Перенос всей папки готовой версии переносит настройки, отчёты и формы.
+            // Старый профиль AppData автоматически не подхватывается.
+            var tag = AppInstance.IsProgramBase ? string.Empty : AppInstance.Tag;
+            return Path.Combine(SettingsDirectory, tag.Length == 0 ? "settings.json" : $"settings-{tag}.json");
         }
     }
 
@@ -604,16 +681,6 @@ public sealed class UserSettings
                && (string.Equals(c.Category, "Субъект", StringComparison.OrdinalIgnoreCase)
                    || string.Equals(c.Category, "Контрагент", StringComparison.OrdinalIgnoreCase));
 
-        // Подпись уровня в сохранённом пути: у контрагента — с приставкой, у своего субъекта —
-        // одно имя поля (см. BalanceReportViewModel.DisplayName).
-        bool IsSubjectLevel(string? name)
-        {
-            var n = (name ?? string.Empty).Trim();
-            return string.Equals(n, "Имя", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(n, "Субъект: Имя", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(n, "Контрагент: Имя", StringComparison.OrdinalIgnoreCase);
-        }
-
         var changed = false;
         foreach (var report in Current.SavedReports)
         {
@@ -645,15 +712,6 @@ public sealed class UserSettings
                         c.FilterValues[i] = newV;
                         changed = true;
                     }
-                }
-            }
-
-            foreach (var p in report.Path ?? new List<SavedPathItem>())
-            {
-                if (p is not null && IsSubjectLevel(p.Name) && Same(p.Value))
-                {
-                    p.Value = newV;
-                    changed = true;
                 }
             }
         }

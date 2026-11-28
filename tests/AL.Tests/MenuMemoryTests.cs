@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Services;
 using Xunit;
 
@@ -41,8 +38,9 @@ public sealed class MenuMemoryTests : IDisposable
     private void Scenario()
     {
         var main = _host.Main;
+        // С 28.10.2026 «Остатки и обороты» – в разделе «II. Отчёты», «Настройка» – III.
         var reports = main.Nodes[1];
-        var setup = reports.Children.First(n => n.Title == "Остатки и обороты");
+        var setup = reports.Children.First(n => n is AL.ViewModels.SavedReportsViewModel);   // 12.10.2026: пункт «3. Остатки и обороты» – «Отчёты пользователя»
         var settings = main.Nodes[2];
 
         // Пользователь раскрыл «Отчёты» и «Настройку», открыл «Остатки и обороты».
@@ -51,10 +49,9 @@ public sealed class MenuMemoryTests : IDisposable
         main.Navigate(setup);
 
         var memory = main.CaptureMenu();
-        Assert.Equal(new[] { "Отчёты", "Остатки и обороты" }, memory.Selected);
+        Assert.Equal(new[] { "Отчёты", "Отчёты пользователя" }, memory.Selected);
         Assert.Contains(memory.Expanded, p => p.SequenceEqual(new[] { "Отчёты" }));
         Assert.Contains(memory.Expanded, p => p.SequenceEqual(new[] { "Настройка" }));
-        Assert.DoesNotContain(memory.Expanded, p => p.SequenceEqual(new[] { "Операции" }));
 
         // «Новый сеанс»: всё свёрнуто, показана «О программе».
         main.ShowHelpHome();
@@ -77,5 +74,6 @@ public sealed class MenuMemoryTests : IDisposable
         // Пустая память (первый запуск) – тоже «О программе».
         main.RestoreMenu(null);
         Assert.Same(main.HelpHome, main.SelectedContent);
+        Assert.All(main.Nodes.Where(node => node.Children.Count > 0), node => Assert.True(node.IsExpanded));
     }
 }

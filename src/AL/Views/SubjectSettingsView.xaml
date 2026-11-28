@@ -28,9 +28,9 @@
 
         <!-- Кнопки — всегда внизу: «Назад» слева, «Сохранить» справа (единый шаблон окон). -->
         <DockPanel DockPanel.Dock="Bottom" Margin="0,18,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnCancel" />
-            <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Ctrl+Enter" DockPanel.Dock="Right" Content="{views:Loc Сохранить}" MinWidth="120" Padding="16,7"
                     HorizontalAlignment="Right" IsDefault="True" Click="OnOk" />
         </DockPanel>
 
@@ -80,7 +80,7 @@
                     <Button DockPanel.Dock="Right" Content="…" Width="34" Height="28" Margin="8,0,0,0"
                             Click="OnPickIncoming" ToolTip="{views:Loc Выбрать папку}" />
                     <TextBox Height="28" Padding="6,0" VerticalContentAlignment="Center"
-                             Text="{Binding Incoming, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             Text="{Binding Incoming, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="{views:Loc 'Пусто – письма этого контрагента лежат в общей папке'}" />
                 </DockPanel>
 
@@ -90,26 +90,21 @@
                     <Button DockPanel.Dock="Right" Content="…" Width="34" Height="28" Margin="8,0,0,0"
                             Click="OnPickOutgoing" ToolTip="{views:Loc Выбрать папку}" />
                     <TextBox Height="28" Padding="6,0" VerticalContentAlignment="Center"
-                             Text="{Binding Outgoing, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             Text="{Binding Outgoing, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              ToolTip="{views:Loc 'Пусто – письма этому контрагенту кладутся в общую папку'}" />
                 </DockPanel>
 
-                <!-- СИНХРОНИЗАЦИЯ УЧЁТА С ЭТИМ КОНТРАГЕНТОМ. Общее правило — в «Параметрах
-                     системы»; здесь оно перекрывается для одного человека. С кем-то переписка
-                     ведётся и базы сходятся, а с кем-то учёт удобнее вести только у себя.
-
-                     СТОИТ ПЕРВОЙ (решение пользователя, 10.09.2026): три правила приёма ниже
-                     имеют смысл ТОЛЬКО при синхронизации — без переписки чужих документов не
-                     приходит вовсе, и принимать нечего. Поэтому сперва она, а правила — под
-                     ней и притушены, пока галочка не стоит. -->
+                <!-- ОБМЕН ИЗВЕЩЕНИЯМИ С ЭТИМ КОНТРАГЕНТОМ (12.10.2026; прежде – синхронизация учёта). Общее правило — в
+                     «Параметрах системы»; здесь оно перекрывается для одного человека. Правила приёма ниже – под ней и
+                     притушены, пока галочка не стоит. -->
                 <CheckBox Style="{StaticResource Check}" Margin="0,14,0,0"
-                          Content="{views:Loc 'Синхронизировать учёт с контрагентом'}"
+                          Content="{views:Loc 'Обмениваться извещениями с субъектом'}"
                           IsChecked="{Binding Sync, Mode=TwoWay}" />
 
                 <!-- Те же два правила приёма, что в «Параметрах системы», — но только для этого
                      контрагента. Работать с разными людьми может требоваться по-разному. -->
                 <StackPanel Margin="26,0,0,0" IsEnabled="{Binding Sync}">
-                    <TextBlock Text="{views:Loc 'При получении от контрагента объекта с другими свойствами:'}"
+                    <TextBlock Text="{views:Loc 'При получении объекта с другими свойствами:'}"
                                HorizontalAlignment="Left"
                                FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxWidth="620"
                                Margin="0,10,0,6" Foreground="{DynamicResource App.Foreground}" />
@@ -121,7 +116,7 @@
                                  IsChecked="{Binding Rename, Mode=TwoWay}" />
 
                     <CheckBox Style="{StaticResource Check}" Margin="0,14,0,0"
-                              Content="{views:Loc 'Создавать новые свойства, указанные в документах контрагентов'}"
+                              Content="{views:Loc 'Создавать новые свойства, указанные в извещениях'}"
                               IsChecked="{Binding CreateFields, Mode=TwoWay}" />
                 </StackPanel>
             </StackPanel>

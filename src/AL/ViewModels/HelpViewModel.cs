@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -13,29 +11,31 @@ public sealed record HelpLink(string Text, HelpArticle? Target)
 }
 
 /// <summary>Содержимое главы для показа в правой панели раздела меню (текст + ссылки, без кнопок).</summary>
-public sealed class HelpLanding
+public sealed class HelpLanding : HelpSearchViewModel
 {
     public HelpLanding(string? topic)
     {
         var article = HelpCatalog.Find(topic);
-        Body = article?.Body ?? System.Array.Empty<string>();
-        var links = new List<HelpLink>();
-        if (article is not null)
-        {
-            foreach (var sa in article.SeeAlso)
-            {
-                links.Add(new HelpLink(sa.TrimEnd('.', ' ').Trim(), HelpCatalog.Find(sa)));
-            }
-        }
-
-        Links = links;
+        _body = article?.Body ?? System.Array.Empty<string>();
+        _links = article is null ? Array.Empty<HelpLink>() : LinksFor(article).ToList();
+        LinksHeading = HeadingFor(article);
     }
 
-    public IReadOnlyList<string> Body { get; }
+    private readonly IReadOnlyList<string> _body;
+    private readonly IReadOnlyList<HelpLink> _links;
+    protected override IReadOnlyList<string> SourceBody => _body;
+    protected override IReadOnlyList<HelpLink> SourceLinks => _links;
 
-    public IReadOnlyList<HelpLink> Links { get; }
+    public string LinksHeading { get; }
 
-    public bool HasLinks => Links.Count > 0;
+    internal static string HeadingFor(HelpArticle? article) =>
+        Lang.T(ReferenceEquals(article, HelpCatalog.Articles[0]) ? "Оглавление" : "См. также:");
+
+    internal static IEnumerable<HelpLink> LinksFor(HelpArticle article) =>
+        ReferenceEquals(article, HelpCatalog.Articles[0])
+            ? HelpCatalog.Articles.Select(chapter =>
+                new HelpLink(chapter.Title, chapter))
+            : article.SeeAlso.Select(link => new HelpLink(link.TrimEnd('.', ' ').Trim(), HelpCatalog.Find(link)));
 }
 
 /// <summary>
@@ -43,7 +43,7 @@ public sealed class HelpLanding
 /// поверх окна, из которого вызвана; «Закрыть» возвращает туда, «Назад» — на предыдущую
 /// просмотренную главу (история переходов по ссылкам).
 /// </summary>
-public sealed partial class HelpViewModel : ObservableObject
+public sealed partial class HelpViewModel : HelpSearchViewModel
 {
     private readonly IShellHost _shell;
     private readonly Stack<HelpArticle> _history = new();
@@ -52,7 +52,6 @@ public sealed partial class HelpViewModel : ObservableObject
     {
         _shell = shell;
         _current = article;
-        RebuildLinks();
     }
 
     [ObservableProperty]
@@ -60,32 +59,19 @@ public sealed partial class HelpViewModel : ObservableObject
 
     public string Title => Current.Title;
 
-    public IReadOnlyList<string> Body => Current.Body;
+    protected override IReadOnlyList<string> SourceBody => Current.Body;
+    protected override IReadOnlyList<HelpLink> SourceLinks => HelpLanding.LinksFor(Current).ToList();
 
-    /// <summary>Ссылки «См. также» текущей главы (несуществующие цели — как обычный текст).</summary>
-    public ObservableCollection<HelpLink> Links { get; } = new();
-
-    public bool HasLinks => Links.Count > 0;
+    public string LinksHeading => HelpLanding.HeadingFor(Current);
 
     public bool CanGoBack => _history.Count > 0;
 
     partial void OnCurrentChanged(HelpArticle value)
     {
         OnPropertyChanged(nameof(Title));
-        OnPropertyChanged(nameof(Body));
-        RebuildLinks();
-        OnPropertyChanged(nameof(HasLinks));
+        RefreshContent();
+        OnPropertyChanged(nameof(LinksHeading));
         OnPropertyChanged(nameof(CanGoBack));
-    }
-
-    private void RebuildLinks()
-    {
-        Links.Clear();
-        foreach (var sa in Current.SeeAlso)
-        {
-            var text = sa.TrimEnd('.', ' ').Trim();
-            Links.Add(new HelpLink(text, HelpCatalog.Find(sa)));
-        }
     }
 
     /// <summary>
@@ -115,7 +101,7 @@ public sealed partial class HelpViewModel : ObservableObject
     [RelayCommand]
     private void Open(HelpLink? link)
     {
-        if (link?.Target is null)
+        if (link?.Target is null || ReferenceEquals(link.Target, Current))
         {
             return;
         }

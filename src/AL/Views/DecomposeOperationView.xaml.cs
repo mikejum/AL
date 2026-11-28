@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using AL.ViewModels;
@@ -62,7 +61,7 @@ public partial class DecomposeOperationView : UserControl
         {
             var column = new DataGridTextColumn
             {
-                Header = columns[i],
+                Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(columns[i])),
                 Binding = new Binding($"{bindingRoot}[{i}].Value")
                 {
                     Mode = readOnly ? BindingMode.OneWay : BindingMode.TwoWay,
@@ -75,15 +74,6 @@ public partial class DecomposeOperationView : UserControl
             };
 
             grid.Columns.Insert(at + i, column);
-        }
-    }
-
-    /// <summary>Свойства: поля только для просмотра не правятся.</summary>
-    private void OnFieldBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
-    {
-        if (e.Row?.Item is FieldEntry { IsReadOnly: true })
-        {
-            e.Cancel = true;
         }
     }
 
@@ -115,7 +105,12 @@ public partial class DecomposeOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -123,6 +118,7 @@ public partial class DecomposeOperationView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
             return;
         }

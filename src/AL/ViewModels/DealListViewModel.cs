@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.Services.Exchange;
@@ -12,19 +9,14 @@ using CommunityToolkit.Mvvm.Input;
 namespace AL.ViewModels;
 
 /// <summary>
-/// СПИСОК ДОКУМЕНТОВ СДЕЛОК — два окна одной разметки (решение пользователя, «Протокол обмена
-/// документами.md»):
-///   • «19. Принять решение» — документы контрагентов со статусом «Рассматривается»: их
-///     открывают, правят и отвечают (Одобрено / Выполнено / Отклонено); при входе входящая
-///     корреспонденция принимается сама, если так настроено (см. IAppState.AutoLoadMail);
-///   • «Архив документов» — вся переписка базы, наша и полученная, с поиском по тексту и по
-///     теме: выделенный документ подсвечивает документы своей темы, галочка оставляет их одни.
-/// Строка — запись архива; документ целиком открывает окно ввода по названиям в режиме
-/// рассмотрения (ManualExchangeViewModel).
+/// СПИСОК ИЗВЕЩЕНИЙ – два окна одной разметки (решение пользователя, 12.10.2026; прежде – документы сделок):
+///   • «6. Извещения» – полученные извещения, по которым получение ещё не оформлено: «Оформить получение» открывает
+///     окно «Получить» с объектами извещения (DealFlow.Receive); при входе входящие принимаются сами, если так настроено
+///     (см. IAppState.AutoLoadMail);
+///   • «Архив документов» (ярлык «Корреспонденции») – все извещения базы, наши и полученные, с поиском.
 ///
-/// СВЯЗЬ С УЧЁТОМ (решение пользователя): документ, по которому у нас записаны операции,
-/// помнит их блок (см. DealArchive.Block); из архива есть переход к этому блоку в «Операциях»,
-/// а из «Операций» и списков объектов — обратно к документу (см. OpenBlock, SelectId).
+/// СВЯЗЬ С УЧЁТОМ: извещение помнит блок (наше – блок передачи, полученное – блок оформленного получения); из архива есть
+/// переход к этому блоку в «Операциях», а из «Операций» и списков объектов – обратно к извещению (OpenBlock, SelectId).
 /// </summary>
 public sealed partial class DealListViewModel : PageViewModel
 {
@@ -46,19 +38,17 @@ public sealed partial class DealListViewModel : PageViewModel
 
     public IShellHost Shell => _shell;
 
-    // «18. ОДОБРИТЬ/ОТКЛОНИТЬ» (решение пользователя, 19.09.2026): пункты «18. Корреспонденция» и
-    // «19. Принять решение» слиты в один – на основе «Принять решение». «Корреспонденция»
-    // открывается отсюда кнопкой (на месте прежней «Архив документов») встроенным окном.
-    public override string Title => _archive ? "Архив документов" : "17. Одобрить/Отклонить";
+    // Title прежний – ключ настроек и памяти меню; подписи – «Извещения» (решение пользователя, 12.10.2026; прежде «Документы»,
+    // «Одобрить/Отклонить»).
+    public override string Title => _archive ? "Архив документов" : "20. Одобрить/Отклонить";
 
-    public override string MenuTitle => Title;
+    public override string MenuTitle => _archive ? Title : "3. Извещения";   // 28.10.2026: отчёты – свой раздел;   // 23.10.2026: «Шаблоны» ушли из меню; 13.10.2026: под «4. Трассировкой» (прежде 4-й)
 
-    public override string HeaderText => _archive ? "Архив документов" : "1. Документы контрагентов, ожидающие решения";
+    public override string HeaderText => _archive ? "Архив извещений" : "1. Извещения";
 
-    // Глава Помощи названа как пункт меню (редакция документа 20.09.2026; прежде «Принять решение»).
-    public override string HelpTopic => "Одобрить/Отклонить";
+    public override string HelpTopic => "Извещения";
 
-    /// <summary>Архив: вся переписка; иначе — только ждущие решения.</summary>
+    /// <summary>Архив: все извещения; иначе — полученные, по которым получение не оформлено.</summary>
     public bool IsArchive => _archive;
 
     /// <summary>Открыть архив на этой строке (ID записи архива) — переход из учёта к документу.</summary>
@@ -71,29 +61,15 @@ public sealed partial class DealListViewModel : PageViewModel
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FormFields))]
     [NotifyPropertyChangedFor(nameof(PositionText))]
-    [NotifyPropertyChangedFor(nameof(CanReview))]
+    [NotifyPropertyChangedFor(nameof(CanReceive))]
     [NotifyPropertyChangedFor(nameof(CanView))]
     [NotifyPropertyChangedFor(nameof(HasBlock))]
     private DealRow? _selected;
 
-    partial void OnSelectedChanged(DealRow? value)
-    {
-        HighlightTheme();
-        NotifyNavRecord();
-        if (OnlyTheme)
-        {
-            ApplyFilter();
-        }
-    }
+    partial void OnSelectedChanged(DealRow? value) => NotifyNavRecord();
 
     [ObservableProperty]
     private bool _isFormMode;
-
-    /// <summary>Только документы темы выделенного (архив).</summary>
-    [ObservableProperty]
-    private bool _onlyTheme;
-
-    partial void OnOnlyThemeChanged(bool value) => ApplyFilter();
 
     // ==================== Поиск (архив) ====================
 
@@ -109,8 +85,17 @@ public sealed partial class DealListViewModel : PageViewModel
     [RelayCommand]
     private void ClearSearch() => SearchText = string.Empty;
 
-    /// <summary>Строку можно рассмотреть: полученный документ, ждущий решения.</summary>
-    public bool CanReview => Selected is { Received: true, Status: DealStatus.Pending };
+    /// <summary>По строке можно оформить получение: полученное извещение без оформленного получения.</summary>
+    public bool CanReceive => Selected is { Received: true } s && s.Record.Block is not > 0;
+
+    public void DeleteSelected()
+    {
+        if (!CanReceive || Selected is not { } row) return;
+        if (!_dialog.Confirm("Удалить загруженное извещение?", "Извещения")) return;
+        if (!_repo.DeletePendingDealDocument(row.Id))
+            _dialog.ShowMessage("Извещение уже удалено или по нему оформлено получение.");
+        Reload();
+    }
 
     /// <summary>Строку можно открыть (любой документ).</summary>
     public bool CanView => Selected is not null;
@@ -134,18 +119,12 @@ public sealed partial class DealListViewModel : PageViewModel
             var doc = row.Document;
             return new List<FieldEntry>
             {
-                // ТЕМА — ПЕРВОЙ (решение пользователя): по ней документы и складываются в сделку.
-                Field("Тема", row.ThemeText),
                 Field("№", row.NumberText),
                 Field("Момент создания", row.MomentText),
-                Field("Документ", row.Kind),
-                Field("Действие", row.Action),
                 Field("Отправитель", row.Sender),
                 Field("Получатель", row.Receiver),
-                Field("Ответ на", row.ReplyText),
-                Field("Статус", row.Status),
-                Field("Предлагаю", doc is null ? string.Empty : SideText(doc.Give)),
-                Field("Хочу взамен", doc is null ? string.Empty : SideText(doc.Want))
+                Field("Блок", row.BlockText),
+                Field("Объекты", doc is null ? string.Empty : ItemsText(doc))
             };
         }
     }
@@ -153,18 +132,26 @@ public sealed partial class DealListViewModel : PageViewModel
     private static FieldEntry Field(string name, string value)
         => new() { Name = name, Value = value, IsReadOnly = true };
 
-    /// <summary>Список объектов стороны одной строкой: «Название 3; Название 1,5 кг – к 10-09-2026 12:00».</summary>
-    public static string SideText(DealSide side)
+    /// <summary>Объекты извещения одной строкой: «Название 3; Название 1,5 кг – 10-09-2026 12:00».</summary>
+    public static string ItemsText(DealDocument side)
     {
         if (side.Items.Count == 0)
         {
             return string.Empty;
         }
 
+        // Величина – первый показатель больше нуля в порядке измерителей (К, М, Н, О, Д, П); масса –
+        // с «кг», как прежде, новые измерители – с сокращением столбца (О, Д, П): единиц у них нет.
         var items = side.Items.Select(i =>
-            i.Quantity is > 0 ? $"{i.Name} {i.Quantity}"
-            : i.Mass is > 0d ? $"{i.Name} {i.Mass.Value.ToString("0.####", CultureInfo.CurrentCulture)} " + Lang.T("кг")
-            : $"{i.Name} {(i.Sum ?? 0m).ToString("0.##", CultureInfo.CurrentCulture)}");
+        {
+            var amounts = i.Amounts;
+            var m = Measures.All.FirstOrDefault(x => amounts.Value(x) > 0m) ?? Measures.Sum;
+            var value = amounts.Value(m).ToString(m.IsInteger ? "0" : m.IsMoney ? "0.##" : "0.####", CultureInfo.CurrentCulture);
+            var unit = m == Measures.Mass ? " " + Lang.T("кг")
+                : m.IsPiece || m.IsMoney ? string.Empty
+                : " " + Lang.T(m.Short);
+            return $"{i.Name} {value}{unit}";
+        });
         var when = side.Moment is { } m ? " – " + m.ToString("dd-MM-yyyy HH:mm", CultureInfo.CurrentCulture) : string.Empty;
         return string.Join("; ", items) + when;
     }
@@ -261,7 +248,7 @@ public sealed partial class DealListViewModel : PageViewModel
         Reload();
     }
 
-    /// <summary>Перечитать архив: в окне решений — только ждущие, в архиве — всё.</summary>
+    /// <summary>Перечитать архив: в «Извещениях» — полученные без оформленного получения, в архиве — всё.</summary>
     public void Reload()
     {
         var keepId = SelectId ?? Selected?.Id;
@@ -269,7 +256,7 @@ public sealed partial class DealListViewModel : PageViewModel
         _all.Clear();
         foreach (var record in _repo.GetDealDocuments())
         {
-            if (!_archive && !(record.Received && record.Status == DealStatus.Pending))
+            if (!_archive && !(record.Received && record.Block is not > 0))
             {
                 continue;
             }
@@ -284,18 +271,12 @@ public sealed partial class DealListViewModel : PageViewModel
 
     private void ApplyFilter()
     {
-        var theme = OnlyTheme ? Selected?.Theme : null;
         var search = SearchText.Trim();
         var keep = Selected;
 
         Rows.Clear();
         foreach (var row in _all)
         {
-            if (theme is { } t && t != Guid.Empty && row.Theme != t)
-            {
-                continue;
-            }
-
             if (search.Length > 0 && row.SearchLine.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) < 0)
             {
                 continue;
@@ -313,56 +294,25 @@ public sealed partial class DealListViewModel : PageViewModel
             Selected = Rows.FirstOrDefault();
         }
 
-        HighlightTheme();
         OnPropertyChanged(nameof(PositionText));
         NotifyNavRecord();
-    }
-
-    /// <summary>Подсветить документы темы выделенного (архив): так видно всю сделку целиком.</summary>
-    private void HighlightTheme()
-    {
-        var theme = Selected?.Theme ?? Guid.Empty;
-        foreach (var row in _all)
-        {
-            row.IsSameTheme = _archive && theme != Guid.Empty && row.Theme == theme
-                              && !ReferenceEquals(row, Selected);
-        }
     }
 
     // ==================== Действия ====================
 
     /// <summary>
-    /// РАССМОТРЕТЬ выделенный документ: окно ввода по названиям в режиме рассмотрения —
-    /// Одобрить / Выполнить / Отклонить. Из архива документ только показывается.
+    /// ОФОРМИТЬ ПОЛУЧЕНИЕ ПО ВЫДЕЛЕННОМУ ИЗВЕЩЕНИЮ (по желанию, решение пользователя): окно «Получить» с его объектами
+    /// (DealFlow.Receive); записанное привязывается к извещению, и оно уходит из списка.
     /// </summary>
-    public void Review()
+    public void Receive()
     {
         if (Selected is not { } row)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return;
         }
 
-        var doc = row.Document;
-        if (doc is null)
-        {
-            _dialog.ShowMessage("Текст документа не разбирается – рассмотреть его нельзя.");
-            return;
-        }
-
-        var counterparty = row.Received ? row.Sender : row.Receiver;
-        var counterpartyId = _repo.FindId("Справочник субъектов", "Имя", counterparty.Trim());
-        if (counterpartyId is null)
-        {
-            _dialog.ShowMessage(Lang.F("Субъект «{0}» в справочнике не найден.", counterparty));
-            return;
-        }
-
-        var decide = row.Received && row.Status == DealStatus.Pending;
-        var manual = new ManualExchangeViewModel(_repo, _appState, _dialog, _shell,
-            Convert.ToInt32(counterpartyId), counterparty, review: row.Record, reviewDoc: doc, readOnly: !decide);
-
-        _shell.ShowModal(manual);
+        DealFlow.Receive(_repo, _appState, _dialog, _shell, row.Record);
         Reload();
     }
 
@@ -374,13 +324,13 @@ public sealed partial class DealListViewModel : PageViewModel
     {
         if (Selected is not { } row)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return;
         }
 
         var text = row.Record.Text ?? string.Empty;
-        _dialog.ShowMessage(text.Length > 4000 ? text[..4000] + "\n…" : text,
-            Lang.F("{0} № {1}", row.Kind, row.Record.Number));
+        _dialog.ShowDocumentText(text.Length > 4000 ? text[..4000] + "\n…" : text,
+            Lang.F("Извещение № {0}", row.Record.Number));
     }
 
     /// <summary>
@@ -392,13 +342,13 @@ public sealed partial class DealListViewModel : PageViewModel
     {
         if (Selected is not { } row)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return;
         }
 
         if (row.Record.Block is not > 0)
         {
-            _dialog.ShowMessage("По этому документу операции у вас не записаны.");
+            _dialog.ShowMessage("По этому извещению операции у вас не записаны.");
             return;
         }
 
@@ -414,6 +364,10 @@ public sealed partial class DealListViewModel : PageViewModel
         operations.FocusBlock(row.Record.Block.Value);
     }
 
+    /// <summary>Ответ «Посмотреть извещение», когда извещения нет.</summary>
+    public const string DocumentMissing =
+        "Извещение отсутствует. Извещения в Системе выписываются только при обмене извещениями с «чужими» контрагентами.";
+
     /// <summary>
     /// К ДОКУМЕНТУ ПО БЛОКУ ОПЕРАЦИЙ (решение пользователя): «Корреспонденция», ярлык «Архив
     /// документов», на документе, по которому записан этот блок. Общий вход для «Операций» и
@@ -425,7 +379,8 @@ public sealed partial class DealListViewModel : PageViewModel
         var record = block is > 0 ? repo.FindDealByBlock(block.Value) : null;
         if (record is null)
         {
-            dialog.ShowMessage("Документ отсутствует.");
+            // Пояснение – решение пользователя, 03.10.2026; с 12.10.2026 – извещения.
+            dialog.ShowMessage(DocumentMissing);
             return;
         }
 
@@ -444,14 +399,18 @@ public sealed partial class DealListViewModel : PageViewModel
         var deals = main?.FindPage<DealListViewModel>();
         if (main is null || deals is null)
         {
-            dialog.ShowMessage("Страница «Одобрить/Отклонить» не найдена.");
+            dialog.ShowMessage("Страница «Извещения» не найдена.");
             return;
         }
 
+        var returnToPreviousPageOnBack = !ReferenceEquals(main.SelectedContent, deals);
         main.Navigate(deals);
         System.Windows.Application.Current?.Dispatcher.BeginInvoke(
-            System.Windows.Threading.DispatcherPriority.Background,
-            new Action(() => deals.OpenCorrespondence(id, archiveTab: true)));
+            // Выполнить после навигации, но до приоритета Render: тогда промежуточная страница
+            // «Извещения» не успевает попасть на экран перед окном «Корреспонденция».
+            System.Windows.Threading.DispatcherPriority.Send,
+            new Action(() => deals.OpenCorrespondence(id, archiveTab: true,
+                returnToPreviousPageOnBack: returnToPreviousPageOnBack)));
     }
 
     private CorrespondenceViewModel? _correspondence;
@@ -465,8 +424,11 @@ public sealed partial class DealListViewModel : PageViewModel
     /// 19.09.2026): входящие, исходящие и архив документов – встроенным окном, «Назад» – обратно
     /// сюда. По возвращении список перечитывается: в окне могли принять письма.
     /// </summary>
-    public void OpenCorrespondence(int? archiveId = null, bool archiveTab = false)
+    public void OpenCorrespondence(int? archiveId = null, bool archiveTab = false,
+        bool returnToPreviousPageOnBack = false)
     {
+        Correspondence.ReturnToPreviousPageOnBack = returnToPreviousPageOnBack;
+        Correspondence.PreviousPageReturnRequested = false;
         if (archiveTab)
         {
             Correspondence.ShowArchive(archiveId);
@@ -474,6 +436,14 @@ public sealed partial class DealListViewModel : PageViewModel
 
         _shell.ShowModal(Correspondence, blocksMenu: false);
         Reload();
+
+        var returnToPreviousPage = Correspondence.PreviousPageReturnRequested;
+        Correspondence.PreviousPageReturnRequested = false;
+        Correspondence.ReturnToPreviousPageOnBack = false;
+        if (returnToPreviousPage)
+        {
+            (System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel)?.GoBack();
+        }
     }
 
     /// <summary>
@@ -495,7 +465,7 @@ public sealed partial class DealListViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать входящую папку.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать входящую папку. {ex.Message}");
             return;
         }
 
@@ -503,7 +473,7 @@ public sealed partial class DealListViewModel : PageViewModel
         {
             if (!quiet)
             {
-                _dialog.ShowMessage("Во входящей папке нет непринятых документов.");
+                _dialog.ShowMessage("Во входящей папке нет непринятых извещений.");
             }
 
             return;
@@ -524,15 +494,15 @@ public sealed partial class DealListViewModel : PageViewModel
 
 }
 
-/// <summary>Строка списка документов.</summary>
-public sealed partial class DealRow : ObservableObject
+/// <summary>Строка списка извещений.</summary>
+public sealed class DealRow
 {
     public DealRow(DealRecord record)
     {
         Record = record;
         Document = DealFlow.Parse(record);
-        SearchLine = string.Join(" | ", ThemeText, NumberText, MomentText, Kind, Action, Sender, Receiver,
-            ReplyText, Status, Direction);
+        SearchLine = string.Join(" | ", NumberText, MomentText, Sender, Receiver, Direction, BlockText,
+            Document is null ? string.Empty : DealListViewModel.ItemsText(Document));
     }
 
     public DealRecord Record { get; }
@@ -540,8 +510,6 @@ public sealed partial class DealRow : ObservableObject
     public DealDocument? Document { get; }
 
     public int Id => Record.Id;
-
-    public Guid Theme => Record.Theme;
 
     public bool Received => Record.Received;
 
@@ -551,32 +519,19 @@ public sealed partial class DealRow : ObservableObject
 
     public string MomentText => Record.Created.ToString("dd-MM-yyyy HH:mm", CultureInfo.CurrentCulture);
 
-    public string Kind => Record.Kind;
-
-    public string Action => Record.Action;
-
     public string Sender => Record.Sender;
 
     public string Receiver => Record.Receiver;
 
-    public string Status => Record.Status;
-
     /// <summary>«Входящий» / «Исходящий».</summary>
     public string Direction => Received ? "Входящий" : "Исходящий";
 
-    /// <summary>Номер документа, на который отвечает этот (отправитель того — всегда получатель этого).</summary>
-    public string ReplyText => Record.ReplyNumber is { } n ? Lang.F("№ {0}", n) : string.Empty;
+    /// <summary>Объекты извещения одной строкой.</summary>
+    public string ItemsText => Document is null ? string.Empty : DealListViewModel.ItemsText(Document);
 
-    /// <summary>Код темы — коротко, первые восемь знаков: целиком он нечитаем.</summary>
-    public string ThemeText => Theme == Guid.Empty ? string.Empty : Theme.ToString("N")[..8].ToUpperInvariant();
-
-    /// <summary>Блок операций, записанный по документу (пусто — записей нет).</summary>
+    /// <summary>Блок операций извещения (у полученного – оформленного получения; пусто — записей нет).</summary>
     public string BlockText => Record.Block is > 0 ? Record.Block.Value.ToString(CultureInfo.CurrentCulture) : string.Empty;
 
     /// <summary>Все текстовые поля строки — для поиска.</summary>
     public string SearchLine { get; }
-
-    /// <summary>Строка той же темы, что выделенная (подсветка в архиве).</summary>
-    [ObservableProperty]
-    private bool _isSameTheme;
 }

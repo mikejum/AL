@@ -1,7 +1,5 @@
-using System;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using AL.Services;
@@ -23,7 +21,7 @@ internal static class RowDropMenu
     /// Подключить меню к таблице, дереву или списку. <paramref name="data"/> – перенос для
     /// выделенного (null – меню не показывать); спрашивается при каждом открытии.
     /// </summary>
-    public static void Attach(FrameworkElement control, Func<IDataObject?> data)
+    public static void Attach(FrameworkElement control, Func<IDataObject?> data, Func<ContextMenu, bool>? fillCustom = null)
     {
         var menu = new ContextMenu();
         if (Application.Current?.TryFindResource("PlainContextMenu") is Style style)
@@ -50,7 +48,14 @@ internal static class RowDropMenu
         };
 
         control.ContextMenu = menu;
-        control.ContextMenuOpening += (_, e) => Fill(menu, data(), e);
+        control.ContextMenuOpening += (_, e) =>
+        {
+            menu.Items.Clear();
+            if (fillCustom?.Invoke(menu) != true)
+            {
+                Fill(menu, data(), e);
+            }
+        };
     }
 
     /// <summary>
@@ -128,17 +133,45 @@ internal static class RowDropMenu
         var itemStyle = Application.Current.TryFindResource("PlainMenuItem") as Style;
         var separatorStyle = Application.Current.TryFindResource("PlainMenuSeparator") as Style;
 
-        // Разделы меню (действия, отчёты…) – через черту, в порядке левого меню.
+        // Разделы меню (действия, отчёты…) – через черту, в порядке левого меню. Внутри раздела – черта и между окнами выбора
+        // (решение пользователя, 08.10.2026; с 09.10.2026 «Добавить (Пл.+)» – в «1. Выбрать объект», вместе с действиями).
         NavItemViewModel? section = null;
+        NavItemViewModel? host = null;
+        bool? report = null;
         foreach (var (sec, target) in targets)
         {
-            if (section is not null && !ReferenceEquals(section, sec))
+            // Пункты отчётов внутри окна выбора – отдельно от действий (решение пользователя, 09.10.2026).
+            var isReport = target.Host?.Entries.FirstOrDefault(en => ReferenceEquals(en.Target, target))?.Report ?? false;
+            if (section is not null && (!ReferenceEquals(section, sec) || !ReferenceEquals(host, target.Host) || report != isReport))
             {
                 menu.Items.Add(new Separator { Style = separatorStyle });
             }
 
             section = sec;
-            var item = new MenuItem { Header = Lang.T(target.MenuTitle), Style = itemStyle };
+            host = target.Host;
+            report = isReport;
+            // ОКНО С ДВУМЯ ДЕЙСТВИЯМИ («Передать»/«Получить», «Дать в долг»/«Взять в долг») – ДВА ПУНКТА, как в списке кнопки
+            // (решение пользователя, 10.10.2026); пункт ставит на кнопке своё действие.
+            var chooser = target.Host;
+            var entries = chooser?.EntriesOf(target) ?? Array.Empty<ActionEntry>();
+            if (entries.Count > 1)
+            {
+                foreach (var entry in entries)
+                {
+                    var one = entry;
+                    var split = new MenuItem { Header = one.ListText, Style = itemStyle };
+                    split.Click += (_, _) => main.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        chooser!.PrepareEntry(one);
+                        main.DropOnto(target, data);
+                    }), DispatcherPriority.Background);
+                    menu.Items.Add(split);
+                }
+
+                continue;
+            }
+
+            var item = new MenuItem { Header = Lang.T(target.DropMenuTitle), Style = itemStyle };
             item.Click += (_, _) =>
                 // Отложенно: меню сперва закрывается, а бросок уводит на другую страницу.
                 main.Dispatcher.BeginInvoke(new Action(() => main.DropOnto(target, data)),

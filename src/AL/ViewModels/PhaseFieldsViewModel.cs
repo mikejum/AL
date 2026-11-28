@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -108,13 +107,6 @@ public sealed partial class PhaseFieldsViewModel : NavItemViewModel, IExportable
         side.Load(); // свежий список полей (могли только что править структуру в дереве)
         SingleSide = side;
         ActiveSide = side; // кнопки над списком действуют на эту сторону
-    }
-
-    /// <summary>Вернуть обычный режим с двумя ярлыками (приход/расход).</summary>
-    public void ShowBothSides()
-    {
-        SingleSide = null;
-        ActiveSide = Income;
     }
 
     public string ExportTitle => "Поля фазы";

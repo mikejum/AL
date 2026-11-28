@@ -10,6 +10,8 @@
              Loaded="OnMergeLoaded"
              Background="{DynamicResource App.Background}">
     <UserControl.Resources>
+        <!-- Модель окна для столбцов (они вне дерева элементов): показ О, Д, П – ShownMeasures. -->
+        <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
 
         <!-- Заголовки таблицы (это «поля») — жирный малиновый, как в отчётах. -->
         <Style x:Key="GridHeaderPink" TargetType="DataGridColumnHeader">
@@ -69,10 +71,10 @@
         </Button>
         <!-- Ярлыки «Было» (исходные объекты и берущиеся части) и «Стало» (новый объект).
              По умолчанию активен «Стало». -->
-        <TabControl x:Name="Tabs" KeyboardNavigation.TabNavigation="None" Grid.Row="1" Background="{DynamicResource App.Background}"
+        <TabControl BorderThickness="0" x:Name="Tabs" KeyboardNavigation.TabNavigation="None" Grid.Row="1" Background="{DynamicResource App.Background}"
                     SelectedIndex="{Binding ActiveTab, Mode=TwoWay}"
                     SelectionChanged="OnTabChanged">
-            <TabItem Header="{views:Loc Было}">
+            <TabItem views:ExecutionPalette.Side="Before" Header="{views:Loc Было}">
                 <Grid Margin="0,8,0,0">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="*" />
@@ -80,9 +82,10 @@
                     </Grid.RowDefinitions>
 
                     <!-- Таблица: все объекты сразу. Заголовки (поля) — малиновые, значения — обычные. -->
-                    <DataGrid x:Name="BeforeGrid" views:GridColumns.Uniform="True" views:EditFlow.Primary="True" TabIndex="1"
+                    <Border Grid.Row="0" Style="{StaticResource ExecutionTableFrame}"><Grid>
+                    <DataGrid views:ExecutionPalette.Grid="Table" views:OperationColumnWidths.Group="Objects" x:Name="BeforeGrid" views:UnitColumns.Enabled="True" views:GridColumns.Uniform="True" views:EditFlow.Primary="True" TabIndex="1"
                               views:EditFlow.BeforeSide="True"
-                              KeyboardNavigation.TabNavigation="Once" Grid.Row="0"
+                              KeyboardNavigation.TabNavigation="Once"
                               Visibility="{Binding BeforeIsTableMode, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding BeforeRows}"
                               EnableRowVirtualization="False"
@@ -109,6 +112,17 @@
                             <DataGridTextColumn Header="{views:Loc Название}" Binding="{Binding Name}"
                                                 IsReadOnly="True" Width="*" MinWidth="140"
                                                 ElementStyle="{StaticResource FieldValueCell}" />
+                            <!-- Новый интерфейс величин (05.10.2026): «Число» правится (посредник поля измерителя), «Ед.» – единица строки;
+                                 показывает views:UnitColumns. -->
+                            <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding UnitNumberField.DisplayValue}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                            <!-- «Ед.» – список единиц своего формата (решение пользователя, 05.10.2026: поле разблокировано). -->
+                            <DataGridTemplateColumn Header="{views:Loc Ед. измерения}" IsReadOnly="True" Width="Auto" MinWidth="70" Visibility="Collapsed">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ContentPresenter Content="{Binding UnitField}" ContentTemplate="{StaticResource FormIcon_UnitPicker}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
                             <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Binding="{Binding QtyField.Value}"
                                                 Width="Auto" MinWidth="96"
                                                 ElementStyle="{StaticResource FieldValueCell}" />
@@ -118,16 +132,34 @@
                             <DataGridTextColumn Header="{views:Loc Н}" HeaderStyle="{StaticResource TipSum}" Binding="{Binding SumField.Value}"
                                                 Width="Auto" MinWidth="90"
                                                 ElementStyle="{StaticResource FieldValueCell}" />
+                            <!-- ОБЪЁМ, ДЛИНА, ПЛОЩАДЬ — новые измерители, как масса (этап 3, 27.09.2026). -->
+                            <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource TipVolume}" Binding="{Binding VolumeField.Value}" Visibility="{Binding Data.Shown.Volume, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}"
+                                                Width="Auto" MinWidth="90"
+                                                ElementStyle="{StaticResource FieldValueCell}" />
+                            <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource TipLength}" Binding="{Binding LengthField.Value}" Visibility="{Binding Data.Shown.Length, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}"
+                                                Width="Auto" MinWidth="90"
+                                                ElementStyle="{StaticResource FieldValueCell}" />
+                            <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource TipArea}" Binding="{Binding AreaField.Value}" Visibility="{Binding Data.Shown.Area, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}"
+                                                Width="Auto" MinWidth="90"
+                                                ElementStyle="{StaticResource FieldValueCell}" />
                             <!-- РАБОЧЕЕ ВРЕМЯ: столбца нет, пока показ не включён в «Параметрах системы». -->
-                            <DataGridTextColumn Header="{views:Loc Рв}" HeaderStyle="{StaticResource TipWork}"
-                                                Binding="{Binding WorkField.Value}" IsReadOnly="True"
+                            <!-- ПВ И ОВ ВМЕСТО ТРУДА (решение пользователя, 16.10.2026: Труд – расчётный). -->
+                            <DataGridTextColumn Header="{views:Loc Пв}" HeaderStyle="{StaticResource TipConsumed}"
+                                                Binding="{Binding ConsumedField.Value}" IsReadOnly="True"
                                                 Width="Auto" MinWidth="80"
                                                 Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
-                        </DataGrid.Columns>
+                            <DataGridTextColumn Header="{views:Loc Ов}" HeaderStyle="{StaticResource TipSpent}"
+                                                Binding="{Binding SpentField.Value}" IsReadOnly="True"
+                                                Width="Auto" MinWidth="80"
+                                                Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                            <!-- ОТРАБОТАННОЕ ВРЕМЯ (Ов, 08.10.2026): рядом с Рв, по своей галочке. -->
+                        <DataGridTextColumn Header="{views:Loc Контрагент}" Binding="{Binding CounterpartyField.Value}"
+                                                IsReadOnly="True" Width="Auto" MinWidth="120" />
+                    </DataGrid.Columns>
                     </DataGrid>
 
                     <!-- Форма (по умолчанию): один объект, «Поле/Значение» (как в остальных окнах). -->
-                    <DataGrid x:Name="BeforeFormGrid" Grid.Row="0"
+                    <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" x:Name="BeforeFormGrid"
                               views:EditFlow.BeforeSide="True"
                               Visibility="{Binding BeforeIsFormMode, Converter={StaticResource BoolToVis}}"
                               ItemsSource="{Binding BeforeCurrent.FormFields}"
@@ -149,12 +181,13 @@
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
+                    </Grid></Border>
 
                     <!-- Переключатель форма/таблица + навигация по объектам -->
                     <DockPanel Grid.Row="1" Margin="0,10,0,0" LastChildFill="False">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                            <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                                          IsChecked="{Binding BeforeIsFormMode, Mode=TwoWay}"
+                            <views:ViewModeBox Margin="0,0,16,0"
+                                          IsForm="{Binding BeforeIsFormMode, Mode=TwoWay}"
                                           ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
                             <!-- ВЫБРОСИТЬ ТЕКУЩИЙ ОБЪЕКТ ИЗ ОПЕРАЦИИ — корзина, та же, что в «Добавить» и
                                  «Изменить» (решение пользователя). На последнем объекте притухает: выбросить его
@@ -217,10 +250,11 @@
                 </Grid>
             </TabItem>
 
-            <TabItem Header="{views:Loc Станет}"
+            <TabItem views:ExecutionPalette.Side="After" Header="{views:Loc Станет}"
                      PreviewMouseLeftButtonDown="OnStaloHeaderPreviewMouseDown">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
-                    <DataGrid x:Name="FieldsGrid" TabIndex="2" KeyboardNavigation.TabNavigation="Once"
+                    <Border Style="{StaticResource ExecutionTableFrame}"><Grid>
+                    <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" x:Name="FieldsGrid" TabIndex="2" KeyboardNavigation.TabNavigation="Once"
                               ItemsSource="{Binding Fields}"
                               EnableRowVirtualization="False"
                               AutoGenerateColumns="False"
@@ -241,11 +275,12 @@
                             </DataGridTemplateColumn>
                         </DataGrid.Columns>
                     </DataGrid>
+                    </Grid></Border>
                 </ScrollViewer>
             </TabItem>
         </TabControl>
 
-        <DataGrid x:Name="OpFieldsGrid" TabIndex="3" KeyboardNavigation.TabNavigation="Once" Grid.Row="2" Margin="0,12,0,0" MaxHeight="220"
+        <DataGrid views:OperationColumnWidths.Group="Bottom" x:Name="OpFieldsGrid" views:HeightSplitter.Key="Собрать: высота нижней таблицы" TabIndex="3" KeyboardNavigation.TabNavigation="Once" Grid.Row="2" Margin="0,12,0,0" MaxHeight="220"
                   ItemsSource="{Binding OperationFields}"
                   AutoGenerateColumns="False"
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
@@ -256,7 +291,7 @@
                   ScrollViewer.VerticalScrollBarVisibility="Auto"
                   views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
                                     IsReadOnly="True" Width="Auto" MinWidth="120"
                                     ElementStyle="{StaticResource FieldNameCell}" />
                 <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
@@ -267,13 +302,24 @@
 
         <!-- «Назад» слева: она возвращает в окно выбора, а не отменяет уже
              выполненную операцию — рядом с «ОК» это путало. -->
-        <DockPanel Grid.Row="3" Margin="0,18,0,0">
-            <Button x:Name="BackButton" TabIndex="4" DockPanel.Dock="Left" Content="{views:Loc Назад}"
+        <DockPanel Grid.Row="3" Margin="0,18,0,0" LastChildFill="False">
+            <Button ToolTip="Alt+←" x:Name="BackButton" TabIndex="4" DockPanel.Dock="Left" Content="{views:Loc Назад}"
                     Width="120" Padding="0,7" HorizontalAlignment="Left" Click="OnCancel"
                     PreviewKeyDown="OnBackKeyDown" />
-            <Button x:Name="OkButton" TabIndex="5" Content="{Binding CommitText, Converter={StaticResource Loc}}" Width="120" Padding="0,7"
+            <views:RestoreOperationButton DockPanel.Dock="Left" Content="{views:Loc Восстановить}" MinWidth="120" Padding="8,7" Margin="8,0,0,0" Style="{DynamicResource {x:Type Button}}" />
+            <!-- «СОЕДИНИТЬ» НОВОЙ КНОПКИ (27.10.2026): кнопка выполнения – список «Собрать в целое» / «Сплавить/Смешать»; стрелка меняет
+                 операцию, не выполняет. -->
+            <Button x:Name="ModeArrow" DockPanel.Dock="Right" Width="30" Margin="-1,0,0,0" Padding="0" Click="OnModeList"
+                    ToolTip="{views:Loc Выбрать действие}"
+                    Visibility="{Binding CanSwitchMode, Converter={StaticResource BoolToVis}}">
+                <Path Data="M0,0 L10,0 L5,6 Z" Fill="Black" Width="10" Height="6" Stretch="Fill"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+            <Button ToolTip="Ctrl+Enter" x:Name="OkButton" DockPanel.Dock="Right" TabIndex="5" Content="{Binding CommitText, Converter={StaticResource Loc}}" MinWidth="120" Padding="16,7"
                     HorizontalAlignment="Right" IsDefault="True" Click="OnOk"
                     PreviewMouseLeftButtonDown="OnOkPreview" PreviewKeyDown="OnOkKeyDown" />
+            <!-- «СОХРАНИТЬ КАК ШАБЛОН» – справа, у кнопки выполнения (решение пользователя, 23.10.2026; прежде – у «Назад»). -->
+            <views:TemplateSaveBox DockPanel.Dock="Right" Visibility="{Binding SavesTemplate, Converter={StaticResource BoolToVis}}" />
         </DockPanel>
     </Grid>
 </UserControl>

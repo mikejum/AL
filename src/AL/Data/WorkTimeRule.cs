@@ -1,42 +1,41 @@
-using System;
 using System.Globalization;
 
 namespace AL.Data;
 
 /// <summary>
-/// РАБОЧЕЕ ВРЕМЯ ОБЪЕКТА — труд, вложенный в его создание и изменение. Числовое поле
-/// «Рабочее время» таблицы «Объекты» (кратко «Рв»).
+/// ТРУД ОБЪЕКТА (решения пользователя, 10.10.2026; столбец «Труд» таблицы «Объекты» – прежде «Трудовое время», 14.10.2026)
+/// – разница двух накопителей: «Потребленного времени» (Пв) и «Отработанного времени» (Ов), см. <see cref="Labor"/>.
+/// Измеритель – часы.
 ///
-/// ЭТО НЕ ИЗМЕРИТЕЛЬ. Количество, масса и номинал взаимно исключают друг друга: объект
-/// учитывается ровно одним из них (см. <c>ObjectNumericRule</c>). Рабочее время стои́т в
-/// стороне от этого правила — оно есть у любого объекта, каким бы полем тот ни мерялся, и
-/// само по себе объекта не задаёт. Поэтому его нет ни в проверке единственного показателя,
-/// ни в определении измерителя (<c>MeasureOfValues</c>), ни в расчёте стоимости по цене.
+/// ТРУДОВОЕ ВОЗДЕЙСТВИЕ – ДВЕ СТОРОНЫ: орудие воздействует на предмет в течение некоторого времени – у орудия Труд
+/// уменьшается, у предмета увеличивается на ту же величину. Противоположные величины у объекта ЗАЧИТЫВАЮТСЯ, как на
+/// бухгалтерском счёте: остаток бывает и положительным, и отрицательным. Некомпенсируемо Труд выбывает при удалении и
+/// передаче без встречного, поступает и выбывает при правке в «Изменить».
 ///
-/// ХРАНЕНИЕ И ПОКАЗ РАЗЛИЧАЮТСЯ. Хранится ЧЕТЫРЬМЯ знаками после запятой, как масса: время
-/// делится между частями (разрезание, разделение, разложение), и без запаса точности доли
-/// накапливали бы погрешность. ПОКАЗЫВАЕТСЯ ДВУМЯ: пользователь ведёт учёт в часах, и
-/// «3,25» читается, а «3,2500» только загромождает таблицу.
+/// ЭТО НЕ ИЗМЕРИТЕЛЬ: Труд есть у любого объекта, каким бы полем тот ни мерялся, и само по себе объекта не задаёт. Поэтому
+/// его нет ни в проверке единственного показателя, ни в определении измерителя, ни в расчёте стоимости по цене.
 ///
-/// Правильным форматом была бы ПРОДОЛЖИТЕЛЬНОСТЬ в часах и минутах, но Access такого типа
-/// не знает (его «время» — момент суток, а не длительность), поэтому поле числовое.
-///
-/// ЗНАЧЕНИЕ НЕ БЫВАЕТ ОТРИЦАТЕЛЬНЫМ: труд нельзя вложить в объект «наоборот». Уменьшение
-/// возможно (операция «Рабочее время» принимает отрицательную поправку), но лишь до нуля.
+/// ХРАНЕНИЕ И ПОКАЗ РАЗЛИЧАЮТСЯ: хранится четырьмя знаками после запятой (время делится между частями, и без запаса
+/// точности доли накапливали бы погрешность), показывается двумя.
 /// </summary>
 public static class WorkTimeRule
 {
     /// <summary>Имя столбца в таблице «Объекты».</summary>
-    public const string Column = "Рабочее время";
+    public const string Column = "Труд";
 
     /// <summary>Краткое имя — заголовок столбца в таблицах.</summary>
-    public const string Short = "Рв";
+    public const string Short = "Труд";
 
-    /// <summary>Формат показа: два знака после запятой, ноль не показываем.</summary>
-    public const string DisplayFormat = "0.##";
+    /// <summary>Подсказка: что такое Труд (решение пользователя, 14.10.2026).</summary>
+    public const string Tip = "Труд: потребленное время (Пв) минус отработанное (Ов)";
 
-    /// <summary>Формат правки: столько знаков, сколько хранится (четыре).</summary>
-    public const string EditFormat = "0.####";
+    /// <summary>Формат показа: два знака после запятой, ноль не показываем; тысячи – с разделителем
+    /// (решение пользователя, 03.10.2026: в окнах действий «Рв» шло слитно, а прочие числа – с пробелами).</summary>
+    public const string DisplayFormat = "#,##0.##";
+
+    /// <summary>Формат правки: столько знаков, сколько хранится (четыре), тысячи – с разделителем;
+    /// разбор (<see cref="TryParse"/>) пробелы убирает.</summary>
+    public const string EditFormat = "#,##0.####";
 
     /// <summary>
     /// «ВЕЛИЧИНА ПОКА НЕИЗВЕСТНА» — знак вопроса в поле «Рв».
@@ -61,21 +60,39 @@ public static class WorkTimeRule
     public static string Text(double? value)
         => value is null || value.Value == 0d
             ? string.Empty
-            : value.Value.ToString(DisplayFormat, CultureInfo.CurrentCulture);
+            : value.Value.ToString(DisplayFormat, Numbers);
 
     /// <summary>Значение для ПРАВКИ: показываем всё, что хранится, иначе правка теряла бы доли.</summary>
     public static string EditText(double? value)
         => value is null || value.Value == 0d
             ? string.Empty
-            : value.Value.ToString(EditFormat, CultureInfo.CurrentCulture);
+            : value.Value.ToString(EditFormat, Numbers);
+
+    /// <summary>
+    /// КУЛЬТУРА ЧИСЕЛ «Рв»: текущая, но разделитель тысяч – всегда пробельный. Запятая в роли
+    /// разделителя тысяч (английская культура) спорила бы с разбором, где запятая – дробная часть.
+    /// </summary>
+    private static readonly NumberFormatInfo Numbers = MakeNumbers();
+
+    private static NumberFormatInfo MakeNumbers()
+    {
+        var nf = (NumberFormatInfo)CultureInfo.CurrentCulture.NumberFormat.Clone();
+        if (nf.NumberGroupSeparator.Trim().Length > 0)
+        {
+            nf.NumberGroupSeparator = " ";
+        }
+
+        return nf;
+    }
 
     /// <summary>
     /// Разбор числа — тот же, что во всех числовых полях программы: запятая приводится к
     /// точке и читается ИНВАРИАНТНОЙ культурой (иначе там, где дробная часть отделяется
     /// точкой, «3,25» прочиталось бы как разделитель тысяч).
+    /// Пробелы (и неразрывные) – разделители тысяч показа – убираются.
     /// </summary>
     public static bool TryParse(string? text, out double value)
-        => double.TryParse((text ?? string.Empty).Trim().Replace(',', '.'),
+        => double.TryParse((text ?? string.Empty).Trim().Replace(" ", string.Empty).Replace(" ", string.Empty).Replace(" ", string.Empty).Replace(',', '.'),
             NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
             CultureInfo.InvariantCulture, out value);
 
@@ -92,22 +109,18 @@ public static class WorkTimeRule
             return null; // не задано — это допустимо, значит нуль
         }
 
-        var tail = suffix.Length == 0 ? string.Empty : " " + suffix;
-
-        if (!TryParse(t, out var value))
+        if (!TryParse(t, out var value) || !double.IsFinite(value))
         {
-            // Редакция пользователя: сначала СУТЬ отказа («неверный формат»), потом каким
-            // должно быть значение.
-            return $"Неверный формат. «{Column}» – число, с четырьмя знаками после запятой.{tail}";
+            return NumericField.InvalidFormatMessage;
         }
 
         if (!allowNegative && value < 0d)
         {
-            return $"«{Column}» не может быть отрицательным.{tail}";
+            return NumericField.PositiveMessage;
         }
 
         return Math.Round(value, 4, MidpointRounding.AwayFromZero) != value
-            ? $"У поля «{Column}» не больше четырёх знаков после запятой.{tail}"
+            ? NumericField.FourDecimalsMessage
             : null;
     }
 
@@ -165,8 +178,8 @@ public static class WorkTimeRule
             left = Round(left - share) ?? 0d;
         }
 
-        // ПОСЛЕДНЕЙ — ОСТАТОК, каким бы он ни вышел: так сумма частей равна целому.
-        result[^1] = left < 0d ? 0d : left;
+        // ПОСЛЕДНЕЙ — ОСТАТОК, каким бы он ни вышел: так сумма частей равна целому (Труд бывает и отрицательным).
+        result[^1] = left;
         return result;
     }
 
@@ -176,5 +189,8 @@ public static class WorkTimeRule
     /// трёх и есть этот показатель: два других — нули. Тот же расчёт ведёт и хранилище.
     /// </summary>
     public static double Weight(int? quantity, double? mass, decimal? sum)
-        => (double)(quantity ?? 0) + (mass ?? 0d) + (double)(sum ?? 0m);
+        => Weight(Amounts.Of(quantity, mass, sum));
+
+    /// <summary>Вес части по величинам — сумма всех показателей (см. выше).</summary>
+    public static double Weight(Amounts amounts) => amounts.WorkWeight;
 }

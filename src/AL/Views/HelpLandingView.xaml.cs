@@ -30,7 +30,21 @@ public partial class HelpLandingView : UserControl
         Unloaded += (_, _) => Lang.Changed -= OnLanguageChanged;
     }
 
-    private void OnLanguageChanged() => Root.DataContext = new HelpLanding(Topic);
+    private void OnLanguageChanged() => Rebuild();
+
+    private void Rebuild()
+    {
+        if (Root.DataContext is HelpSearchViewModel previous) previous.PropertyChanged -= OnSearchChanged;
+        var content = new HelpLanding(Topic);
+        Root.DataContext = content;
+        content.PropertyChanged += OnSearchChanged;
+        Scroller.ScrollToTop();
+    }
+
+    private void OnSearchChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(HelpSearchViewModel.SearchText)) Scroller.ScrollToTop();
+    }
 
     /// <summary>Тема (заголовок главы), текст которой показать. Разрешается через каталог.</summary>
     public static readonly DependencyProperty TopicProperty =
@@ -47,7 +61,7 @@ public partial class HelpLandingView : UserControl
     {
         if (d is HelpLandingView v)
         {
-            v.Root.DataContext = new HelpLanding(e.NewValue as string);
+            v.Rebuild();
         }
     }
 

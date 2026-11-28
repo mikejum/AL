@@ -9,11 +9,11 @@ namespace AL.ViewModels;
 /// </summary>
 internal static class MenuSection
 {
-    /// <summary>«Работа с объектами» — жёлтый, как на кнопках помощи (бледно-жёлтый, не оранжевый).</summary>
-    public static readonly Brush Operations = Frozen("#FFEB9E");
+    /// <summary>«II. Отчёты» — жёлтый, как на кнопках помощи (бледно-жёлтый, не оранжевый; решение пользователя, 28.10.2026).</summary>
+    public static readonly Brush Reports = Frozen("#FFEB9E");
 
-    /// <summary>«Отчёты» — зелёный.</summary>
-    public static readonly Brush Reports = Frozen("#3FA95B");
+    /// <summary>«I. Действия» — зелёный.</summary>
+    public static readonly Brush Actions = Frozen("#3FA95B");
 
     /// <summary>«Настройка» — розовый.</summary>
     public static readonly Brush Settings = Frozen("#DB7093");

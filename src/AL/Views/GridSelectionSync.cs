@@ -1,5 +1,4 @@
 using System.Data;
-using System.Windows;
 using System.Windows.Controls;
 
 namespace AL.Views;
@@ -51,4 +50,25 @@ public static class GridSelectionSync
 
         grid.ScrollIntoView(row);
     }
+
+    internal static void SelectByNames(DataGrid grid, string column, IReadOnlySet<string> names)
+    {
+        var rows = grid.Items.OfType<DataRowView>()
+            .Where(row => names.Contains(row[column]?.ToString()?.Trim() ?? string.Empty)).ToList();
+        if (rows.Count == 0)
+            return;
+
+        grid.UnselectAll();
+        Apply(grid, rows[0]);
+        if (grid.SelectionMode == DataGridSelectionMode.Extended)
+        {
+            foreach (var row in rows.Skip(1))
+                grid.SelectedItems.Add(row);
+        }
+    }
+
+    internal static HashSet<string> RecordNames(
+        IEnumerable<IReadOnlyList<AL.ViewModels.FieldEntry>> records, string column)
+        => records.Select(fields => AL.Data.TextNorm.Normalize(fields.FirstOrDefault(f => f.Name == column)?.Value))
+            .Where(name => name.Length > 0).ToHashSet(StringComparer.OrdinalIgnoreCase);
 }

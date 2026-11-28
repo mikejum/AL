@@ -1,4 +1,3 @@
-﻿using System;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -24,17 +23,9 @@ public partial class AppState : ObservableObject, IAppState
         _writeOffMethod = AL.Data.Lots.Method(UserSettings.Current.WriteOffMethod);
         _compositionForSingleUnit = UserSettings.Current.CompositionForSingleUnit;
         _renameConflictingObjects = UserSettings.Current.RenameConflictingObjects;
-        _showWorkTime = UserSettings.Current.ShowWorkTime;
+        _forceCostCalculation = UserSettings.Current.ForceCostCalculation;
         _reserveEnabled = UserSettings.Current.ReserveEnabled;
-        // Значки «неосновных типов» (Сч/Вщ/Пл/Тип) теперь показываются ВСЕГДА: чекбоксы их
-        // управления скрыты в «Параметрах системы» (по просьбе). Значения в памяти форсируем
-        // в true независимо от сохранённого; сами настройки и чекбоксы НЕ удалены — если снова
-        // понадобится управление, вернуть чтение из UserSettings.Current и раскрыть секцию.
-        _showElementaryIcon = true;
-        _showSimpleIcon = true;
-        _showNonPlannedIcon = true;
-        _showUserTypeIcon = true;
-        _treeDepth = UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth);
+        _treeDepth = UserSettings.Depth;
 
         // Часы приложения читают тот же выбор самостоятельно — здесь он нужен
         // только для переключателей на экране параметров.
@@ -252,12 +243,12 @@ public partial class AppState : ObservableObject, IAppState
     /// и «Рабочее время» от неё не зависят: первая заводит объект целиком, вторая только
     /// рабочим временем и занимается.
     /// </summary>
-    [ObservableProperty]
-    private bool _showWorkTime;
+    // Трудовое время показывается всегда; прежние настройки и переключатели его не отключают.
+    public bool ShowWorkTime { get => true; set { } }
 
     /// <summary>
     /// ВКЛЮЧИТЬ РЕЗЕРВИРОВАНИЕ (решение пользователя, 17.09.2026; по умолчанию нет). Выключено —
-    /// резерв не ставится нигде, поле «Рз» скрыто (см. UserSettings.ReserveEnabled). В IAppState
+    /// новые резервы не создаются, существующие видны (см. UserSettings.ReserveEnabled). В IAppState
     /// не вынесено: окна и репозиторий читают UserSettings, привязке хватает самого AppState.
     /// </summary>
     [ObservableProperty]
@@ -269,59 +260,23 @@ public partial class AppState : ObservableObject, IAppState
         UserSettings.Current.Save();
     }
 
-    partial void OnShowWorkTimeChanged(bool value)
-    {
-        UserSettings.Current.ShowWorkTime = value;
-        UserSettings.Current.Save();
-
-        // Окна, открытые до переключения, сами о настройке не узнают — см.
-        // UserSettings.WorkTimeShownChanged.
-        UserSettings.NotifyWorkTimeShown();
-    }
-
-    /// <summary>Показывать значок элементарных объектов (Составной = нет). По умолчанию да.</summary>
+    /// <summary>
+    /// ПРИНУДИТЕЛЬНЫЙ РАСЧЁТ ТРУДОВОЙ СТОИМОСТИ (решение пользователя, 30.09.2026): строка «Работа
+    /// выполнена» в окнах действий обязательна (см. LabourField.TryRead). Включается только при
+    /// показе рабочего времени. В IAppState не вынесено, как и резерв.
+    /// </summary>
     [ObservableProperty]
-    private bool _showElementaryIcon;
+    private bool _forceCostCalculation;
 
-    partial void OnShowElementaryIconChanged(bool value)
+    partial void OnForceCostCalculationChanged(bool value)
     {
-        UserSettings.Current.ShowElementaryIcon = value;
+        UserSettings.Current.ForceCostCalculation = value;
         UserSettings.Current.Save();
     }
 
-    /// <summary>Показывать значок простых объектов (Сложный = нет). По умолчанию да.</summary>
+    /// <summary>Глубина трассировки иерархии (по умолчанию 50, пределы 1…50).</summary>
     [ObservableProperty]
-    private bool _showSimpleIcon;
-
-    partial void OnShowSimpleIconChanged(bool value)
-    {
-        UserSettings.Current.ShowSimpleIcon = value;
-        UserSettings.Current.Save();
-    }
-
-    /// <summary>Показывать значок неплановых объектов и операций (Плановый = нет). По умолчанию да.</summary>
-    [ObservableProperty]
-    private bool _showNonPlannedIcon;
-
-    partial void OnShowNonPlannedIconChanged(bool value)
-    {
-        UserSettings.Current.ShowNonPlannedIcon = value;
-        UserSettings.Current.Save();
-    }
-
-    /// <summary>Показывать значок операций пользователя (Создание = 0). По умолчанию да.</summary>
-    [ObservableProperty]
-    private bool _showUserTypeIcon;
-
-    partial void OnShowUserTypeIconChanged(bool value)
-    {
-        UserSettings.Current.ShowUserTypeIcon = value;
-        UserSettings.Current.Save();
-    }
-
-    /// <summary>До какого уровня строить деревья (по умолчанию 12, пределы 1…50).</summary>
-    [ObservableProperty]
-    private int _treeDepth = UserSettings.DefaultTreeDepth;
+    private int _treeDepth = UserSettings.MaxTreeDepth;
 
     partial void OnTreeDepthChanged(int value)
     {
@@ -333,7 +288,7 @@ public partial class AppState : ObservableObject, IAppState
             return;
         }
 
-        UserSettings.Current.TreeDepth = clamped;
+        UserSettings.Current.TraceDepth = clamped;
         UserSettings.Current.Save();
     }
 

@@ -7,5 +7,5 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:OperationsViewModel}">
-    <views:HelpLandingView Topic="Операции" />
+    <views:HelpLandingView Topic="{Binding HelpTopic}" />
 </UserControl>

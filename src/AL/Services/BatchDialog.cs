@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 
 namespace AL.Services;
 
@@ -25,9 +23,6 @@ public sealed class BatchDialog : IDialogService
     private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
 
     public BatchDialog(IDialogService inner) => _inner = inner;
-
-    /// <summary>Было ли хоть одно сообщение (по нему судят, показывать ли итог).</summary>
-    public bool HasMessages => _order.Count > 0;
 
     public void ShowMessage(string message, string title = "AL") => Add(message, title, isError: false);
 
@@ -55,7 +50,7 @@ public sealed class BatchDialog : IDialogService
 
     /// <summary>
     /// Показать накопленное и очиститься. Повторившийся текст показывается ОДИН раз, а сколько
-    /// документов ответили так же — приписывается снизу.
+    /// документов ответили так же — приписывается в том же абзаце.
     /// </summary>
     public void Flush()
     {
@@ -69,9 +64,9 @@ public sealed class BatchDialog : IDialogService
             var key = (isError ? "!" : "?") + title + "" + text;
             var n = counts.TryGetValue(key, out var c) ? c : 1;
             var shown = n > 1
-                ? text + Environment.NewLine + Environment.NewLine
+                ? SystemMessageText.SingleParagraph(text) + " "
                        + Lang.F("Так ответили {0} документов.", n)
-                : text;
+                : SystemMessageText.SingleParagraph(text);
 
             if (isError)
             {

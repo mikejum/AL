@@ -1,4 +1,3 @@
-using System;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -23,8 +22,8 @@ public sealed class ActualizeObjectsViewModel : CurrentObjectsViewModel
 
     public override string Title => "9. Актуализировать";
 
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
+    /// <summary>Подпись в правом меню объектов и номер в списке «2. Выбрать объект» (07.10.2026); Title – ключ настроек.</summary>
+    public override string MenuTitle => "8. Актуализировать";
 
     /// <summary>Заголовок правой панели.</summary>
     public override string HeaderText => Step(1, "Выбрать текущий объект");
@@ -106,7 +105,8 @@ public sealed class ActualizeObjectsViewModel : CurrentObjectsViewModel
             && row[col] is not (null or DBNull)
             && Convert.ToDecimal(row[col]) < 0m;
 
-        return Neg("Количество") || Neg("Масса") || Neg("Сумма");
+        // По всем измерителям (этап 6 «новых измерителей», 02.10.2026): прежде только К, М, Н.
+        return Measures.All.Any(m => Neg(m.Column));
     }
 
     /// <summary>
@@ -178,10 +178,15 @@ public sealed class ActualizeObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new ActualizeOperationViewModel(Repo, AppState, Dialog, _shell, targets);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        ActualizeOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new ActualizeOperationViewModel(Repo, AppState, Dialog, _shell, targets);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         if (_shell.ShowModal(editor) != true)
@@ -214,7 +219,7 @@ public sealed class ActualizeObjectsViewModel : CurrentObjectsViewModel
 
         foreach (var info in infos)
         {
-            var positive = (info.Quantity ?? 0) > 0 || (info.Mass ?? 0d) > 0d || (info.Sum ?? 0m) > 0m;
+            var positive = Measures.All.Any(m => info.Amounts.Value(m) > 0m); // по всем измерителям (этап 6, 02.10.2026)
             if (positive && info.CounterpartyId != 0 && Repo.IsOwnSubject(info.CounterpartyId))
             {
                 Dialog.ShowMessage("При расчётах со «своими» контрагентами разрешено актуализировать "

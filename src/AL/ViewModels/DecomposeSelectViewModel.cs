@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -22,14 +19,13 @@ namespace AL.ViewModels;
 /// не была бы известна вещественность; в третье окно уходит весь список с пометкой, что
 /// выбрано.
 /// </summary>
-public sealed partial class DecomposeSelectViewModel : NavItemViewModel
+public sealed partial class DecomposeSelectViewModel : NavItemViewModel, IDivideWindow
 {
     private readonly IReferenceRepository _repo;
     private readonly IAppState _appState;
     private readonly IDialogService _dialog;
     private readonly IShellHost _shell;
     private readonly int _sourceId;
-    private readonly string _sourceName;
 
     public DecomposeSelectViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell, int sourceId, string sourceName)
@@ -39,7 +35,6 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
         _dialog = dialog;
         _shell = shell;
         _sourceId = sourceId;
-        _sourceName = sourceName;
 
         // Набор выбранного меняется и кнопками, и перетаскиванием — доступность кнопок
         // «в выбор / убрать / очистить» пересчитывается при любом изменении.
@@ -128,27 +123,6 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
 
     partial void OnCurrentChosenChanged(MaterialPart? value) => NotifyChosenButtons();
 
-    /// <summary>
-    /// ПРИТУХАНИЕ КНОПОК ОКОШКА ВЫБОРА (замечено пользователем): «в выбор» — только когда среди
-    /// выделенного вверху есть ещё не выбранное, «убрать» — когда внизу что-то выделено,
-    /// «очистить» — когда окошко не пусто. Общее правило окон: кнопка, которой нечего делать,
-    /// притухает.
-    /// </summary>
-    private bool CanAddToChosen()
-        => TakenCandidates().Any(p => !Chosen.Any(c => c.ObjectRef == p.ObjectRef));
-
-    private bool CanRemoveFromChosen()
-        => SelectedChosen.Count > 0 || (CurrentChosen is not null && Chosen.Contains(CurrentChosen));
-
-    private bool CanClearChosen() => Chosen.Count > 0;
-
-    /// <summary>Что положит «в выбор»: выделенные строки, а без выделения — текущая.</summary>
-    private System.Collections.Generic.List<MaterialPart> TakenCandidates()
-        => SelectedParts.Count > 0
-            ? SelectedParts
-            : (Current is null ? new System.Collections.Generic.List<MaterialPart>()
-                               : new System.Collections.Generic.List<MaterialPart> { Current });
-
     /// <summary>Пересчитать доступность кнопок окошка выбора (зовёт и вид — при смене выделения).</summary>
     public void NotifyChosenButtons()
     {
@@ -192,9 +166,20 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
         CurrentFields.Add(new FieldEntry
         {
             Name = "Масса",
-            Value = part.Mass is { } m ? m.ToString("0.####", CultureInfo.CurrentCulture) : "?",
+            Value = part.Mass is { } m ? m.ToString("#,##0.####", CultureInfo.CurrentCulture) : "?",
             IsReadOnly = true
         });
+
+        // О, Д, П – по правилу показа окна (этап 6 «новых измерителей», 02.10.2026).
+        foreach (var hm in MeasureDisplay.Hideable.Where(Shown.Has))
+        {
+            CurrentFields.Add(new FieldEntry
+            {
+                Name = hm.Field,
+                Value = hm == Measures.Volume ? part.VolumeText : hm == Measures.Length ? part.LengthText : part.AreaText,
+                IsReadOnly = true
+            });
+        }
     }
 
     private int CurrentIndex() => Current is null ? -1 : Parts.IndexOf(Current);
@@ -241,6 +226,9 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
     [RelayCommand(CanExecute = nameof(CanGoForwardRecord))]
     private void LastRecord() => MoveTo(Parts.Count - 1);
 
+    /// <summary>Показываемые измерители окна: столбцы и строки формы О, Д, П (этап 6 «новых измерителей»).</summary>
+    public ShownMeasures Shown { get; } = new();
+
     public bool Load()
     {
         // Проверяем ЗДЕСЬ, а не в третьем окне: иначе пользователь отбирает вещества и
@@ -258,18 +246,18 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось считать информацию об объекте.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось считать информацию об объекте. {ex.Message}");
             return false;
         }
 
         MaterialComposition composition;
         try
         {
-            composition = _repo.GetMaterialComposition(_sourceId);
+            composition = _repo.GetMaterialComposition(_sourceId, singleUnit: false);
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось определить вещественный состав объекта.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось определить вещественный состав объекта. {ex.Message}");
             return false;
         }
 
@@ -278,6 +266,11 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
         {
             Parts.Add(part);
         }
+
+        // О, Д, П – по правилу списков (этап 6 «новых измерителей», 02.10.2026): показ включён либо
+        // величина (или вопрос по формату вещества) есть хотя бы у одного вещества.
+        Shown.Update(Parts.Select(p => MeasureDisplay.Hideable.Aggregate(p.Own,
+            (a, m) => a[m] is null && p.MeasureCode == m.Code ? a.With(m, 1m) : a)));
 
         OnPropertyChanged(nameof(HasParts));
         OnPropertyChanged(nameof(IsEmpty));
@@ -333,10 +326,31 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
     [RelayCommand]
     private void ClearChosen() => Chosen.Clear();
 
+    /// <summary>Переключатель операций «Разделить» новой кнопки (null – окно открыто прежним путём).</summary>
+    public DivideSwitch? Switch { get; init; }
+
+    /// <summary>Кнопка-список «Разделить» видна.</summary>
+    public bool HasSwitch => Switch is not null;
+
+    public void ChooseDivide(DivideKind kind)
+    {
+        if (Switch?.Choose(kind) == true)
+        {
+            _shell.CloseModal(false);
+        }
+    }
+
     /// <summary>Перейти к вводу данных по извлекаемым веществам.</summary>
     [RelayCommand]
     private void Pick()
     {
+        // «РАЗДЕЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): выбрано «Разрезать» – не своё действие, а переход в окно разрезания.
+        if (Switch?.LeaveOnPick() == true)
+        {
+            _shell.CloseModal(false);
+            return;
+        }
+
         // Окошко выбора пусто — берём выделенные в верхней таблице (частая ситуация:
         // выделил и сразу нажал «Выбрать», не перекладывая вниз).
         if (Chosen.Count == 0)
@@ -365,10 +379,15 @@ public sealed partial class DecomposeSelectViewModel : NavItemViewModel
                 Chosen: chosen.Contains(p.ObjectRef), Quantity: p.Quantity, SourceId: p.SourceId))
             .ToList();
 
-        var editor = new DecomposeOperationViewModel(_repo, _appState, _dialog, _shell, _sourceId, all);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        DecomposeOperationViewModel editor;
+        using (_repo.ReadMemo())
         {
-            return;
+            editor = new DecomposeOperationViewModel(_repo, _appState, _dialog, _shell, _sourceId, all);
+            if (!editor.Load())
+            {
+                return;
+            }
         }
 
         if (_shell.ShowModal(editor) == true)

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 
 namespace AL.ViewModels;
 
@@ -13,11 +12,15 @@ namespace AL.ViewModels;
 /// </summary>
 public static class InvalidMarks
 {
-    /// <summary>Заголовки столбцов, за которыми у строк-объектов стоят поля (см. IFieldRow.FieldForColumn).</summary>
-    private static readonly string[] RowHeaders =
-    {
-        "Название", "Количество", "Масса", "Номинал", AL.Data.WorkTimeRule.Column, "Контрагент"
-    };
+    /// <summary>
+    /// Заголовки столбцов, за которыми у строк-объектов стоят поля (см. IFieldRow.FieldForColumn).
+    /// Измерители – по перечню (этап 6 «новых измерителей», 02.10.2026): пометка на объёме, длине
+    /// или площади прежде не снималась, и курсор после нового отказа возвращался на неё.
+    /// </summary>
+    private static readonly string[] RowHeaders = new[] { "Название" }
+        .Concat(AL.Data.Measures.All.Select(m => m.Field))
+        .Concat(new[] { AL.Data.WorkTimeRule.Column, "Контрагент" })
+        .ToArray();
 
     /// <summary>Снять пометки со всех полей наборов (пустые наборы допустимы).</summary>
     public static void Clear(params IEnumerable<FieldEntry>?[] sets)

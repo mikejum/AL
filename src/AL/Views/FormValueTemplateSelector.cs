@@ -17,7 +17,16 @@ public sealed class FormValueTemplateSelector : DataTemplateSelector
         var key = "FormValueText";
         if (item is FieldEntry field)
         {
-            if (field.IsTrait)
+            if (field.IsLabour)
+            {
+                // «Работа выполнена» – число и список единиц времени в конце строки (09.10.2026).
+                key = "FormValueLabour";
+            }
+            else if (field.HasTimeUnits)
+            {
+                key = "FormValueTime";
+            }
+            else if (field.IsTrait)
             {
                 // Свойство названия (Фт, Сч, Вщ): значок либо выпадающий словарь (см. ObjectTraitFields).
                 key = "FormTraitValue";
@@ -38,6 +47,10 @@ public sealed class FormValueTemplateSelector : DataTemplateSelector
                 // открывалась». Read-only ⇄ редактируемое переключается ВНУТРИ шаблона
                 // (текст ⇄ комбо по триггеру IsReadOnly).
                 key = "FormQuickCombo";
+            }
+            else if (field.IsUnitNumber)
+            {
+                key = "FormValueUnitNumber";
             }
         }
 

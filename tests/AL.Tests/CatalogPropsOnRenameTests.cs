@@ -1,8 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using System.Linq;
-using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -43,7 +38,7 @@ public sealed class CatalogPropsOnRenameTests : IDisposable
 
     private void Run(string sql)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         cmd.ExecuteNonQuery();

@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -22,7 +20,43 @@ namespace AL.Views;
 /// </summary>
 public partial class ReportTreeView : UserControl
 {
-    public ReportTreeView() => InitializeComponent();
+    public ReportTreeView()
+    {
+        InitializeComponent();
+        Loaded += (_, _) => RestoreWidths();
+    }
+
+    // ==================== Ширины дерева и «Словаря» (решение пользователя, 07.10.2026) ====================
+    // Общий ключ на все вкладки второго окна отчёта: у каждой вкладки своя панель, а ширины одни.
+
+    /// <summary>Ключ хранения ширин (дерево / «Словарь»).</summary>
+    public const string WidthsKey = "ReportSetupTreeDictionary";
+
+    private void RestoreWidths()
+    {
+        var s = AL.Services.UserSettings.Current;
+        if (s.GetColumnWidth(WidthsKey, "tree") is double t and > 0
+            && s.GetColumnWidth(WidthsKey, "dictionary") is double d and > 0)
+        {
+            // Звёздными долями – панели и дальше тянутся вместе с окном.
+            TreeCol.Width = new GridLength(t, GridUnitType.Star);
+            DictionaryCol.Width = new GridLength(d, GridUnitType.Star);
+        }
+    }
+
+    /// <summary>Разделитель отпущен – запомнить ширины (и раздать их прочим вкладкам при следующем показе).</summary>
+    private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (TreeCol.ActualWidth <= 0 || DictionaryCol.ActualWidth <= 0)
+        {
+            return;
+        }
+
+        var s = AL.Services.UserSettings.Current;
+        s.SetColumnWidth(WidthsKey, "tree", TreeCol.ActualWidth);
+        s.SetColumnWidth(WidthsKey, "dictionary", DictionaryCol.ActualWidth);
+        s.Save();
+    }
 
     /// <summary>Выбор ветви — в модель дерева (перезаполняет словарь). Ничего в иерархию не пишет:
     /// добавление идёт отдельным действием (перетаскивание/кнопка).</summary>
@@ -30,7 +64,18 @@ public partial class ReportTreeView : UserControl
     {
         if (DataContext is ReferenceNavViewModel vm && e.NewValue is ObjectHistoryNode node)
         {
-            vm.Selected = node; // перезаполняет словарь (NodeValues); прежний выбор в нём сбрасывается
+            // Вкладка «Свойства» – общее дерево разделов (07.10.2026): ветвь другого раздела делает его активным – окно
+            // переходит на его модель (словарь его).
+            if (vm.Combined is { } combined)
+            {
+                combined.Select(node);
+                vm = combined.Active;
+            }
+            else
+            {
+                vm.Selected = node; // перезаполняет словарь (NodeValues); прежний выбор в нём сбрасывается
+            }
+
             if (ValueSearchBox is not null)
             {
                 ValueSearchBox.Text = string.Empty; // новая ветвь — словарь показываем полностью
@@ -141,7 +186,7 @@ public partial class ReportTreeView : UserControl
     private void OnTreeMouseMove(object sender, MouseEventArgs e)
     {
         if (!Started(e) || DataContext is not ReferenceNavViewModel vm
-            || vm.Selected is not { } node || node.NavKind == 0)
+            || vm.Selected is not { } node || node.NavKind == 0 || vm.IsPickBlocked(node))
         {
             return;
         }
@@ -153,7 +198,7 @@ public partial class ReportTreeView : UserControl
     private void OnValueMouseMove(object sender, MouseEventArgs e)
     {
         if (!Started(e) || DataContext is not ReferenceNavViewModel vm
-            || vm.Selected is not { } node || node.NavKind == 0)
+            || vm.Selected is not { } node || node.NavKind == 0 || vm.IsPickBlocked(node))
         {
             return;
         }

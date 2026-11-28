@@ -1,4 +1,3 @@
-using System;
 
 namespace AL.Services;
 
@@ -13,4 +12,12 @@ public static class DataEvents
     public static event Action? DatabaseCleared;
 
     public static void RaiseDatabaseCleared() => DatabaseCleared?.Invoke();
+
+    /// <summary>
+    /// Название в «Справочнике объектов» переименовано (прежнее, новое): картинка объекта переезжает следом
+    /// (ObjectPictures; решение пользователя, 06.10.2026).
+    /// </summary>
+    public static event Action<string, string>? ObjectNameRenamed;
+
+    public static void RaiseObjectNameRenamed(string oldName, string newName) => ObjectNameRenamed?.Invoke(oldName, newName);
 }

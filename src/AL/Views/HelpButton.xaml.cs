@@ -136,7 +136,9 @@ public partial class HelpButton : UserControl
         });
     }
 
-    private void OnClick(object sender, RoutedEventArgs e)
+    private void OnClick(object sender, RoutedEventArgs e) => OpenHelp();
+
+    public void OpenHelp()
     {
         var shell = FindShell();
         if (shell is null)

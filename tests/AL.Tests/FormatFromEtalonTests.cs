@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AL.Data;
 using Xunit;
 
@@ -67,18 +65,19 @@ public sealed class FormatFromEtalonTests : IDisposable
     [Fact]
     public void Лишний_коэффициент_стирается_по_формату_эталона()
     {
-        var reference = NameWithFormat("Болт", 1, new Dictionary<string, object?>   // штучный
+        // 13.10.2026: коэффициенты с количеством – у пар; у названия – М↔П, М↔О, М↔Д. Объёмный («Фт» 4).
+        var reference = NameWithFormat("Масло", Measures.Volume.Format, new Dictionary<string, object?>
         {
-            [PriceCatalog.ToMass] = 0.5d,
-            [PriceCatalog.ToQty] = 2d
+            [Factors.MassVolume.Column] = 0.5d,
+            [Factors.MassArea.Column] = 2d
         });
 
         _db.Repo.DropMeaninglessFactor(reference);
 
         var row = _db.Repo.Query(
-            $"SELECT [{PriceCatalog.ToMass}], [{PriceCatalog.ToQty}] FROM [Справочник объектов] WHERE [ID] = ?",
+            $"SELECT [{Factors.MassVolume.Column}], [{Factors.MassArea.Column}] FROM [Справочник объектов] WHERE [ID] = ?",
             new object?[] { reference }).Rows[0];
-        Assert.Equal(0.5d, Convert.ToDouble(row[0]), 4);   // «К→М» у штучного осмыслен
-        Assert.True(row[1] is DBNull);                      // «М→К» — нет
+        Assert.Equal(0.5d, Convert.ToDouble(row[0]), 4);   // «М↔О» у объёмного осмыслен
+        Assert.True(row[1] is DBNull);                      // «М↔П» (пара без объёма) — нет
     }
 }

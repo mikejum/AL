@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Globalization;
-using System.Linq;
+﻿using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -53,7 +50,57 @@ public static class EditFlow
     /// <summary>Кнопка подтверждения: на неё уходит фокус после последнего значения.</summary>
     public static readonly DependencyProperty OkButtonProperty =
         DependencyProperty.RegisterAttached("OkButton", typeof(Button), typeof(EditFlow),
-            new PropertyMetadata(null));
+            new PropertyMetadata(null, (_, e) => ArmGateOn(e.NewValue as Button)));
+
+    /// <summary>Кнопки подтверждения, у которых уже есть взвод шлюза ошибок (слабо: окна создаются заново).</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Button, object> GateArmed = new();
+
+    /// <summary>
+    /// НАЖАТИЕ «ОК» ОКНА ДЕЙСТВИЯ ВЗВОДИТ ШЛЮЗ ОШИБОК ПОЛЕЙ до ближайшего простоя (решение пользователя, 07.10.2026; см.
+    /// FieldErrorGate): первое сообщение об ошибке поля придерживается – поле мигает и получает курсор. Взвод – до самого
+    /// нажатия (отпускание мыши, Enter, пробел), отбой – после того, как нажатие обработано.
+    /// </summary>
+    /// <summary>Ctrl+Enter нажимает кнопку программно – взвести шлюз, если это кнопка подтверждения окна действия.</summary>
+    public static void ArmIfOkButton(Button button)
+    {
+        if (GateArmed.TryGetValue(button, out _))
+        {
+            ArmGate(button);
+        }
+    }
+
+    private static void ArmGate(Button ok)
+    {
+        AL.ViewModels.FieldErrorGate.Arm();
+        ok.Dispatcher.BeginInvoke(new Action(AL.ViewModels.FieldErrorGate.Disarm), DispatcherPriority.ApplicationIdle);
+    }
+
+    private static void ArmGateOn(Button? ok)
+    {
+        if (ok is null || GateArmed.TryGetValue(ok, out _))
+        {
+            return;
+        }
+
+        GateArmed.Add(ok, new object());
+        void Arm() => ArmGate(ok);
+
+        ok.PreviewMouseLeftButtonUp += (_, _) => Arm();
+        ok.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter)
+            {
+                Arm();   // Enter нажимает кнопку сразу
+            }
+        };
+        ok.PreviewKeyUp += (_, e) =>
+        {
+            if (e.Key == Key.Space)
+            {
+                Arm();   // пробел – при отпускании
+            }
+        };
+    }
 
     public static Button? GetOkButton(DependencyObject o) => (Button?)o.GetValue(OkButtonProperty);
 
@@ -209,6 +256,13 @@ public static class EditFlow
         // и клавиши (правку с щелчка, переход Enter/Tab/стрелками) — это делает само окно.
         var markOnly = GetMarkOnly(grid);
 
+        grid.Loaded += (_, _) => OperationMomentHighlight.Attach(grid.Items.OfType<FieldEntry>());
+        grid.LoadingRow += (_, e) =>
+        {
+            if (e.Row.Item is FieldEntry { IsDate: true })
+                OperationMomentHighlight.Attach(grid.Items.OfType<FieldEntry>());
+        };
+
         grid.BeginningEdit += OnBeginningEdit;
         if (!markOnly)
         {
@@ -225,6 +279,19 @@ public static class EditFlow
         grid.CellEditEnding += (_, _) => BumpMarkVersion(grid);
         grid.IsVisibleChanged += (_, _) => BumpMarkVersion(grid);
         Register(grid);
+
+        // СТИЛЬ – ДО ПЕРВОЙ РАСКЛАДКИ (ускорение открытия окон действий, 10.10.2026): поставленный в Loaded, он
+        // заставлял таблицу строить уже построенные строки заново – у окна действия 100–280 мс. К инициализации
+        // атрибуты разметки (в том числе явный стиль таблицы) уже применены; сменит окно стиль ячеек позже – Loaded
+        // поставит наш поверх, как прежде (ApplyEditableMark сверяет, свой ли стиль стоит).
+        if (!grid.IsInitialized)
+        {
+            grid.Initialized += (_, _) => ApplyEditableMark(grid);
+        }
+        else if (!grid.IsLoaded)
+        {
+            ApplyEditableMark(grid);
+        }
 
         Trace($"--- механизм подключён к таблице {grid.Name}"
               + $" (только чтение: {grid.IsReadOnly}, строк: {grid.Items.Count}) ---");
@@ -312,6 +379,8 @@ public static class EditFlow
             {
                 return;
             }
+
+            HookButtonsUp(grid);
 
             // Loaded приходит не только при открытии окна, но и при каждом возврате на
             // ярлык. Без этой защиты курсор каждый раз прыгал бы на первое поле —
@@ -521,12 +590,54 @@ public static class EditFlow
     /// файлам. Привязкой, а не обходом ячеек: таблица создаёт строки лениво, и обход
     /// пришлось бы повторять после каждого события.
     /// </summary>
+    /// <summary>Стиль ячеек, поставленный таблице механизмом (см. ApplyEditableMark).</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DataGrid, Style> AppliedMark = new();
+
+    /// <summary>
+    /// ПОСТАВИТЬ СТИЛИ МЕХАНИЗМА ВВОДА СРАЗУ, НЕ ДОЖИДАЯСЬ Loaded (окно строится заранее, PageCache.Prebuild, 09.10.2026): смена
+    /// стиля строк у таблицы с построенными строками строит их заново, а Loaded у окна, построенного заранее, приходит лишь при
+    /// первом показе – и строки, построенные в простое, пропадали бы. Таблицы ищутся по логическому дереву: зрительного у окна
+    /// ещё нет. Неявный стиль таблицы своих стилей ячеек и строк не задаёт – ставить раньше Loaded безопасно.
+    /// </summary>
+    public static void ApplyMarksNow(DependencyObject root)
+    {
+        if (root is DataGrid grid && GetEnabled(grid))
+        {
+            ApplyEditableMark(grid);
+        }
+
+        foreach (var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+        {
+            ApplyMarksNow(child);
+        }
+    }
+
     private static void ApplyEditableMark(DataGrid grid)
     {
+        // ОДИН РАЗ НА ТАБЛИЦУ (просьба пользователя, 04.10.2026, тест 148): Loaded приходит при каждом возврате на
+        // ярлык, и прежде стиль строился заново ПОВЕРХ уже поставленного нами же – стили вкладывались друг в друга, и
+        // все ячейки перестраивались при каждом переходе («Умолчания»: полсекунды на ярлык при 56 строках).
+        if (AppliedMark.TryGetValue(grid, out var applied) && ReferenceEquals(grid.CellStyle, applied))
+        {
+            return;
+        }
+
         var style = new Style(typeof(DataGridCell), grid.CellStyle);
 
         style.Setters.Add(new Setter(Control.BorderBrushProperty, MarkBinding(grid, brush: true)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, MarkBinding(grid, brush: false)));
+
+        // ПОЧЕМУ ЯЧЕЙКА НЕ ПРАВИТСЯ (просьба пользователя, 05.10.2026: «из некоторых объектов нельзя изъять часть –
+        // странная ошибка»): запертое поле с известной причиной (FieldEntry.LockTip) показывает её подсказкой.
+        var tip = new MultiBinding { Converter = LockTipOf.Instance };
+        tip.Bindings.Add(new Binding("DataContext") { RelativeSource = new RelativeSource(RelativeSourceMode.Self) });
+        tip.Bindings.Add(new Binding("Column") { RelativeSource = new RelativeSource(RelativeSourceMode.Self) });
+        tip.Bindings.Add(new Binding
+        {
+            Path = new PropertyPath(MarkVersionProperty),
+            RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor) { AncestorType = typeof(DataGrid) }
+        });
+        style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, tip));
 
         // Подсветки текущей ячейки НЕТ: она забивает зелёную обводку. Положение видно
         // по открытому редактору — правка открывается сразу при переходе.
@@ -558,6 +669,7 @@ public static class EditFlow
         style.Triggers.Add(selected);
 
         grid.CellStyle = style;
+        AppliedMark.AddOrUpdate(grid, style);
 
         var rowStyle = new Style(typeof(DataGridRow), grid.RowStyle);
         var rowSelected = new Trigger { Property = DataGridRow.IsSelectedProperty, Value = true };
@@ -568,6 +680,10 @@ public static class EditFlow
         }
 
         rowStyle.Triggers.Add(rowSelected);
+        var futureMoment = new DataTrigger { Binding = new Binding(nameof(FieldEntry.IsFutureMoment)), Value = true };
+        futureMoment.Setters.Add(new Setter(Control.BackgroundProperty,
+            new SolidColorBrush(Color.FromRgb(255, 248, 214))));
+        rowStyle.Triggers.Add(futureMoment);
         grid.RowStyle = rowStyle;
     }
 
@@ -608,6 +724,22 @@ public static class EditFlow
         return b;
     }
 
+    /// <summary>Подсказка запертой ячейки – причина (FieldEntry.LockTip), иначе подсказки нет.</summary>
+    private sealed class LockTipOf : IMultiValueConverter
+    {
+        public static readonly LockTipOf Instance = new();
+
+        public object? Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+        {
+            var item = values.Length > 0 && values[0] != DependencyProperty.UnsetValue ? values[0] : null;
+            var column = values.Length > 1 ? values[1] as DataGridColumn : null;
+            return FieldOf(item, column) is { IsReadOnly: true, LockTip: { Length: > 0 } text } ? Lang.T(text) : null;
+        }
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+            => throw new NotSupportedException();
+    }
+
     /// <summary>Ячейка редактируема → зелёная рамка, нет → без рамки.</summary>
     private sealed class EditableMark : IMultiValueConverter
     {
@@ -627,7 +759,7 @@ public static class EditFlow
             var item = values.Length > 0 && values[0] != DependencyProperty.UnsetValue ? values[0] : null;
             var column = values.Length > 1 ? values[1] as DataGridColumn : null;
 
-            var editable = FieldOf(item, column) is not null && IsEditable(_grid, item, column);
+            var editable = FieldOf(item, column) is not null && IsMarked(_grid, item, column);
 
             if (_brush)
             {
@@ -680,12 +812,12 @@ public static class EditFlow
             {
                 var columns = _grid.Columns.OrderBy(c => c.DisplayIndex).ToList();
                 var i = columns.IndexOf(column) + step;
-                return i >= 0 && i < columns.Count && IsEditable(_grid, item, columns[i]);
+                return i >= 0 && i < columns.Count && IsMarked(_grid, item, columns[i]);
             }
 
             var items = _grid.Items.Cast<object>().ToList();
             var j = items.IndexOf(item) + step;
-            return j >= 0 && j < items.Count && IsEditable(_grid, items[j], column);
+            return j >= 0 && j < items.Count && IsMarked(_grid, items[j], column);
         }
 
         public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
@@ -710,7 +842,118 @@ public static class EditFlow
            && column?.IsReadOnly != true
            // СВОЙСТВО НАЗВАНИЯ (Фт, Сч, Вщ) правится выпадающим словарём прямо в ячейке, а не
            // правкой ячейки (решение пользователя, 11.09.2026): курсор Enter/Tab его обходит.
-           && FieldOf(item, column) is { IsReadOnly: false, IsTrait: false };
+           && FieldOf(item, column) is { IsReadOnly: false, IsChooser: false };
+
+    /// <summary>
+    /// ОБВОДКА – У ВСЕГО, ЧТО ПРАВИТСЯ (просьба пользователя, 06.10.2026): у полей ввода и у открытого списка «Единица
+    /// измерения» / «Ед.» – он правится выбором прямо в ячейке, и механизм ввода его обходит (столбец помечен
+    /// «только чтение»), но поле редактируемое – и в рамке вместе с прочими. То же у словарей «Фт», «Сч», «Вщ», «Рз» (просьба
+    /// пользователя, 06.10.2026).
+    /// </summary>
+    private static bool IsMarked(DataGrid grid, object? item, DataGridColumn? column)
+        => IsEditable(grid, item, column)
+           || (!grid.IsReadOnly
+               // Строка-поле (форма) отвечает за всю строку – рамка только у столбца значения, не у имени поля.
+               && (item is not FieldEntry || column?.IsReadOnly != true)
+               && FieldOf(item, column) is { IsChooser: true, IsReadOnly: false });
+
+    // ==================== Списки единиц с клавиатуры (пробно, 09.10.2026) ====================
+
+    /// <summary>
+    /// СПИСОК ЕДИНИЦ – ОСТАНОВКА ПРИ ОБХОДЕ КЛАВИШАМИ (просьба пользователя, 09.10.2026; пробно – может быть откачено): прежде
+    /// Enter/Tab/стрелки его пропускали, выбрать единицу можно было только мышью. Теперь курсор встаёт на список (рамка та же),
+    /// Space, F4 или Alt+↓ раскрывают его, стрелки выбирают, Enter – выбрать и закрыть, Esc – закрыть; у закрытого списка
+    /// Enter/Tab/↓ ведут дальше, ↑/Shift+Tab – назад. Словари «Фт», «Сч», «Вщ», «Рз» – по-прежнему мышью. С 15.10.2026 так же –
+    /// список ссылки на субъекта (единый механизм, FieldEntry.IsKeyChooser; решение пользователя).
+    /// </summary>
+    private static bool IsKeyChooser(DataGrid grid, object? item, DataGridColumn? column)
+        => !grid.IsReadOnly
+           && (item is not FieldEntry || column?.IsReadOnly != true)
+           && FieldOf(item, column) is { IsKeyChooser: true, IsReadOnly: false };
+
+    /// <summary>Остановка обхода: поле ввода либо список единиц.</summary>
+    private static bool IsStop(DataGrid grid, object? item, DataGridColumn? column)
+        => IsEditable(grid, item, column) || IsKeyChooser(grid, item, column);
+
+    /// <summary>Встать на список в ячейке (не открывая правки): ячейка текущая, фокус – на списке.</summary>
+    private static void FocusChooser(DataGrid grid, object item, DataGridColumn column)
+    {
+        grid.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            grid.SelectedItem = item;
+            grid.CurrentCell = new DataGridCellInfo(item, column);
+            grid.ScrollIntoView(item);
+
+            // Фокус – тактом позже: смена текущей ячейки сама ставит фокус на ячейку и перебила бы наш.
+            grid.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (ChooserIn(grid, item, column) is not { } combo)
+                {
+                    Trace($"список не найден: {Describe(item, column)}");
+                    return;
+                }
+
+                // В разметке список нефокусируемый (мышью он не уводит курсор из правки) – на время остановки снимаем запрет.
+                if (!combo.Focusable)
+                {
+                    combo.Focusable = true;
+                    combo.IsKeyboardFocusWithinChanged += ReleaseFocusable;
+                }
+
+                combo.Focus();
+            }), DispatcherPriority.ContextIdle);
+        }), DispatcherPriority.Background);
+    }
+
+    /// <summary>Список ячейки: в самой ячейке, а если её контейнер не нашёлся – в строке, по полю списка.</summary>
+    private static ComboBox? ChooserIn(DataGrid grid, object item, DataGridColumn column)
+    {
+        if (CellFor(grid, item, column) is { } cell && FindChild<ComboBox>(cell) is { } inCell)
+        {
+            return inCell;
+        }
+
+        if (grid.ItemContainerGenerator.ContainerFromItem(item) is not DataGridRow row)
+        {
+            return null;
+        }
+
+        var field = FieldOf(item, column);
+        var stack = new Stack<DependencyObject>();
+        stack.Push(row);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node is ComboBox { IsEditable: false } c && (ReferenceEquals(c.DataContext, field) || (field is null && ReferenceEquals(c.DataContext, item))))
+            {
+                return c;
+            }
+
+            for (var i = VisualTreeHelper.GetChildrenCount(node) - 1; i >= 0; i--)
+            {
+                stack.Push(VisualTreeHelper.GetChild(node, i));
+            }
+        }
+
+        return null;
+    }
+
+    private static void ReleaseFocusable(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is ComboBox combo && e.NewValue is false && !combo.IsDropDownOpen)
+        {
+            combo.IsKeyboardFocusWithinChanged -= ReleaseFocusable;
+            combo.Focusable = false;
+        }
+    }
+
+    /// <summary>Список единиц под фокусом в этой таблице (null – фокус не на нём).</summary>
+    private static ComboBox? FocusedChooser(DataGrid grid)
+        => FindParent<ComboBox>(Keyboard.FocusedElement as DependencyObject) is { IsEditable: false } combo
+           && combo.DataContext is FieldEntry or IFieldRow
+           && FindParent<DataGrid>(combo) == grid
+            ? combo
+            : null;
 
     private static void OnBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
     {
@@ -733,7 +976,8 @@ public static class EditFlow
         // правку: иначе шаблон ячейки подменяется редактором прямо во время нажатия, и
         // календарь не успевает раскрыться. Значение он вставит сам.
         if (FindParent<System.Windows.Controls.Primitives.ButtonBase>(e.OriginalSource as DependencyObject) is not null
-            || FindParent<DatePicker>(e.OriginalSource as DependencyObject) is not null)
+            || FindParent<DatePicker>(e.OriginalSource as DependencyObject) is not null
+            || FindParent<ComboBox>(e.OriginalSource as DependencyObject) is not null)
         {
             Trace($"щелчок по кнопке в ячейке ({e.OriginalSource?.GetType().Name}) – правку не открываем");
             return;
@@ -812,6 +1056,45 @@ public static class EditFlow
         // и потому вёл себя для пользователя непредсказуемо.
         var shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
+        // СПИСОК ЕДИНИЦ ПОД ФОКУСОМ (пробно, 09.10.2026): раскрытый ведёт себя сам (стрелки, Enter, Esc), закрытый раскрывает
+        // пробел (F4 и Alt+↓ – штатно у списка).
+        var chooser = FocusedChooser(grid);
+        if (chooser is not null)
+        {
+            if (chooser.IsDropDownOpen)
+            {
+                return;
+            }
+
+            if (e.Key == Key.Space)
+            {
+                chooser.IsDropDownOpen = true;
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // ПОЛЯ СТОЛБЦАМИ – СТРЕЛКИ ПО СЕТКЕ (решение пользователя, 18.10.2026).
+        if (!shift && e.Key is Key.Down or Key.Up or Key.Left or Key.Right && IsColumnar(grid))
+        {
+            if (_moving)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (GridArrow(grid, e.Key, chooser))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key is Key.Left or Key.Right)
+            {
+                return;   // курсор не на краю текста либо в строке дальше править нечего – стрелка остаётся полю
+            }
+        }
+
         // Shift обращает движение и у Enter — раз он обращает его у Tab.
         var forward = (e.Key is Key.Enter && !shift) || e.Key == Key.Down
                       || (e.Key == Key.Tab && !shift);
@@ -846,6 +1129,23 @@ public static class EditFlow
 
         // Правку текущей ячейки фиксируем, иначе следующая откроется до записи значения.
         grid.CommitEdit(DataGridEditingUnit.Cell, true);
+
+        // «РАБОТА ВЫПОЛНЕНА»: число и список единиц времени – две остановки одной ячейки (09.10.2026).
+        if (FieldOf(grid.CurrentCell.Item, grid.CurrentCell.Column) is { HasTimeUnits: true } labour
+            && grid.CurrentCell.Item is { } labourItem && grid.CurrentCell.Column is { } labourColumn)
+        {
+            if (forward && chooser is null)
+            {
+                FocusChooser(grid, labourItem, labourColumn);
+                return;
+            }
+
+            if (backward && chooser is not null && !labour.IsReadOnly)
+            {
+                BeginEditAt(grid, labourItem, labourColumn);
+                return;
+            }
+        }
 
         if (backward)
         {
@@ -1066,6 +1366,138 @@ public static class EditFlow
     /// Следующая редактируемая ячейка после указанной: сначала вправо по столбцам,
     /// затем на следующую строку. null — редактируемых больше нет.
     /// </summary>
+    // ==================== Поля столбцами: стрелки по сетке ====================
+
+    /// <summary>
+    /// ПОЛЯ РАСПОЛОЖЕНЫ СТОЛБЦАМИ (решение пользователя, 18.10.2026): строка таблицы – запись (объект, название), поля – её столбцы
+    /// (таблица ввода «Добавить», окно цены, «Было/Станет»…). У формы «Поле/Значение» строка – само поле: там ↓/↑ – к следующему
+    /// значению, как прежде.
+    /// </summary>
+    private static bool IsColumnar(DataGrid grid) => grid.CurrentCell.Item is { } item and not FieldEntry && FieldOf(item, grid.CurrentCell.Column) is not null;
+
+    /// <summary>
+    /// СТРЕЛКИ ПО СЕТКЕ: ↓/↑ – ближайшее редактируемое значение в том же столбце ниже/выше (ниже нет – следующая таблица окна,
+    /// ярлык, кнопка подтверждения, как у Enter; выше нет – предыдущая таблица); ←/→ – соседнее в той же строке, в том числе список
+    /// единиц в ячейке числа («Работа выполнена», «Цена»). В тексте ←/→ уходят из поля, только когда курсор на краю (или выделено
+    /// всё), иначе двигают курсор в тексте. Возвращает true, если клавиша обработана.
+    /// </summary>
+    private static bool GridArrow(DataGrid grid, Key key, ComboBox? chooser)
+    {
+        var item = grid.CurrentCell.Item;
+        var column = grid.CurrentCell.Column;
+        if (item is null || column is null)
+        {
+            return false;
+        }
+
+        if (key is Key.Left or Key.Right)
+        {
+            if (chooser is null && !AtTextEdge(key == Key.Left))
+            {
+                return false;
+            }
+
+            var labour = FieldOf(item, column) is { HasTimeUnits: true } f ? f : null;
+            if (key == Key.Right && labour is not null && chooser is null)
+            {
+                CommitFocusedEditor();
+                grid.CommitEdit(DataGridEditingUnit.Cell, true);
+                FocusChooser(grid, item, column);
+                return true;
+            }
+
+            if (key == Key.Left && labour is { IsReadOnly: false } && chooser is not null)
+            {
+                BeginEditAt(grid, item, column);
+                return true;
+            }
+
+            var columns = grid.Columns.OrderBy(c => c.DisplayIndex).ToList();
+            var at = columns.IndexOf(column);
+            var step = key == Key.Right ? 1 : -1;
+            for (var c = at + step; c >= 0 && c < columns.Count; c += step)
+            {
+                if (IsStop(grid, item, columns[c]))
+                {
+                    CommitFocusedEditor();
+                    grid.CommitEdit(DataGridEditingUnit.Cell, true);
+                    GoTo(grid, item, columns[c], toChooserOfLabour: key == Key.Left);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        CommitFocusedEditor();
+        grid.CommitEdit(DataGridEditingUnit.Cell, true);
+
+        var items = grid.Items.Cast<object>().ToList();
+        var row = items.IndexOf(item);
+        var down = key == Key.Down;
+        for (var r = row + (down ? 1 : -1); r >= 0 && r < items.Count; r += down ? 1 : -1)
+        {
+            if (IsStop(grid, items[r], column))
+            {
+                GoTo(grid, items[r], column, toChooserOfLabour: false);
+                return true;
+            }
+        }
+
+        if (down)
+        {
+            grid.CommitEdit(DataGridEditingUnit.Row, true);
+            if (MoveToNextGrid(grid) || MoveToNextTab(grid))
+            {
+                return true;
+            }
+
+            if (GetOkButton(grid) is { } ok)
+            {
+                ok.Focus();
+                return true;
+            }
+        }
+        else if (MoveToPrevGrid(grid))
+        {
+            return true;
+        }
+
+        // Дальше некуда – остаёмся на месте (правка закрыта фиксацией – вернуть её).
+        GoTo(grid, item, column, toChooserOfLabour: chooser is not null);
+        return true;
+    }
+
+    /// <summary>Встать на значение: поле ввода – правка, список – фокус на нём; у числа со списком единиц – на список, если просят.</summary>
+    private static void GoTo(DataGrid grid, object item, DataGridColumn column, bool toChooserOfLabour)
+    {
+        if (IsKeyChooser(grid, item, column)
+            || (toChooserOfLabour && FieldOf(item, column) is { HasTimeUnits: true }))
+        {
+            FocusChooser(grid, item, column);
+            return;
+        }
+
+        BeginEditAt(grid, item, column);
+    }
+
+    /// <summary>Курсор поля ввода на краю текста (или выделено всё, или фокус не в тексте): стрелка может уйти из поля.</summary>
+    private static bool AtTextEdge(bool left)
+    {
+        if (Keyboard.FocusedElement is not System.Windows.Controls.TextBox box)
+        {
+            return true;
+        }
+
+        var length = box.Text?.Length ?? 0;
+        if (box.SelectionLength > 0)
+        {
+            return box.SelectionLength >= length;
+        }
+
+        return left ? box.CaretIndex == 0 : box.CaretIndex >= length;
+    }
+
     private static DataGridCellInfo? NextEditable(DataGrid grid, DataGridCellInfo from)
     {
         var items = grid.Items.Cast<object>().ToList();
@@ -1083,7 +1515,7 @@ public static class EditFlow
             var start = r == rowIndex ? colIndex + 1 : 0;
             for (var c = start; c < columns.Count; c++)
             {
-                if (IsEditable(grid, items[r], columns[c]))
+                if (IsStop(grid, items[r], columns[c]))
                 {
                     return new DataGridCellInfo(items[r], columns[c]);
                 }
@@ -1157,6 +1589,18 @@ public static class EditFlow
         }
     }
 
+    /// <summary>Фиксация перед сменой варианта действия без обхода строк и ячеек окна.</summary>
+    internal static void CommitChoiceEdits(DependencyObject scope)
+    {
+        // Все таблицы EditFlow уже зарегистрированы. Снимок нужен на случай перестройки
+        // окна из обработчика фиксации; одну таблицу фиксируем один раз даже после повторного Enabled.
+        var seen = new HashSet<DataGrid>();
+        foreach (var reference in Grids.ToArray())
+            if (reference.TryGetTarget(out var grid) && GetEnabled(grid) && seen.Add(grid)
+                && (ReferenceEquals(grid, scope) || grid.IsDescendantOf(scope)))
+                grid.CommitEdit(DataGridEditingUnit.Row, true);
+    }
+
     public static bool FocusInvalid(DependencyObject anyElementOfWindow)
     {
         var grids = new List<DataGrid>();
@@ -1165,8 +1609,9 @@ public static class EditFlow
         // Сначала — ВИДИМЫЕ таблицы (в окне у ярлыка две таблицы: таблица и форма, видна одна;
         // курсор нужен именно в видимой, иначе он «уходит на строку» в скрытой копии). Если в
         // видимых не нашлось — ищем в скрытых (например, на другом ярлыке) и переключаем ярлык.
+        // Окна, спрятанные под другим встроенным окном (OverlayStack, 20.10.2026), не трогаем: ошибка – в показанном окне.
         return TryFocusInvalidIn(grids.Where(g => g.IsVisible))
-               || TryFocusInvalidIn(grids.Where(g => !g.IsVisible));
+               || TryFocusInvalidIn(grids.Where(g => !g.IsVisible && !OverlayStack.IsCovered(g)));
     }
 
     private static bool TryFocusInvalidIn(IEnumerable<DataGrid> grids)
@@ -1284,7 +1729,7 @@ public static class EditFlow
             var start = r == rowIndex ? colIndex - 1 : columns.Count - 1;
             for (var c = start; c >= 0; c--)
             {
-                if (IsEditable(grid, items[r], columns[c]))
+                if (IsStop(grid, items[r], columns[c]))
                 {
                     return new DataGridCellInfo(items[r], columns[c]);
                 }
@@ -1292,6 +1737,51 @@ public static class EditFlow
         }
 
         return null;
+    }
+
+    /// <summary>Области окон, где стрелка вверх с кнопок уже подключена (см. <see cref="HookButtonsUp"/>).</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIElement, object> ButtonsUpHooked = new();
+
+    /// <summary>
+    /// СТРЕЛКА ВВЕРХ С КНОПКИ ОКНА – НА ПОСЛЕДНЕЕ ПРАВИМОЕ ЗНАЧЕНИЕ (ошибка пользователя, 17.10.2026): Enter с последнего значения уводит на
+    /// кнопку подтверждения, а обратно стрелка вверх шла штатной навигацией WPF – к ближайшему элементу выше, то есть к подписи поля
+    /// («Работа выполнена») в столбце «Поле», где править нечего. Теперь с любой кнопки окна вне таблиц («Назад», «Изменить» и т. п.)
+    /// стрелка вверх открывает последнее редактируемое значение последней видимой таблицы окна.
+    /// </summary>
+    private static void HookButtonsUp(DataGrid grid)
+    {
+        if (ScopeOf(grid) is not UIElement scope || ButtonsUpHooked.TryGetValue(scope, out _))
+        {
+            return;
+        }
+
+        ButtonsUpHooked.Add(scope, new object());
+        scope.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler((_, e) =>
+        {
+            if (e.Key != Key.Up || Keyboard.Modifiers != ModifierKeys.None
+                || e.OriginalSource is not System.Windows.Controls.Primitives.ButtonBase button
+                || FindParent<DataGrid>(button) is not null || FindParent<ComboBox>(button) is not null)
+            {
+                return;
+            }
+
+            var grids = new List<DataGrid>();
+            CollectGrids(scope, grids);
+            for (var k = grids.Count - 1; k >= 0; k--)
+            {
+                var g = grids[k];
+                if (!g.IsVisible || g.Items.Count == 0 || PrevEditable(g, default) is not { } cell)
+                {
+                    continue;
+                }
+
+                Trace($"стрелка вверх с кнопки «{button.Content}» – в таблицу {g.Name}");
+                e.Handled = true;
+                g.Focus();
+                BeginEditAt(g, cell.Item, cell.Column);
+                return;
+            }
+        }), handledEventsToo: false);
     }
 
     /// <summary>
@@ -1367,6 +1857,13 @@ public static class EditFlow
     {
         if (item is null || column is null)
         {
+            return;
+        }
+
+        // Список единиц – не правка ячейки, а фокус на списке (пробно, 09.10.2026).
+        if (!IsEditable(grid, item, column) && IsKeyChooser(grid, item, column))
+        {
+            FocusChooser(grid, item, column);
             return;
         }
 

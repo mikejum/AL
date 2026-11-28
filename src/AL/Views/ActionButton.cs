@@ -21,7 +21,11 @@ public static class ActionButton
 {
     public static readonly DependencyProperty IsActionProperty =
         DependencyProperty.RegisterAttached("IsAction", typeof(bool), typeof(ActionButton),
-            new PropertyMetadata(false));
+            new PropertyMetadata(false, (target, e) =>
+            {
+                if (e.NewValue is true && target is FrameworkElement button && button.ToolTip is null)
+                    button.SetCurrentValue(FrameworkElement.ToolTipProperty, "Ctrl+Enter");
+            }));
 
     public static bool GetIsAction(DependencyObject o) => (bool)o.GetValue(IsActionProperty);
 

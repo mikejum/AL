@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -63,6 +60,21 @@ public sealed class ReserveAutoTests : IDisposable
 
     private IReadOnlyList<MergeObjectInfo> Negative(string name) => LiveAll(name).Where(i => i.Planned).ToList();
 
+    /// <summary>Необеспеченное ОБЯЗАТЕЛЬСТВО отдать по названию (плановая передача Ивану без выбора вещи).</summary>
+    private void ObligationByName(int mate, string name, int qty, DateTime term)
+    {
+        var reg = Moment();
+        var side = new ExchangeSideInput(reg, term, null, NoValues, NoValues, NoValues);
+        _db.Repo.ExchangePlannedByNames(_db.Me, mate, new[] { new PlannedExchangeItem(name, 0, qty) },
+            Array.Empty<PlannedExchangeItem>(), side, side, operationNumber: 11);
+    }
+
+    private IReadOnlyList<MergeObjectInfo> MyNegative(string name)
+        => LiveAll(name).Where(i => i.Planned && i.SubjectId == _db.Me && (i.Quantity ?? 0) < 0).ToList();
+
+    private IReadOnlyList<MergeObjectInfo> MyFactual(string name)
+        => LiveAll(name).Where(i => !i.Planned && i.SubjectId == _db.Me).ToList();
+
     /// <summary>Пары взаимны, величины равны.</summary>
     private void AssertPairsEqual(string name)
     {
@@ -90,17 +102,16 @@ public sealed class ReserveAutoTests : IDisposable
     }
 
     [Fact]
-    public void Отрицательный_по_названию_резервирует_равную_часть_тёзки()
+    public void Отрицательный_по_названию_не_резервирует_тёзку()
     {
+        // НЕОБЯЗАТЕЛЬСТВО АВТОМАТИЧЕСКИ НЕ РЕЗЕРВИРУЕТСЯ (решение пользователя, 01.10.2026; прежде
+        // резервировалась равная часть тёзки): созданное без привязки к вещи живёт само по себе.
         Add("Кирпич", 10);
 
         NegativeByName("Кирпич", 4, _t0.AddDays(5));
 
-        var reserve = Factual("Кирпич").Single(i => i.Reserved);
-        Assert.Equal(4, reserve.Quantity);
-        Assert.Equal(6, Factual("Кирпич").Single(i => !i.Reserved).Quantity);
-        Assert.Equal(-4, Negative("Кирпич").Single().Quantity);
-        AssertPairsEqual("Кирпич");
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);
+        Assert.Equal(10, Factual("Кирпич").Single().Quantity);
     }
 
     [Fact]
@@ -121,47 +132,68 @@ public sealed class ReserveAutoTests : IDisposable
     }
 
     [Fact]
-    public void Новый_положительный_резервируется_к_ждущему_необязательству()
+    public void Новый_положительный_не_резервируется_к_необязательству()
     {
+        // Решение пользователя, 01.10.2026: к необязательству новый тёзка не привязывается.
         NegativeByName("Кирпич", 4, _t0.AddDays(5));
-        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);   // резервировать было нечего
 
         Add("Кирпич", 10);
 
-        Assert.Equal(4, Factual("Кирпич").Single(i => i.Reserved).Quantity);
-        Assert.Equal(6, Factual("Кирпич").Single(i => !i.Reserved).Quantity);
-        Assert.True(Negative("Кирпич").Single().Reserved);
-        AssertPairsEqual("Кирпич");
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);
+    }
+
+    [Fact]
+    public void Положительный_плановый_пары_не_ищет_и_в_пару_не_берётся()
+    {
+        // ПРОВЕРКА ПРАВИЛА (просьба пользователя, 04.10.2026): ожидаемое поступление (положительный плановый, создан
+        // без выбора объекта – «Добавить» будущим моментом) резерва не несёт: пары не ищет и сам двойником не служит.
+        // Пару ему могли бы составить лишь отрицательные – свободное обязательство отдать Ивану здесь есть.
+        var mate = _db.AddSubject("Иван", own: true);
+        ObligationByName(mate, "Кирпич", 4, _t0.AddDays(5));
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);
+
+        _db.Repo.AddObjectsWithMerge(_db.Me, null, Moment(),
+            new[] { new ObjectAddData(CatalogRef("Кирпич"), _t0.AddDays(3), 10, null, null) }, NoValues, NoValues);
+        Assert.Contains(LiveAll("Кирпич"), i => i.Planned && i.SubjectId == _db.Me && (i.Quantity ?? 0) > 0);
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);
+
+        // И новое обязательство отдать положительного планового в пару не берёт.
+        ObligationByName(mate, "Кирпич", 2, _t0.AddDays(6));
+        Assert.DoesNotContain(LiveAll("Кирпич"), i => i.Reserved);
     }
 
     [Fact]
     public void Остаток_ищет_следующего_двойника()
     {
-        NegativeByName("Кирпич", 2, _t0.AddDays(5));
-        NegativeByName("Кирпич", 3, _t0.AddDays(6));
+        // На обязательствах: необязательства автоматически не резервируются (решение пользователя, 01.10.2026).
+        var mate = _db.AddSubject("Иван", own: true);
+        ObligationByName(mate, "Кирпич", 2, _t0.AddDays(5));
+        ObligationByName(mate, "Кирпич", 3, _t0.AddDays(6));
 
         Add("Кирпич", 10);
 
         // Ближний срок первым, затем следующий; свободна лишь пятёрка.
-        Assert.All(Negative("Кирпич"), n => Assert.True(n.Reserved));
-        Assert.Equal(new[] { 2, 3 }, Factual("Кирпич").Where(i => i.Reserved).Select(i => i.Quantity ?? 0).OrderBy(q => q));
-        Assert.Equal(5, Factual("Кирпич").Single(i => !i.Reserved).Quantity);
+        Assert.All(MyNegative("Кирпич"), n => Assert.True(n.Reserved));
+        Assert.Equal(new[] { 2, 3 }, MyFactual("Кирпич").Where(i => i.Reserved).Select(i => i.Quantity ?? 0).OrderBy(q => q));
+        Assert.Equal(5, MyFactual("Кирпич").Single(i => !i.Reserved).Quantity);
         AssertPairsEqual("Кирпич");
     }
 
     [Fact]
-    public void Одно_необязательство_покрывается_несколькими_тёзками()
+    public void Одно_обязательство_покрывается_несколькими_тёзками()
     {
+        // На обязательствах (решение пользователя, 01.10.2026: необязательства сами не резервируются).
+        var mate = _db.AddSubject("Иван", own: true);
         Add("Кирпич", 2);
-        NegativeByName("Кирпич", 2, _t0.AddDays(5));   // пара 2↔2
-        Add("Кирпич", 3);                               // зарезервированной двойке не тёзка — свободна
-        Assert.Single(Factual("Кирпич"), i => !i.Reserved);
+        ObligationByName(mate, "Кирпич", 2, _t0.AddDays(5));   // пара 2↔2
+        Add("Кирпич", 3);                                        // зарезервированной двойке не тёзка — свободна
+        Assert.Single(MyFactual("Кирпич"), i => !i.Reserved);
 
-        NegativeByName("Кирпич", 4, _t0.AddDays(6));   // −4: тройка целиком, −1 без покрытия
+        ObligationByName(mate, "Кирпич", 4, _t0.AddDays(6));   // −4: тройка целиком, −1 без покрытия
 
-        var negatives = Negative("Кирпич");
+        var negatives = MyNegative("Кирпич");
         Assert.Equal(-1, negatives.Single(i => !i.Reserved).Quantity);
-        Assert.DoesNotContain(Factual("Кирпич"), i => !i.Reserved);
+        Assert.DoesNotContain(MyFactual("Кирпич"), i => !i.Reserved);
         AssertPairsEqual("Кирпич");
     }
 

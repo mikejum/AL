@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.Views;
@@ -20,10 +17,10 @@ namespace AL.ViewModels;
 /// и опирается не на операцию, а на САМУ БАЗУ: читаем названия денежных объектов без валюты и
 /// смотрим, не появилось ли среди них такого, о котором мы ещё не говорили.
 ///
-/// ВЕДЁМ ЗА РУКУ, А НЕ ОТПРАВЛЯЕМ ИСКАТЬ. Открывается не сама таблица допсправочника
-/// (записи о новом объекте там ещё нет — её и надо завести), а её ОКНО ДОБАВЛЕНИЯ с уже
-/// вписанным названием и курсором на «Валюте». Записал валюту, и если она НЕ основная —
-/// следом открывается окно правки записи «Справочника объектов» с курсором на «Цене»: у
+/// ВЕДЁМ ЗА РУКУ, А НЕ ОТПРАВЛЯЕМ ИСКАТЬ. Открывается не сама таблица, а ОКНО ПРАВКИ записи
+/// «Справочника объектов» с курсором на «Валюте» (с 05.10.2026 – столбец самого справочника,
+/// прежде – окно допсправочника «Названия»). Записал валюту, и если она НЕ основная, а цены
+/// нет — следом то же окно с курсором на «Цене»: у
 /// неосновной валюты без цены в основной стоимость не посчитать. Отказался записывать —
 /// цепочка обрывается, и пользователь возвращается туда, откуда пришёл: в окно операции,
 /// которой денежный объект создан.
@@ -36,9 +33,7 @@ namespace AL.ViewModels;
 /// </summary>
 public static class MoneyObjectNotice
 {
-    private const string CatalogObjects = "Справочник объектов";
-    private const string OwnerField = "Название";
-    private const string CurrencyField = "Валюта";
+    private const string CurrencyField = PriceCatalog.Currency;
 
     private static IReferenceRepository? _repo;
     private static IDialogService? _dialog;
@@ -50,6 +45,9 @@ public static class MoneyObjectNotice
     /// и те, о которых уже спросили в этом сеансе (второй раз не спрашиваем).
     /// </summary>
     private static readonly HashSet<string> Asked = new(StringComparer.CurrentCultureIgnoreCase);
+
+    /// <summary>То же для напоминания о ЦЕНЕ неосновной валюты (06.10.2026): названия, о цене которых говорить не надо.</summary>
+    private static readonly HashSet<string> AskedPrice = new(StringComparer.CurrentCultureIgnoreCase);
 
     /// <summary>Исходный набор снят — напоминание в работе.</summary>
     private static bool _armed;
@@ -63,6 +61,20 @@ public static class MoneyObjectNotice
     /// Экраны живут весь сеанс, и без такого признака кэш висел бы до закрытия программы.
     /// </summary>
     public static int CurrencyGeneration { get; private set; }
+
+    /// <summary>Валюта записана мимо напоминания (окно обязательной цены, NewNamePriceNotice.Request, 09.10.2026).</summary>
+    public static void CurrencyWritten() => CurrencyGeneration++;
+
+    /// <summary>Цена и валюта уже были предложены в форме успешно записанного действия.</summary>
+    internal static void HandledInAction(IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            Asked.Add(name);
+            AskedPrice.Add(name);
+        }
+        CurrencyWritten();
+    }
 
     /// <summary>
     /// Завести напоминание при запуске: запомнить службы и снять ИСХОДНЫЙ НАБОР. Всё, что в базе
@@ -97,10 +109,18 @@ public static class MoneyObjectNotice
     {
         try
         {
+            // Оба набора одним запросом (07.10.2026).
+            var (withoutCurrency, withoutPrice) = repo.MoneyNotices(UserSettings.Current.MainCurrency);
             Asked.Clear();
-            foreach (var name in repo.MoneyNamesWithoutCurrency())
+            foreach (var name in withoutCurrency)
             {
                 Asked.Add(name);
+            }
+
+            AskedPrice.Clear();
+            foreach (var name in withoutPrice)
+            {
+                AskedPrice.Add(name);
             }
 
             _lastMax = repo.MaxObjectId();
@@ -154,18 +174,17 @@ public static class MoneyObjectNotice
             // Новое — то, чего в наборе ещё нет. Набор читается заново каждый раз, поэтому
             // «пропустить» появление объекта нельзя: даже если проверку почему-то не позвали
             // сразу после операции, она сработает при следующей.
+            //
+            // ОБА НАБОРА ОДНИМ ЗАПРОСОМ (07.10.2026): набор «без цены» прежде читался после окон валюты, но окно валюты
+            // меняет только своё название, а оно уже в AskedPrice – итог тот же.
+            var (withoutCurrency, withoutPrice) = repo.MoneyNotices(UserSettings.Current.MainCurrency);
             var fresh = new List<string>();
-            foreach (var name in repo.MoneyNamesWithoutCurrency())
+            foreach (var name in withoutCurrency)
             {
                 if (Asked.Add(name))
                 {
                     fresh.Add(name);
                 }
-            }
-
-            if (fresh.Count == 0)
-            {
-                return false;
             }
 
             // БЕЗ ВОПРОСА — СРАЗУ ОКНО ВАЛЮТЫ (решение пользователя, 23.09.2026; тест 83,
@@ -176,6 +195,7 @@ public static class MoneyObjectNotice
             // объекта). Ведём по очереди; отказались записывать — дальше не тащим.
             foreach (var name in fresh)
             {
+                AskedPrice.Add(name); // о цене этого названия спросит окно валюты, второй раз не спрашиваем
                 if (!SetCurrency(repo, dialog, shell, objects, name))
                 {
                     return written;
@@ -183,6 +203,17 @@ public static class MoneyObjectNotice
 
                 written = true;
                 CurrencyGeneration++;   // набор валютных названий у экранов устарел
+            }
+
+            // ЦЕНА НЕОСНОВНОЙ ВАЛЮТЫ – И ТОГДА, КОГДА ВАЛЮТА УЖЕ ЗАПИСАНА (ошибка пользователя, 06.10.2026): в новом
+            // интерфейсе «Добавить» пишет валюту названия сам (выбрана вместе с единицей), окна валюты нет – и цены
+            // (курса) никто не спрашивал. Новое название неосновной валюты без цены – окно цены, как после окна валюты.
+            foreach (var name in withoutPrice)
+            {
+                if (AskedPrice.Add(name) && !SetPrice(dialog, shell, objects, name))
+                {
+                    return written;
+                }
             }
         }
         catch (Exception ex)
@@ -197,81 +228,83 @@ public static class MoneyObjectNotice
     }
 
     /// <summary>
-    /// Окно записи допсправочника «Валюта» с уже вписанным названием и курсором на валюте:
-    /// ДОБАВЛЕНИЕ, если записи ещё нет, и ПРАВКА, если она есть (с пустой валютой). Возвращает
-    /// false, если пользователь записывать отказался — цепочку дальше не ведём.
+    /// Окно ПРАВКИ записи «Справочника объектов» с курсором на «Валюте»: «Валюта» – столбец самого
+    /// справочника (решение пользователя, 05.10.2026; прежде – окно записи допсправочника
+    /// «Названия»). Возвращает false, если пользователь записывать отказался — цепочку дальше не
+    /// ведём.
     /// </summary>
     private static bool SetCurrency(IReferenceRepository repo, IDialogService dialog, IShellHost shell,
         ObjectsRefViewModel objects, string name)
     {
-        if (repo.FindExtraReference(CatalogObjects, OwnerField) is not { } link)
-        {
-            dialog.ShowMessage(
-                "Допсправочник «Валюта» не заведён. Откройте «Настройка → Объекты» и создайте "
-                    + "зависимую ветвь «Валюта» у поля «Название».");
-            return false;
-        }
+        var savedSearch = objects.SearchText;
+        objects.SearchText = string.Empty;
+        objects.Load();
 
-        var extra = ReferenceTableViewModel.ForExtra($"Допсправочник: {link.Field}",
-            new ReferenceTableOptions
-            {
-                TableName = link.TableName,
-                IdColumn = "ID",
-                UniqueColumn = link.Field
-            },
-            repo, dialog, shell, 2, refNumber: link.Id);
-        extra.Load();
-
-        // ЗАПИСЬ МОГЛА УЖЕ БЫТЬ — с ПУСТОЙ валютой: такую наш отбор как раз и считает
-        // «валюта не задана». Тогда её надо ПРАВИТЬ, а не заводить заново: добавление уткнулось
-        // бы в «Значение уже существует», и выйти из окна было бы нечем — название правке не
-        // подлежит (см. ниже), а больше менять нечего.
         // ВЫДЕЛЕНИЕ СНАЧАЛА СБРАСЫВАЕМ. `SelectByUnique`, не найдя записи, выделение НЕ трогает,
         // а `Load()` в режиме формы сам встаёт на первую строку — и «не нашли» превратилось бы
-        // в «нашли чужую запись», которую мы затем переименовали бы в наше название.
-        extra.SelectedRow = null;
-        extra.SelectByUnique(name);
-        var existing = Matches(extra.SelectedRow, extra.UniqueColumn, name) ? extra.SelectedRow : null;
-
-        var fields = extra.BuildFields(existing);
-        if (fields.Count == 0)
+        // в «нашли чужую запись».
+        objects.SelectedRow = null;
+        objects.SelectByUnique(name);
+        if (objects.SelectedRow is not { } row || !Matches(row, objects.UniqueColumn, name))
         {
-            return false;
+            objects.SearchText = savedSearch;
+            return false;   // записи почему-то нет — задать валюту негде
         }
 
-        // Название вписываем САМИ и правку его запрещаем: запись заводится ДЛЯ ЭТОГО объекта,
-        // и переписав название, пользователь завёл бы валюту кому-то другому.
-        var nameField = Field(fields, link.Field);
-        if (nameField is null)
-        {
-            return false;
-        }
-
-        nameField.Value = name;
-        nameField.IsReadOnly = true;
-
-        // СТОЛБЦА «Валюта» В ДОПСПРАВОЧНИКЕ НЕТ — вести пользователя некуда: он записал бы
-        // только название, а валюта так и осталась бы незаданной (и напоминание пришло бы снова).
+        var fields = objects.BuildFields(row);
         var currencyField = Field(fields, CurrencyField);
         if (currencyField is null)
         {
-            dialog.ShowMessage(
-                $"В допсправочнике «{link.Field}» нет столбца «{CurrencyField}» – задать валюту негде. "
-                    + "Заведите этот столбец в справочнике объектов (ветвь «Валюта» у поля «Название»).");
+            objects.SearchText = savedSearch;
+            dialog.ShowMessage($"В «Свойствах объектов» нет поля «{CurrencyField}» – задать валюту негде.");
             return false;
+        }
+
+        // Для основной валюты курс равен единице. Подставляем его сразу при выборе;
+        // если пользователь уже ввёл цену, сохраняем его значение.
+        if (Field(fields, PriceCatalog.Price) is { } mainPrice)
+        {
+            var mainDefault = false;
+            var settingDefault = false;
+            mainPrice.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(FieldEntry.Value) && !settingDefault) mainDefault = false;
+            };
+            void ApplyMainCurrencyDefault()
+            {
+                var mainCurrency = TextNorm.Normalize(UserSettings.Current.MainCurrency);
+                var isMain = string.Equals(TextNorm.Normalize(currencyField.Value), mainCurrency, StringComparison.CurrentCultureIgnoreCase);
+                if (isMain && TextNorm.Normalize(mainPrice.Value).Length == 0)
+                {
+                    settingDefault = true;
+                    mainPrice.Value = "1.00";
+                    settingDefault = false;
+                    mainDefault = true;
+                }
+                else if (!isMain && mainDefault && TextNorm.Normalize(mainPrice.Value) == "1.00")
+                {
+                    settingDefault = true;
+                    mainPrice.Value = string.Empty;
+                    settingDefault = false;
+                    mainDefault = false;
+                }
+            }
+            currencyField.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(FieldEntry.Value)) ApplyMainCurrencyDefault();
+            };
+            ApplyMainCurrencyDefault();
         }
 
         var panel = new TabbedAddPanel(
             shell,
             dialog,
             $"Валюта объекта «{name}»",
-            new List<ObjectTab> { new(fields, existing, "Запись № 1") },
-            () => extra.BuildFields(null),
-            extra.UniqueColumn,
+            new List<ObjectTab> { new(fields, row, "Запись № 1") },
+            () => objects.BuildFields(null),
+            objects.UniqueColumn,
             operationFields: null,
-            commit: (data, _) => data[0].Source is { } src
-                ? extra.SaveRecord(src, data[0].Fields)
-                : extra.SaveRecords(data.Select(d => d.Fields).ToList()),
+            commit: (data, _) => objects.SaveRecord(data[0].Source, data[0].Fields),
             singleRecord: true,
             fieldColumnHeader: "Свойства",
             okText: "Сохранить",
@@ -281,7 +314,9 @@ public static class MoneyObjectNotice
             confirmDiscard: true,
             focusField: currencyField);
 
-        if (shell.ShowModal(panel) != true)
+        var ok = shell.ShowModal(panel) == true;
+        objects.SearchText = savedSearch;
+        if (!ok)
         {
             return false;   // записывать отказались — возвращаемся в окно операции
         }
@@ -290,9 +325,17 @@ public static class MoneyObjectNotice
         // Сравниваем НОРМАЛИЗОВАННО, как всюду в Системе: «Рос.  рубль» и «Рос. рубль» — одно и
         // то же, и в базу уходит нормализованный вид (см. ConvertFieldValue).
         var currency = TextNorm.Normalize(currencyField.Value);
+        ObjectPictures.AdoptCurrency(name, currency);
         var main = TextNorm.Normalize(UserSettings.Current.MainCurrency);
         if (currency.Length == 0
             || string.Equals(currency, main, StringComparison.CurrentCultureIgnoreCase))
+        {
+            return true;
+        }
+
+        // Цену могли вписать в том же окне – тогда второй раз не спрашиваем.
+        var price = Field(fields, PriceCatalog.Price);
+        if (price is not null && TextNorm.Normalize(price.Value).Length > 0)
         {
             return true;
         }

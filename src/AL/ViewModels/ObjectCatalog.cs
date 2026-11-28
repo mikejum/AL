@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -37,41 +35,60 @@ public sealed class ObjectCatalog
     }
 
     /// <summary>
-    /// Определить объект справочника по названию: есть такой — используем его (при правке
-    /// свойства выбранного объекта спрашиваем разрешение обновить справочник); нет —
-    /// создаём новый с введёнными свойствами. Возвращает ID объекта справочника.
+    /// ТО ЖЕ ДЛЯ МНОГИХ ЗАПИСЕЙ (ускорение, 07.10.2026) – И БЕЗ ЗАПИСИ (решение пользователя, 08.10.2026: все записи действия –
+    /// одной транзакцией). Названия ищутся одним запросом; найденное – ключом записи, новое – <see cref="NewCatalogRef"/> (одно и
+    /// то же новое название – одна строка плана), правка свойств выбранной строки спрашивается здесь же, в том же порядке записей,
+    /// а пишется планом <see cref="CatalogNames"/> внутри транзакции действия (IReferenceRepository.AddObjectsWithMerge).
     /// </summary>
-    /// <param name="source">Строка справочника, из которой пришли (null — объект новый).</param>
-    /// <param name="value">Значение свойства по названию столбца.</param>
-    public object Resolve(DataRowView? source, string name, Func<string, string> value)
+    public (IReadOnlyList<object> Refs, CatalogNames Plan) PlanMany(IReadOnlyList<(DataRowView? Source, string Name, Func<string, string> Value)> items)
     {
-        // Название вводит пользователь — нормализуем, чтобы и поиск, и создание записи
-        // шли по одному (нормализованному) имени.
-        name = TextNorm.Normalize(name);
+        var names = items.Select(i => TextNorm.Normalize(i.Name)).ToList();
+        var found = _repo.FindIds(_table, _uniqueColumn, names);
+        var result = new object[items.Count];
+        var newRows = new List<IReadOnlyDictionary<string, object?>>();
+        var newIndex = new Dictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+        var updates = new List<(object Id, IReadOnlyDictionary<string, object?> Values)>();
 
-        if (_repo.FindId(_table, _uniqueColumn, name) is { } existingId)
+        for (var i = 0; i < items.Count; i++)
         {
-            if (IsEditingSelected(name, source))
+            var (source, _, value) = items[i];
+            var name = names[i];
+            if (found.TryGetValue(name, out var existingId))
             {
-                UpdateIfChanged(existingId, source!, value);
+                if (IsEditingSelected(name, source) && ChangedValues(source!, value) is { } changes)
+                {
+                    updates.Add((existingId, changes));
+                }
+
+                result[i] = existingId;
+                continue;
             }
 
-            return existingId;
+            if (!newIndex.ContainsKey(name))
+            {
+                var catalogValues = new Dictionary<string, object?>();
+                foreach (var col in _valueColumns())
+                {
+                    var v = TextNorm.Normalize(value(col));
+                    catalogValues[col] = v.Length == 0 ? null : v;
+                }
+
+                catalogValues[_uniqueColumn] = name;
+                newIndex[name] = newRows.Count;
+                newRows.Add(catalogValues);
+            }
+
+            result[i] = new NewCatalogRef(newIndex[name]);
         }
 
-        var catalogValues = new Dictionary<string, object?>();
-        foreach (var col in _valueColumns())
-        {
-            var v = TextNorm.Normalize(value(col));
-            catalogValues[col] = v.Length == 0 ? null : v;
-        }
-
-        catalogValues[_uniqueColumn] = name;
-        return _repo.InsertReturningId(_table, catalogValues);
+        return (result, new CatalogNames(newRows, updates));
     }
 
-    /// <summary>Свойства выбранного объекта изменены — поправить справочник с согласия.</summary>
-    private void UpdateIfChanged(object existingId, DataRowView source, Func<string, string> value)
+    /// <summary>
+    /// Свойства выбранного объекта изменены и пользователь согласен их поправить – новые значения (null – не менять).
+    /// Сама запись – у вызывающего (план «Добавить» пишет её в транзакции действия).
+    /// </summary>
+    private IReadOnlyDictionary<string, object?>? ChangedValues(DataRowView source, Func<string, string> value)
     {
         var updates = new Dictionary<string, object?>();
         var changed = false;
@@ -94,13 +111,12 @@ public sealed class ObjectCatalog
             }
         }
 
-        if (changed && _dialog.Confirm(
-                "Вы изменили пользовательское свойство. Поправить в Справочнике объектов? "
+        return changed && _dialog.Confirm(
+                "Вы изменили пользовательское свойство. Поправить в «Свойствах объектов»? "
                     + "В противном случае изменение будет проигнорировано.",
-                "Изменение свойства"))
-        {
-            _repo.UpdateRow(_table, existingId, updates);
-        }
+                "Изменение свойства")
+            ? updates
+            : null;
     }
 
     /// <summary>

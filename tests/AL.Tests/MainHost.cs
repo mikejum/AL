@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using AL.Data;
 using AL.Services;
@@ -66,21 +64,51 @@ internal sealed class MainHost : IDisposable
         public int Confirms { get; private set; }
         public void ShowMessage(string message, string title = "AL") => Messages.Add(message);
         public void ShowError(string message, string title = "Ошибка") => Messages.Add(message);
-        public bool Confirm(string message, string title = "Подтверждение") { Confirms++; return true; }
-        public string? Prompt(string message, string title = "AL", string initial = "") => null;
+        /// <summary>Ответ на вопросы (по умолчанию «Да») и их тексты.</summary>
+        public bool Answer { get; set; } = true;
+        public Queue<bool> ConfirmAnswers { get; } = new();
+        public List<string> Questions { get; } = new();
+        public bool Confirm(string message, string title = "Подтверждение")
+        {
+            Confirms++;
+            Questions.Add(message);
+            return ConfirmAnswers.TryDequeue(out var answer) ? answer : Answer;
+        }
+        /// <summary>Ответы окна ввода строки по очереди; кончились – «Назад» (null).</summary>
+        public Queue<string?> PromptAnswers { get; } = new();
+
+        public string? Prompt(string message, string title = "AL", string initial = "")
+            => PromptAnswers.Count > 0 ? PromptAnswers.Dequeue() : null;
     }
 
     /// <summary>Встроенное окно «открывается» и сразу закрывается отказом; показы считаются.</summary>
     public sealed class ShellStub : IShellHost
     {
         public int Shown { get; private set; }
-        public object? OverlayContent => null;
-        public bool IsModalActive => false;
+        /// <summary>Окно, «открытое» тестом поверх страницы (по умолчанию нет); CloseModal его снимает.</summary>
+        public object? Overlay { get; set; }
+        public int Closed { get; private set; }
+        public int ClosedAll { get; private set; }
+        public object? OverlayContent => Overlay;
+        public bool IsModalActive => Overlay is not null;
         public int ModalGeneration => 0;
         public bool IsMenuBlocked { get; set; }
-        public bool? ShowModal(object content, bool blocksMenu = true) { Shown++; return false; }
-        public void CloseModal(bool? result) { }
-        public void CloseAllModals() { }
+        public List<object> Contents { get; } = new();
+        /// <summary>Окна, открытые с блокировкой меню (переход по меню их не закрыл бы).</summary>
+        public List<object> MenuBlocking { get; } = new();
+        /// <summary>Ответ окну (по умолчанию «Назад»): тест «записывает» действие, отвечая true.</summary>
+        public Func<object, bool?>? Answer { get; set; }
+        public bool? ShowModal(object content, bool blocksMenu = true)
+        {
+            if (!AL.Services.OperationGate.PassBefore(content)) return false;   // как ShellHost: вопрос действия – перед окном операции
+            AL.ViewModels.TemplateReplay.PassBefore(content);   // как ShellHost: окно заполняется образцом шаблона
+            Shown++;
+            Contents.Add(content);
+            if (blocksMenu) MenuBlocking.Add(content);
+            return Answer?.Invoke(content) ?? false;
+        }
+        public void CloseModal(bool? result) { Closed++; Overlay = null; }
+        public void CloseAllModals() { ClosedAll++; }
     }
 
     public sealed class StateStub : IAppState
@@ -100,10 +128,6 @@ internal sealed class MainHost : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }

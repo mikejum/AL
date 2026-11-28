@@ -3,6 +3,26 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="clr-namespace:AL.Views">
     <UserControl.Resources>
+        <!-- Кнопка сохранения должна реагировать на набор, пока курсор остаётся в форме. -->
+        <DataTemplate x:Key="FormEditText">
+            <TextBox Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                     BorderThickness="0" Padding="8,0,8,0"
+                     VerticalContentAlignment="Center" />
+        </DataTemplate>
+        <DataTemplate x:Key="FormValueText">
+            <TextBlock Text="{Binding Value}" Padding="8,0,8,0" VerticalAlignment="Center">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{Binding Value, Converter={StaticResource NegToRed}}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridCell}}" Value="True">
+                                <Setter Property="Foreground" Value="White" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </DataTemplate>
         <!-- Значок «Тип» — СТАНДАРТНЫЙ, тот же, что в «Текущих операциях»: человек —
              сделано пользователем, машинка — программой. Своих рисовать не стал. -->
         <!-- Значок «Тип» смотрит на AUTO (кто выполняет операцию), а НЕ на Service (на какой
@@ -35,16 +55,20 @@
                 <Button Content="{views:Loc Сохранить}" MinWidth="140" Padding="16,7" views:ActionButton.IsAction="True"
                         Command="{Binding SaveCommand}"
                         IsEnabled="{Binding HasChanges}"
-                        ToolTip="{views:Loc Сохранить умолчания}" />
+                        ToolTip="{views:Loc Сохранить умолчания (Ctrl+Enter)}" />
             </StackPanel>
+
+            <!-- «Назад» – слева, навигация – за ним (решение пользователя, 28.10.2026: окно под «Свойствами», не пункт меню). -->
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+                    Margin="0,0,16,0" VerticalAlignment="Center" Command="{Binding BackCommand}" />
 
             <!-- Навигация — СЛЕВА (единый шаблон). -->
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal"
                         HorizontalAlignment="Left" VerticalAlignment="Center">
                 <!-- Переключатель режимов — СТАНДАРТНЫЙ (ModeToggleButton), как в списках:
                      режимов здесь два, и кнопка-переключатель подходит точно. -->
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="0,0,16,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
 
                 <Button Style="{StaticResource IconButton}" Command="{Binding FirstRowCommand}" Click="OnNavClick" ToolTip="{views:Loc Первая}">
@@ -87,7 +111,7 @@
                      показывал в столбце «Свойство» устаревшие значения при прокрутке (переиспользовал
                      контейнер, не обновляя нередактируемый текст). Standard создаёт контейнер на строку
                      и не переиспользует — ни «залипания», ни разрыва столбцов. -->
-                <DataGrid x:Name="UserGrid" ItemsSource="{Binding UserRows}" Margin="0,8,0,0"
+                <DataGrid views:GridStatePersistence.Key="Умолчания: операции пользователя" x:Name="UserGrid" ItemsSource="{Binding UserRows}" Margin="0,8,0,0"
                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                           VirtualizingPanel.VirtualizationMode="Standard"
@@ -124,7 +148,7 @@
 
                     <!-- РЕЖИМ ФОРМЫ: одна строка целиком. Нужен потому, что значения
                          бывают длинными и в таблице их не разглядеть. -->
-                    <DataGrid ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
+                    <DataGrid views:GridStatePersistence.Key="Умолчания: операции пользователя, форма" ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
@@ -155,7 +179,7 @@
 
             <TabItem Header="{views:Loc Служебные операции}">
                 <Grid>
-                <DataGrid x:Name="ServiceGrid" ItemsSource="{Binding ServiceRows}" Margin="0,8,0,0"
+                <DataGrid views:GridStatePersistence.Key="Умолчания: служебные операции" x:Name="ServiceGrid" ItemsSource="{Binding ServiceRows}" Margin="0,8,0,0"
                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                           VirtualizingPanel.VirtualizationMode="Standard"
@@ -176,15 +200,17 @@
                     <DataGrid.Columns>
                         <DataGridTemplateColumn Header="{views:Loc Тип}" Width="Auto" MinWidth="34" IsReadOnly="True"
                                                 CellTemplate="{StaticResource DefaultTypeIcon}" />
+                        <!-- ID – НОМЕР С ИНДЕКСОМ (S14.1, S14.2…), сразу после «Типа» (решение пользователя, 02.10.2026; прежде
+                             «Идентификатор» – номер и случай словами, после «Операции»). -->
+                        <DataGridTextColumn Header="ID" Binding="{Binding Explanation}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="34"
+                                            ElementStyle="{StaticResource SelectableCell}" />
                         <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding OperationText}"
                                             IsReadOnly="True" Width="Auto" MinWidth="60"
                                             ElementStyle="{StaticResource SelectableCell}" />
-                        <!-- БЕЗ РАСТЯЖЕНИЯ И С ОБЩИМ МИНИМУМОМ (решение пользователя, 16.09.2026, по
-                             тесту № 43): растянутый на всю ширину столбец забирал себе место при
-                             сужении последнего, и промежутка справа не образовывалось; «Вставлять
-                             по умолчанию» с минимумом 200 не сужался вовсе. -->
-                        <DataGridTextColumn Header="{views:Loc Идентификатор}" Binding="{Binding Explanation}"
-                                            IsReadOnly="True" Width="400" MinWidth="34"
+                        <!-- «Свойство» (решение пользователя, 20.10.2026): у служебного случая, кроме комментария, – свойства операции и фаз. -->
+                        <DataGridTextColumn Header="{views:Loc Свойство}" Binding="{Binding PropertyName, Converter={StaticResource LocField}}"
+                                            IsReadOnly="True" Width="Auto" MinWidth="60"
                                             ElementStyle="{StaticResource SelectableCell}" />
                         <!-- Кнопка «Сохранить» должна загораться СРАЗУ при правке, поэтому значение
                                  передаётся по каждому знаку, а не при уходе из ячейки. -->
@@ -196,7 +222,7 @@
 
                     <!-- РЕЖИМ ФОРМЫ: одна строка целиком. Нужен потому, что значения
                          бывают длинными и в таблице их не разглядеть. -->
-                    <DataGrid ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
+                    <DataGrid views:GridStatePersistence.Key="Умолчания: служебные операции, форма" ItemsSource="{Binding FormFields}" Margin="0,8,0,0"
                           ScrollViewer.VerticalScrollBarVisibility="Auto"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"

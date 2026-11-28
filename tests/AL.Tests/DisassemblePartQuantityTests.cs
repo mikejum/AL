@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -88,10 +85,6 @@ public sealed class DisassemblePartQuantityTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -172,6 +165,51 @@ public sealed class DisassemblePartQuantityTests : IDisposable
         var mech = BuildMechanism();
         Assert.Equal(new Dictionary<string, int> { ["Болт"] = 5, ["Гайка"] = 2 }, Parts(mech, "до разборки:"));
 
+        TakeOutBolts(mech);
+
+        // а) изъятые два болта — в наличии, три остались в «Механизме».
+        var live = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).ToList();
+        foreach (var i in live)
+        {
+            _out.WriteLine($"в наличии: {i.Name} К={i.Quantity} составной={i.Composite}");
+        }
+
+        Assert.Equal(2, live.Single(i => i.Name.Trim() == "Болт").Quantity);
+        var mechAfter = live.Single(i => i.Name.Trim() == "Механизм");
+        Assert.Equal(new Dictionary<string, int> { ["Болт"] = 3, ["Гайка"] = 2 },
+            Parts(mechAfter.Id, "после разборки:"));
+    }
+
+    /// <summary>
+    /// ВЕЩЕСТВЕННЫЙ СОСТАВ ПОСЛЕ РАЗБОРКИ ПО КОЛИЧЕСТВУ (проверка по просьбе пользователя, 04.10.2026, тест 145): у вынутых
+    /// 2 болтов – «Болт» 2 шт., у «Механизма» – 3 болта и 2 гайки; доли известны (не «?»).
+    /// </summary>
+    [Fact]
+    public void в_Вещественный_состав_после_разборки_по_количеству()
+    {
+        var mech = BuildMechanism();
+        TakeOutBolts(mech);
+
+        var live = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).ToList();
+        var bolts = _db.Repo.GetMaterialComposition(live.Single(i => i.Name.Trim() == "Болт").Id);
+        var rest = _db.Repo.GetMaterialComposition(live.Single(i => i.Name.Trim() == "Механизм").Id);
+        foreach (var p in bolts.Parts.Concat(rest.Parts))
+        {
+            _out.WriteLine($"{p.Name}: К={p.Quantity} М={p.Mass} неизвестно={p.Unknown}");
+        }
+
+        _out.WriteLine($"количества надёжны: {bolts.QuantityKnown} / {rest.QuantityKnown}");
+        var taken = Assert.Single(bolts.Parts);
+        Assert.Equal(("Болт", 2, false), (taken.Name.Trim(), taken.Quantity, taken.Unknown));
+        Assert.True(bolts.QuantityKnown);
+        Assert.Equal(new[] { ("Болт", 3, false), ("Гайка", 2, false) },
+            rest.Parts.OrderBy(p => p.Name).Select(p => (p.Name.Trim(), p.Quantity, p.Unknown)).ToArray());
+        Assert.True(rest.QuantityKnown);
+    }
+
+    /// <summary>Вынуть из «Механизма» 2 болта из 5 – окнами, как у пользователя.</summary>
+    private void TakeOutBolts(int mech)
+    {
         var dialog = new Dialog();
         var shell = new Shell();
         var parts = new DisassemblePartsViewModel(_db.Repo, new State { CurrentSubjectId = _db.Me }, dialog, shell, mech);
@@ -228,17 +266,5 @@ public sealed class DisassemblePartQuantityTests : IDisposable
         }
 
         Assert.True(committed, "разборка не записана: " + string.Join(" | ", dialog.Messages));
-
-        // а) изъятые два болта — в наличии, три остались в «Механизме».
-        var live = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).ToList();
-        foreach (var i in live)
-        {
-            _out.WriteLine($"в наличии: {i.Name} К={i.Quantity} составной={i.Composite}");
-        }
-
-        Assert.Equal(2, live.Single(i => i.Name.Trim() == "Болт").Quantity);
-        var mechAfter = live.Single(i => i.Name.Trim() == "Механизм");
-        Assert.Equal(new Dictionary<string, int> { ["Болт"] = 3, ["Гайка"] = 2 },
-            Parts(mechAfter.Id, "после разборки:"));
     }
 }

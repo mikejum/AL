@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 
 namespace AL.Data;
 
@@ -61,6 +58,44 @@ public sealed partial class AccessReferenceRepository
         catch
         {
             // базы нет — окна скажут об этом сами
+        }
+    }
+
+    /// <summary>Группа субъекта (см. <see cref="SubjectSide"/>); 0 — «ни с кем» и не прочиталось: свой.</summary>
+    public int GetSubjectGroup(int subjectId)
+    {
+        try
+        {
+            using var conn = OpenConnection();
+            return SubjectGroupTx(conn, null, subjectId);
+        }
+        catch
+        {
+            return SubjectSide.OwnTab;
+        }
+    }
+
+    /// <summary>
+    /// То же внутри открытого соединения/транзакции. СТОЛБЕЦ ПРОВЕРЯЕМ ПОПЫТКОЙ, а не запросом
+    /// схемы: метод зовётся из транзакций, а чтение схемы открывает своё соединение.
+    /// </summary>
+    private int SubjectGroupTx(OleDbConnection conn, OleDbTransaction? tx, int subjectId)
+    {
+        if (subjectId == 0)
+        {
+            return SubjectSide.OwnTab;
+        }
+
+        try
+        {
+            using var cmd = new OleDbCommand(
+                $"SELECT {Q(SubjectSide.Column)} FROM {Q(SubjectSide.Table)} WHERE [ID] = ?", conn, tx);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = subjectId;
+            return SubjectSide.Read(cmd.ExecuteScalar());
+        }
+        catch
+        {
+            return SubjectSide.OwnTab;
         }
     }
 
@@ -190,6 +225,10 @@ public sealed partial class AccessReferenceRepository
     ///
     /// СВОЙ СУБЪЕКТ СЮДА НЕ ОТНОСИТСЯ: обе стороны в одной базе, и синхронизировать нечего.
     /// Спрашивать этот метод про своего бессмысленно — сначала проверяют IsOwnSubject.
+    ///
+    /// С РАБОТНИКОМ — НИКОГДА (решение пользователя, 30.09.2026): операции с ним те же, что с
+    /// чужим, но только без синхронизации, что бы ни стояло в «Параметрах системы» и в его
+    /// индивидуальных настройках.
     /// </summary>
     public bool SyncWithCounterparty(int subjectId)
     {
@@ -205,6 +244,11 @@ public sealed partial class AccessReferenceRepository
     private bool SyncWithCounterpartyTx(OleDbConnection conn, OleDbTransaction? tx, int subjectId)
     {
         EnsureSubjectSettingColumns();
+
+        if (SubjectGroupTx(conn, tx, subjectId) == SubjectSide.WorkerTab)
+        {
+            return false;
+        }
 
         var own = ReadSubjectSettings(conn, tx, subjectId);
         return own.Individual ? own.Sync : AL.Services.UserSettings.Current.SyncWithCounterparties;

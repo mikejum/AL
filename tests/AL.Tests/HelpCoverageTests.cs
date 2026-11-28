@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text.RegularExpressions;
 using AL.Services;
 using AL.ViewModels;
@@ -77,10 +74,6 @@ public sealed class HelpCoverageTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -138,10 +131,11 @@ public sealed class HelpCoverageTests : IDisposable
 
             var objects = new ObjectsRefViewModel(options, _db.Repo, dialog, shell);
             var subjects = new SubjectsViewModel(options, _db.Repo, dialog, state, shell);
+            var reports = new ReportsViewModel(_db.Repo, state, dialog, shell);   // с 09.10.2026 – окна отчётов в «Действиях»
             var sections = new NavItemViewModel[]
             {
-                new OperationsViewModel(objects, _db.Repo, state, dialog, shell),
-                new ReportsViewModel(_db.Repo, state, dialog, shell),
+                new OperationsViewModel(objects, _db.Repo, state, dialog, shell, reports),
+                reports,
                 new SettingsViewModel(subjects, objects,
                     new SystemParametersViewModel(state, _db.Repo, dialog),
                     new PhaseFieldsViewModel(_db.Repo, dialog, shell),
@@ -172,8 +166,8 @@ public sealed class HelpCoverageTests : IDisposable
             }
 
             // «Остатки и обороты» – два окна под одним пунктом: второе тоже проверяем.
-            var setup = sections[1].Children.OfType<BalanceReportSetupViewModel>().Single();
-            foreach (var topic in new[] { "Остатки и обороты (первое окно)", "Остатки и обороты (второе окно)" })
+            var setup = reports.Setup;   // с 12.10.2026 – своего пункта нет, второе окно «3. Остатки и обороты»
+            foreach (var topic in new[] { "Остатки и обороты (второе окно)", "Остатки и обороты (третье окно)" })
             {
                 if (Problem(topic) is { } p)
                 {
@@ -270,7 +264,7 @@ public sealed class HelpCoverageTests : IDisposable
         }
 
         // Первое окно операции, встроенное поверх (второе окно обмена): заголовок и есть тема.
-        foreach (var header in new[] { "2. Выбрать объекты контрагента «Контрагент» (получение)" })
+        foreach (var header in new[] { "2. Выбрать объекты для получения" })
         {
             if (Problem(header) is { } p)
             {
@@ -292,19 +286,22 @@ public sealed class HelpCoverageTests : IDisposable
         ["OperationsView"] = "страница раздела меню «Операции»",
         ["ReportsView"] = "страница раздела меню «Отчёты»",
         ["SettingsView"] = "страница раздела меню «Настройка»",
-        ["AddOperationView"] = "страница меню «1. Добавить»",
         ["CurrentOperationsView"] = "страницы меню «Текущие операции», «16. Исправить», «17. Отменить»",
         // «Корреспонденция» с 19.09.2026 – встроенное окно «18. Одобрить/Отклонить»: значок у неё свой.
         ["DealListView"] = "страница меню «18. Одобрить/Отклонить»",
         ["BalanceReportSetupView"] = "страница меню «Остатки и обороты»",
         ["SavedReportsView"] = "страница меню «Отчёты пользователя»",
-        ["PhaseStructureView"] = "страница меню «Справочник фаз»",
+        ["FormsView"] = "страница меню «5. Формы» (14.10.2026)",
         ["DefaultsView"] = "страница меню «Умолчания»",
         ["SystemParametersView"] = "страница меню «Параметры системы»",
         ["ReportTreeView"] = "часть окна «Остатки и обороты»",
         ["FieldsPanel"] = "часть окна справочника",
+        ["CorrectOperationView"] = "значок «Исправить» находится в общем редакторе TabbedAddPanel; проверяется TextCorrectionEditorTests",
+        ["PairFactorsPanel"] = "ярлык пар окон «Коэффициенты» и «Архив цен» (13.10.2026) – значок у окна",
+        ["ReportChartView"] = "диаграмма – часть окна «Остатков и оборотов» и итога «Трассировки» (23.10.2026) – значок у окна",
         ["HelpView"] = "сама Помощь",
         ["HelpLandingView"] = "сама Помощь",
+        ["DbJournalPanel"] = "журнал контроля базы (Ctrl+Alt+F) – недокументированная возможность, Помощи нет (решение пользователя, 24.10.2026)",
         ["MessagePanel"] = "сообщение системы"
     };
 

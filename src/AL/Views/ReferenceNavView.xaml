@@ -73,20 +73,27 @@
         <!-- Верхний ряд значков: слева — структура дерева; правее, над панелью «Синонимы» и
              вровень с её левым краем (отступ ставит код, см. AlignSynonymBar), — значки синонимов. -->
         <Grid Grid.Row="2" Margin="0,0,0,8">
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left"
-                    Visibility="{Binding IsEmbedded, Converter={StaticResource FalseToVis}}">
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
             <!-- ЗНАЧКИ ПРАВКИ ОДНИ НА ТРИ ПАНЕЛИ (решение пользователя, 09.09.2026): действуют
                  на ту, где стои́т курсор, — дерево, словарь или синонимы; подсказка меняется
                  вместе с ней (AddTip/EditTip/DeleteTip). Прежде у дерева и у синонимов были
                  свои ряды, а словарь правился только отдельным окном. «Глаз» и стрелки ниже
                  остаются древесными: словаря и синонимов они не касаются. -->
-            <Button Style="{StaticResource IconButton}" Command="{Binding AddHereCommand}"
+            <!-- «+» – ОБЩЕЕ ДОБАВЛЕНИЕ (решение пользователя, 10.10.2026): у дерева – кнопка со списком видов поля «Текстовое
+                 поле», «Числовое поле», «Ссылка на субъект» (прежде числовое заводилось отдельной кнопкой «плюс в круге»); у
+                 словаря и синонимов – добавление сразу, как прежде. Стрелка списка видна, пока курсор в дереве. -->
+            <Button x:Name="AddHereButton" Style="{StaticResource IconButton}" Click="OnAddHereClick"
                     IsEnabled="{Binding CanAddHere}"
                     ToolTip="{Binding AddTip, Converter={StaticResource Loc}}">
-                <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
-                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                          Data="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z" />
-                </Canvas></Viewbox>
+                <StackPanel Orientation="Horizontal">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z" />
+                    </Canvas></Viewbox>
+                    <Path Margin="1,0,0,0" VerticalAlignment="Center" Data="M0,0 L8,0 L4,5 Z"
+                          Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Visibility="{Binding IsTreePanel, Converter={StaticResource BoolToVis}}" />
+                </StackPanel>
             </Button>
             <Button Style="{StaticResource IconButton}" Command="{Binding EditHereCommand}"
                     IsEnabled="{Binding CanEditHere}"
@@ -179,9 +186,9 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" MinWidth="300" />
+                <ColumnDefinition x:Name="TreeCol" Width="2*" MinWidth="300" />
                 <ColumnDefinition Width="6" />
-                <ColumnDefinition Width="*" MinWidth="150" />
+                <ColumnDefinition x:Name="DictionaryCol" Width="*" MinWidth="150" />
                 <!-- Третья панель — «Синонимы» выделенного значения словаря (решение пользователя). -->
                 <!-- Разделитель и панель синонимов: у «Справочника субъектов» их нет
                      (см. ShowSynonyms) — столбцы схлопываются. Ширина задаётся стилем, а не
@@ -198,7 +205,7 @@
                         </Style>
                     </ColumnDefinition.Style>
                 </ColumnDefinition>
-                <ColumnDefinition>
+                <ColumnDefinition x:Name="SynonymsCol">
                     <ColumnDefinition.Style>
                         <Style TargetType="ColumnDefinition">
                             <Setter Property="Width" Value="*" />
@@ -219,6 +226,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <!-- Шапка: те же группы размеров, что у строки, — столбцы выровнены. -->
@@ -254,7 +262,7 @@
                  вертикаль связи (SquareDown родителя + LineUp потомка) не попадает на
                  границу строк дробной высоты и не размывается на 2px. Так вертикали
                  совпадают по толщине с горизонталями (все линии — 1px). -->
-            <TreeView x:Name="NavTree" Grid.Row="1" ItemsSource="{Binding Roots}"
+            <TreeView x:Name="NavTree" Grid.Row="1" ItemsSource="{Binding TreeRoots}"
                       UseLayoutRounding="True"
                       ItemContainerStyle="{StaticResource HistoryTreeItem}"
                       ItemTemplate="{StaticResource NavNodeTemplate}"
@@ -265,12 +273,20 @@
                       Background="Transparent" BorderThickness="0" Foreground="Black"
                       ScrollViewer.HorizontalScrollBarVisibility="Auto"
                       ScrollViewer.VerticalScrollBarVisibility="Auto" />
+
+                <!-- ПОЯСНЕНИЕ К ЗНАЧКАМ ВЕТВЕЙ (решение пользователя, 11.10.2026): внизу дерева. Цвет текста – тёмный, НЕ цвет темы (12.10.2026):
+                     App.Foreground светлый, на светлом фоне примечания текста не было видно (замечание пользователя). -->
+                <Border Grid.Row="2" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="0,1,0,0" Padding="8,4">
+                    <TextBlock x:Name="TreeLegend" FontSize="13" Foreground="#333333" TextWrapping="Wrap"
+                               Text="{views:Loc * – числовое поле; ** – поле ссылок на субъект}" />
+                </Border>
             </Grid>
         </Border>
 
             <!-- Разделитель между деревом и словарём. -->
             <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Stretch"
-                          Background="Transparent" ShowsPreview="False" />
+                          Background="Transparent" ShowsPreview="False"
+                          DragCompleted="OnPanelSplitterDragCompleted" />
 
             <!-- СЛОВАРЬ выбранного поля: уникальные значения ОСНОВНОГО столбца (не из
                  допсправочника). У корня пусто. Множественный выбор; выбранное показывается
@@ -347,8 +363,8 @@
                         </Grid>
                     </Border>
                     <ListBox x:Name="ValueList" Grid.Row="2" ItemsSource="{Binding NodeValues}"
+                         ItemTemplate="{StaticResource ReportDictionaryValue}"
                              SelectionMode="Single" SelectionChanged="OnValueSelectionChanged"
-                             MouseDoubleClick="OnValueActivated" KeyDown="OnValueKeyDown"
                              GotKeyboardFocus="OnDictionaryFocused"
                              PreviewMouseLeftButtonDown="OnDictionaryFocused"
                              BorderThickness="0" FontSize="14" Background="Transparent"
@@ -376,36 +392,14 @@
                         </ListBox.ItemContainerStyle>
                     </ListBox>
 
-                    <!-- ОСНОВНАЯ ВАЛЮТА — под самим словарём валют. Прежде она задавалась в
-                         «Параметрах системы», а сюда вёл значок перехода: настройка валюты
-                         оказалась разбросана по разным окнам. Теперь она там, где лежат сами
-                         валюты, и значок стал не нужен.
-                         Список = словарь поля «Валюта» плюс валюты, уже проставленные объектам;
-                         можно выбрать из списка или вписать своё (на пустой базе выбирать не из
-                         чего). ВПИСАННОЕ ДОПИСЫВАЕТСЯ В СЛОВАРЬ: «объект в основной валюте»
-                         Система узнаёт по совпадению строк, и «руб.» против «Рубль» разошлись
-                         бы молча. -->
-                    <Border Grid.Row="3" Background="#F5F5F5" BorderBrush="#C0C0C0"
-                            BorderThickness="0,1,0,0" Padding="6,5"
-                            Visibility="{Binding ShowMainCurrencyEditor, Converter={StaticResource BoolToVis}}">
-                        <DockPanel LastChildFill="True">
-                            <TextBlock DockPanel.Dock="Left" Text="{views:Loc Основная валюта}"
-                                       VerticalAlignment="Center" FontSize="13"
-                                       Margin="0,0,8,0" Foreground="#333333" />
-                            <ComboBox x:Name="MainCurrencyBox" Padding="6,3" FontSize="13"
-                                      IsEditable="True" VerticalContentAlignment="Center"
-                                      ItemsSource="{Binding CurrencyChoices}"
-                                      DropDownClosed="OnMainCurrencyDropDownClosed"
-                                      Text="{Binding Currency.MainCurrency, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                      ToolTip="{views:Loc Выбрать из словаря или вписать своё – вписанное попадёт в словарь валют}" />
-                        </DockPanel>
-                    </Border>
+                    <!-- «ОСНОВНАЯ ВАЛЮТА» отсюда ПЕРЕНЕСЕНА в «Параметры системы» (решение пользователя, 07.10.2026). -->
                 </Grid>
             </Border>
 
             <!-- Разделитель между словарём и синонимами. -->
             <GridSplitter Grid.Column="3" Width="6" HorizontalAlignment="Stretch"
                           Background="Transparent" ShowsPreview="False"
+                          DragCompleted="OnPanelSplitterDragCompleted"
                           Visibility="{Binding ShowSynonyms, Converter={StaticResource BoolToVis}}" />
 
             <!-- СИНОНИМЫ выделенного в словаре значения (решение пользователя, 06.09.2026):
@@ -457,38 +451,29 @@
 
             </Grid>
 
-            <!-- «Перейти» слева, «Сохранить» у правой границы дерева. На странице фаз (IsEmbedded)
-                 кнопки те же, но ОБЩИЕ для обеих вкладок: «Перейти» – у активной стороны,
-                 «Сохранить» пишет обе стороны (PhaseStructureViewModel.SaveBothCommand). -->
-            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0" LastChildFill="False"
-                       Visibility="{Binding IsEmbedded, Converter={StaticResource FalseToVis}}">
+            <!-- «Перейти» слева, «Сохранить» у правой границы дерева. В общем дереве «Свойства» «Сохранить» пишет все
+                 разделы (PropertiesViewModel.SaveAllCommand через SaveShownCommand; 07.10.2026). -->
+            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0" LastChildFill="False">
                 <Button DockPanel.Dock="Left" Content="{views:Loc Перейти}" Command="{Binding OpenCommand}" views:ActionButton.IsAction="True"
                         IsEnabled="{Binding CanNavigateSelected}"
                         MinWidth="140" Padding="16,7"
-                        ToolTip="{views:Loc Открыть таблицу}" />
-                <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}" Command="{Binding SaveCommand}" IsEnabled="{Binding CanSave}"
+                        ToolTip="{views:Loc Открыть таблицу (Ctrl+Enter)}" />
+                <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}" Command="{Binding SaveShownCommand}" IsEnabled="{Binding CanSaveShown}"
                         MinWidth="140" Padding="16,7"
                         ToolTip="{views:Loc Сохранить структуру}" />
             </DockPanel>
-            <DockPanel Grid.Row="1" Grid.Column="0" Margin="0,12,0,0" LastChildFill="False"
-                       Visibility="{Binding IsEmbedded, Converter={StaticResource BoolToVis}}">
-                <Button DockPanel.Dock="Left" Content="{views:Loc Перейти}" views:ActionButton.IsAction="True"
-                        Command="{Binding DataContext.ActiveSide.OpenCommand, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
-                        IsEnabled="{Binding DataContext.ActiveSide.CanNavigateSelected, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
-                        MinWidth="140" Padding="16,7"
-                        ToolTip="{views:Loc Открыть таблицу}" />
-                <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}"
-                        Command="{Binding DataContext.SaveBothCommand, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
-                        IsEnabled="{Binding DataContext.CanSaveBoth, RelativeSource={RelativeSource AncestorType=views:PhaseStructureView}}"
-                        MinWidth="140" Padding="16,7"
-                        ToolTip="{views:Loc Сохранить структуру обеих сторон}" />
-            </DockPanel>
             <!-- «Архив цен» – справа, под панелями словаря и синонимов. -->
             <Button Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" HorizontalAlignment="Right"
-                    Margin="0,12,0,0" Content="{views:Loc Архив цен}" Click="OnPriceArchive"
+                    Margin="0,12,0,0" Content="{views:Loc Архив цен и коэффициентов}" Click="OnPriceArchive"
                     MinWidth="140" Padding="16,7"
                     Visibility="{Binding ShowPriceArchiveButton, Converter={StaticResource BoolToVis}}"
                     ToolTip="{views:Loc Архив цен в основной валюте}" />
+            <!-- «Умолчания» – справа внизу дерева «Настройка → 1. Свойства» (решение пользователя, 28.10.2026: из меню убраны). -->
+            <Button Grid.Row="1" Grid.Column="2" Grid.ColumnSpan="3" HorizontalAlignment="Right"
+                    Margin="0,12,0,0" Content="{views:Loc Умолчания}" Click="OnDefaults"
+                    MinWidth="140" Padding="16,7"
+                    Visibility="{Binding ShowDefaultsButton, Converter={StaticResource BoolToVis}}"
+                    ToolTip="{views:Loc Умолчания операций}" />
 
         </Grid>
     </Grid>

@@ -9,6 +9,10 @@
              d:DataContext="{d:DesignInstance Type=vm:ComplectViewModel}"
              Background="{DynamicResource App.Background}">
     <UserControl.Resources>
+        <!-- Посредник модели окна: столбцам таблиц (их нет в дереве элементов) – показ О, Д, П
+             (этап 6 «новых измерителей», 02.10.2026). -->
+        <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
+
         <!-- СТРОКА ВОПРОСОВ (решение пользователя, 18.09.2026): состав узла не установить. В ячейке
              значка — вопрос вместо значка (общие шаблоны значков не трогаем). -->
         <Style x:Key="UnknownIconCell" TargetType="DataGridCell">
@@ -123,7 +127,7 @@
             </ItemsControl>
         </Border>
 
-        <DataGrid x:Name="Grid" Grid.Row="2" ItemsSource="{Binding Rows}"
+        <DataGrid views:GridStatePersistence.Key="Составные части: перечень" views:UnitColumns.Enabled="True" x:Name="Grid" Grid.Row="2" ItemsSource="{Binding Rows}"
                   PreviewMouseLeftButtonDown="OnRowsMouseDown"
                   PreviewMouseLeftButtonUp="OnRowsMouseUp"
                   PreviewMouseMove="OnRowsMouseMove"
@@ -166,23 +170,36 @@
                                         CellTemplate="{StaticResource RowReserveIcon}" CellStyle="{StaticResource UnknownIconCell}"
                                         Visibility="{Binding Data.ReserveEnabled, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
                 <DataGridTextColumn Header="{views:Loc Объект}" Binding="{Binding Name}" Width="*" MinWidth="160" />
+                <!-- Новый интерфейс величин (05.10.2026): число и единица; показывает views:UnitColumns. -->
+                <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding NumberText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                <DataGridTextColumn Header="{views:Loc Ед.}" Binding="{Binding UnitText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
                 <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Binding="{Binding QuantityText}"
                                     Width="Auto" MinWidth="60" />
                 <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Binding="{Binding MassText}"
                                     Width="Auto" MinWidth="70" />
                 <DataGridTextColumn Header="{views:Loc Н}" HeaderStyle="{StaticResource TipSum}" Binding="{Binding SumText}"
                                     Width="Auto" MinWidth="80" />
+                <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource TipVolume}" Binding="{Binding VolumeText}"
+                                    Width="Auto" MinWidth="70"
+                                    Visibility="{Binding Data.Shown.Volume, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource TipLength}" Binding="{Binding LengthText}"
+                                    Width="Auto" MinWidth="70"
+                                    Visibility="{Binding Data.Shown.Length, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource TipArea}" Binding="{Binding AreaText}"
+                                    Width="Auto" MinWidth="70"
+                                    Visibility="{Binding Data.Shown.Area, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
                 <!-- РАБОЧЕЕ ВРЕМЯ: столбца нет, пока показ не включён в «Параметрах системы». -->
-                <DataGridTextColumn Header="{views:Loc Рв}" HeaderStyle="{StaticResource TipWork}"
+                <DataGridTextColumn Header="{views:Loc Труд}" HeaderStyle="{StaticResource TipWork}"
                                     Binding="{Binding WorkText}" IsReadOnly="True"
                                     Width="Auto" MinWidth="80"
                                     Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                <!-- ОТРАБОТАННОЕ ВРЕМЯ (Ов, 08.10.2026). -->
                 <DataGridTextColumn Header="{views:Loc Субъект}" Binding="{Binding Subject}" Width="Auto" MinWidth="120" />
             </DataGrid.Columns>
         </DataGrid>
 
         <!-- Форма: одна запись «Поле/Значение», как в окнах операций. -->
-        <DataGrid Grid.Row="2"
+        <DataGrid views:GridStatePersistence.Key="Составные части: форма" Grid.Row="2"
                   Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
                   ItemsSource="{Binding Selected.FormFields}"
                   AutoGenerateColumns="False" IsReadOnly="True"
@@ -234,12 +251,19 @@
                                  Ровно то же правило, что у таблиц; прежняя звёздочка забирала
                                  весь остаток окна и прижимала числа к правому краю. -->
                             <ColumnDefinition x:Name="ColTree" Width="360" MinWidth="80" SharedSizeGroup="HistTree" />
+                            <!-- НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (10.10.2026): «Число» и «Ед.» вместо К, М, Н, О, Д, П – как в таблицах. Прежние
+                                 столбцы код прячет нулевой шириной (ApplyMeasureColumns). -->
+                            <ColumnDefinition x:Name="ColNum" Width="90" MinWidth="40" SharedSizeGroup="HistNum" />
+                            <ColumnDefinition x:Name="ColUnit" Width="110" MinWidth="40" SharedSizeGroup="HistUnit" />
                             <!-- Числовые столбцы дерева — те же, что в таблице. MinWidth обязателен:
                                  рядом стоит ручка ширины, и без нижней границы «Номинал» схлопывался
                                  бы в ноль, пока пользователь тянет границу «Субъекта». -->
                             <ColumnDefinition x:Name="ColQty" Width="70" MinWidth="40" SharedSizeGroup="HistQty" />
                             <ColumnDefinition x:Name="ColMass" Width="80" MinWidth="40" SharedSizeGroup="HistMass" />
                             <ColumnDefinition x:Name="ColSum" Width="90" MinWidth="40" SharedSizeGroup="HistSum" />
+                            <ColumnDefinition x:Name="ColVol" Width="80" MinWidth="40" SharedSizeGroup="HistVol" />
+                            <ColumnDefinition x:Name="ColLen" Width="80" MinWidth="40" SharedSizeGroup="HistLen" />
+                            <ColumnDefinition x:Name="ColArea" Width="80" MinWidth="40" SharedSizeGroup="HistArea" />
                             <!-- РАБОЧЕЕ ВРЕМЯ: ширину ставит код при открытии — ноль, пока показ
                                  не включён в «Параметрах системы» (столбец сетки не прячется
                                  видимостью, его прячут нулевой шириной). -->
@@ -274,16 +298,29 @@
                                    HorizontalAlignment="Center" Padding="0,4" />
                         <TextBlock Grid.Column="7" Text="{views:Loc Иерархия объекта}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="0,4" />
-                        <TextBlock Grid.Column="8" Text="{views:Loc К}" ToolTip="{views:Loc Количество}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="8" Text="{views:Loc Число}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="8,4" />
-                        <TextBlock Grid.Column="9" Text="{views:Loc М}" ToolTip="{views:Loc Масса}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="9" Text="{views:Loc Ед.}" ToolTip="{views:Loc Единица измерения}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="8,4" />
-                        <TextBlock Grid.Column="10" Text="{views:Loc Н}" ToolTip="{views:Loc Номинал}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="10" Text="{views:Loc К}" ToolTip="{views:Loc Количество}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="8,4" />
-                        <TextBlock Grid.Column="11" Text="{views:Loc Рв}" ToolTip="{views:Loc Рабочее время}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="11" Text="{views:Loc М}" ToolTip="{views:Loc Масса}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4" />
+                        <TextBlock Grid.Column="12" Text="{views:Loc Н}" ToolTip="{views:Loc Номинал}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4" />
+                        <TextBlock Grid.Column="13" Text="{views:Loc О}" ToolTip="{views:Loc Объём}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4"
+                                   Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Grid.Column="14" Text="{views:Loc Д}" ToolTip="{views:Loc Длина}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4"
+                                   Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Grid.Column="15" Text="{views:Loc П}" ToolTip="{views:Loc Площадь}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4"
+                                   Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                        <TextBlock Grid.Column="16" Text="{views:Loc Труд}" ToolTip="{views:Loc Трудовое время}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="8,4"
                                    Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
-                        <TextBlock Grid.Column="12" Text="{views:Loc Субъект}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                        <TextBlock Grid.Column="17" Text="{views:Loc Субъект}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
                                    HorizontalAlignment="Center" Padding="0,4" />
 
                         <!-- Границы столбцов и ручки для правки ширины. -->
@@ -298,9 +335,17 @@
                         <Rectangle Grid.Column="8" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
                         <Rectangle Grid.Column="9" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
                         <Rectangle Grid.Column="10" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
-                        <Rectangle Grid.Column="11" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
-                                   Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                        <Rectangle Grid.Column="11" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
                         <Rectangle Grid.Column="12" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
+                        <Rectangle Grid.Column="13" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                        Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                        <Rectangle Grid.Column="14" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                        Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                        <Rectangle Grid.Column="15" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                        Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                        <Rectangle Grid.Column="16" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                                   Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                        <Rectangle Grid.Column="17" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right" />
 
                         <!-- РУЧКИ ШИРИНЫ — у ПРАВОГО края каждого столбца, как в таблице.
                              ПОЧЕМУ НЕ РАЗДЕЛИТЕЛИ (GridSplitter). Разделитель работает В ЗАЧЁТ
@@ -333,9 +378,22 @@
                         <Thumb Grid.Column="10" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
                                Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
                         <Thumb Grid.Column="11" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                               Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                        <Thumb Grid.Column="12" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                               Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                        <Thumb Grid.Column="13" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                               Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                               Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                        <Thumb Grid.Column="14" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                               Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                               Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                        <Thumb Grid.Column="15" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                               Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                               Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                        <Thumb Grid.Column="16" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
                                Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
                                Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
-                        <Thumb Grid.Column="12" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
+                        <Thumb Grid.Column="17" Width="4" HorizontalAlignment="Right" Cursor="SizeWE"
                                Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
                     </Grid>
                     </ScrollViewer>
@@ -356,14 +414,17 @@
 
         <!-- Под содержимым: навигация и переключатель режима. -->
         <DockPanel Grid.Row="3" Margin="0,12,0,0" LastChildFill="False">
+            <views:ViewModeBox DockPanel.Dock="Left" Margin="0,0,24,0" Modes="0,1,2"
+                               Mode="{Binding ViewMode, Mode=TwoWay}"
+                               ToolTip="{Binding ModeText, Converter={StaticResource Loc}}"
+                               Visibility="{Binding IsPicker, Converter={StaticResource BoolToVis}}" />
             <!-- Уровни и «Все» относятся к таблице над ними, поэтому стоят здесь,
                  а не в нижнем ряду: там между ними и таблицей вклинивается окошко выбора. -->
             <!-- ГРУППА ПРИЖАТА ВПРАВО (просьба 10.09.2026): прежде справа оставался отступ в
                  24 точки, и группа висела в пустоте, не совпадая с краем таблицы над ней.
                  ВО ВТОРОМ ОКНЕ «РАЗОБРАТЬ» — СЛЕВА (решение пользователя, 14.09.2026): группы
-                 «Все, Вверх-Вниз» и иконки окошка выбора поменялись местами. Порядок детей в
-                 разметке для этого и таков: «Все» первой — в отборе встаёт крайней левой, в
-                 отчёте крайней правой; иконки окошка выбора — справа; навигация — следом за «Все». -->
+                 «Все» и стрелки уровней стоят слева после переключателя режима,
+                 иконки окошка выбора — справа. -->
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <StackPanel.Style>
                     <Style TargetType="StackPanel">
@@ -376,23 +437,27 @@
                         </Style.Triggers>
                     </Style>
                 </StackPanel.Style>
-                <ToggleButton Style="{StaticResource SquareToggle}" Margin="0,0,16,0"
+                <ToggleButton Style="{StaticResource IconToggleButton}" Margin="0,0,16,0"
                               IsChecked="{Binding ShowAll, Mode=TwoWay}"
                               IsEnabled="{Binding CanShowAll}"
                               ToolTip="{views:Loc Показать все элементарные части}">
-                    <TextBlock Text="{views:Loc Все}" FontSize="13" />
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ExpandIcons}" />
                 </ToggleButton>
 
-                <Button Style="{StaticResource SquareButton}" Click="OnUp" IsEnabled="{Binding CanGoUp}"
+                <Button Style="{StaticResource IconButton}" Click="OnUp" IsEnabled="{Binding CanGoUp}"
                         ToolTip="{views:Loc Перейти на уровень выше}">
-                    <Viewbox Width="20" Height="20"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M12,6 L19,17 H5 Z" />
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M8,14 L12,10 L16,14" />
                     </Canvas></Viewbox>
                 </Button>
-                <Button Style="{StaticResource SquareButton}" Click="OnDown" IsEnabled="{Binding CanGoDown}"
-                        Margin="10,0,0,0" ToolTip="{views:Loc Перейти к составным частям объекта}">
-                    <Viewbox Width="20" Height="20"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M12,18 L5,7 H19 Z" />
+                <Button Style="{StaticResource IconButton}" Click="OnDown" IsEnabled="{Binding CanGoDown}"
+                        ToolTip="{views:Loc Перейти к составным частям объекта}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M8,10 L12,14 L16,10" />
                     </Canvas></Viewbox>
                 </Button>
             </StackPanel>
@@ -459,15 +524,10 @@
                     </Canvas></Viewbox>
                 </Button>
 
-                <!-- ПОРЯДОК ГРУПП — ПО ОБРАЗЦУ «ИСТОРИИ ОБЪЕКТА» (решение пользователя):
-                     сначала навигация по записям, затем переключатель режимов. Прежде режим
-                     стоял первым, и три окна одного назначения читались по-разному.
-                     Между группами ПОЛУТОРНОЕ расстояние (24 против 16 внутри группы). -->
-                <Button Style="{StaticResource IconButton}" Margin="24,0,0,0"
-                        Command="{Binding CycleModeCommand}"
-                        ToolTip="{Binding ModeText}">
-                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ModeIcons}" />
-                </Button>
+                <!-- В отчёте сохраняется порядок «Истории объекта». -->
+                <views:ViewModeBox Margin="24,0,0,0" Modes="0,1,2" Mode="{Binding ViewMode, Mode=TwoWay}"
+                                   ToolTip="{Binding ModeText, Converter={StaticResource Loc}}"
+                                   Visibility="{Binding IsPicker, Converter={StaticResource FalseToVis}}" />
             </StackPanel>
 
         </DockPanel>
@@ -480,7 +540,7 @@
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
-                <DataGrid x:Name="ChosenGrid" RowHeight="26" views:WholeRows.Count="5" ItemsSource="{Binding Chosen}"
+                <DataGrid views:GridStatePersistence.Key="Составные части: выбор" views:UnitColumns.Enabled="True" x:Name="ChosenGrid" RowHeight="26" views:WholeRows.Count="5" ItemsSource="{Binding Chosen}"
                           SelectedItem="{Binding ChosenSelected, Mode=TwoWay}"
                           SelectionChanged="OnChosenSelectionChanged"
                           AllowDrop="True" DragOver="OnChosenDragOver" Drop="OnChosenDrop"
@@ -509,17 +569,30 @@
                                                 Visibility="{Binding Data.ReserveEnabled, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
                         <DataGridTextColumn Header="{views:Loc Объект}" Binding="{Binding Name}"
                                             Width="*" MinWidth="160" />
+                        <!-- Новый интерфейс величин (05.10.2026): число и единица; показывает views:UnitColumns. -->
+                        <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding NumberText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                        <DataGridTextColumn Header="{views:Loc Ед.}" Binding="{Binding UnitText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
                         <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Binding="{Binding QuantityText}"
                                             Width="Auto" MinWidth="60" />
                         <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Binding="{Binding MassText}"
                                             Width="Auto" MinWidth="70" />
                         <DataGridTextColumn Header="{views:Loc Н}" HeaderStyle="{StaticResource TipSum}" Binding="{Binding SumText}"
                                             Width="Auto" MinWidth="80" />
+                        <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource TipVolume}" Binding="{Binding VolumeText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Volume, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource TipLength}" Binding="{Binding LengthText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Length, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource TipArea}" Binding="{Binding AreaText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Area, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
                         <!-- РАБОЧЕЕ ВРЕМЯ: столбца нет, пока показ не включён в «Параметрах системы». -->
-                        <DataGridTextColumn Header="{views:Loc Рв}" HeaderStyle="{StaticResource TipWork}"
+                        <DataGridTextColumn Header="{views:Loc Труд}" HeaderStyle="{StaticResource TipWork}"
                                             Binding="{Binding WorkText}" IsReadOnly="True"
                                             Width="Auto" MinWidth="80"
                                             Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                        <!-- ОТРАБОТАННОЕ ВРЕМЯ (Ов, 08.10.2026). -->
                         <DataGridTextColumn Header="{views:Loc Субъект}" Binding="{Binding Subject}"
                                             Width="Auto" MinWidth="120" />
                     </DataGrid.Columns>
@@ -528,20 +601,31 @@
         </Grid>
 
         <!-- На уровне «Назад»: переходы по уровням. -->
+        <!-- Выбрано «Разрезать на части» – окно частей притушено (27.10.2026). -->
+        <Border Grid.Row="1" Grid.RowSpan="4" Background="{DynamicResource App.Background}" Opacity="0.65"
+                Visibility="{Binding Switch.IsDimmed, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+
         <DockPanel Grid.Row="5" Margin="0,12,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     Command="{Binding BackCommand}"
                     Visibility="{Binding IsReport, Converter={StaticResource BoolToVis}}" />
 
             <!-- При разборке — как во всех окнах операций: «Назад» слева, действие
                  справа. «Назад» возвращает в предыдущее окно, а не отменяет операцию. -->
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     Command="{Binding BackCommand}"
                     Visibility="{Binding IsPicker, Converter={StaticResource BoolToVis}}" />
 
-            <Button DockPanel.Dock="Right" Content="{views:Loc Дальше}" MinWidth="120" Padding="16,7" views:ActionButton.IsAction="True"
+            <!-- «РАЗДЕЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): стрелка – список «Разобрать/Вынуть», «Разложить на вещества», «Разрезать на части». -->
+            <Button x:Name="DivideArrow" DockPanel.Dock="Right" Width="30" Margin="-1,0,0,0" Padding="0" Click="OnDivideList"
+                    ToolTip="{views:Loc Выбрать действие}"
+                    Visibility="{Binding HasSwitch, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+                <Path Data="M0,0 L10,0 L5,6 Z" Fill="Black" Width="10" Height="6" Stretch="Fill"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+            <Button x:Name="DividePick" DockPanel.Dock="Right" Content="{Binding Switch.ButtonText, FallbackValue=Дальше, TargetNullValue=Дальше}" MinWidth="120" Padding="16,7" views:ActionButton.IsAction="True"
                     Command="{Binding PickCommand}"
-                    ToolTip="{views:Loc Перейти к вводу данных по изымаемым частям}"
+                    ToolTip="{views:Loc Перейти к вводу данных по изымаемым частям (Ctrl+Enter)}"
                     Visibility="{Binding IsPicker, Converter={StaticResource BoolToVis}}" />
 
             <!-- «Детализация» (прежде «Показать операцию», переименована 22.09.2026) — переход в «Детализацию» той операции, которой выбранный

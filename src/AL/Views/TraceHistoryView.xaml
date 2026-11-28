@@ -1,0 +1,651 @@
+﻿<UserControl x:Class="AL.Views.TraceHistoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:TraceHistoryViewModel}"
+             Loaded="OnHistoryLoaded"
+             Unloaded="OnHistoryUnloaded"
+             Background="{DynamicResource App.Background}">
+    <UserControl.Resources>
+        <!-- ЗАГОЛОВКИ СТОЛБЦОВ — ПО ЦЕНТРУ во всех режимах (решение пользователя): свои
+             стили поверх общих, только для этого окна. -->
+        <Style x:Key="HistHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource GridHeaderPink}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipOpNum" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipOpNum}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipWho" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipWho}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipComposite" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipComposite}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipComplex" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipComplex}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipPlanned" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipPlanned}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipQty" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipQty}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipMass" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipMass}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipSum" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipSum}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <!-- О, Д, П (этап 6 «новых измерителей», 02.10.2026). -->
+        <Style x:Key="HistTipVolume" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipVolume}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipLength" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipLength}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipArea" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipArea}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="HistTipWork" TargetType="DataGridColumnHeader" BasedOn="{StaticResource TipWork}">
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+
+        <!-- Содержимое одного ярлыка: три режима просмотра одних и тех же данных.
+             Шаблон общий для «Предков» и «Потомков» — копии разъезжались бы. -->
+        <DataTemplate x:Key="HistorySide">
+            <Grid>
+                <Grid.Resources>
+                    <!-- Посредник ярлыка: столбцам таблицы – показ О, Д, П (этап 6 «новых измерителей»). -->
+                    <views:BindingProxy x:Key="SideProxy" Data="{Binding}" />
+                </Grid.Resources>
+                <!-- Таблица: те же столбцы, что в «Комплектности», вместе с числовыми. -->
+                <DataGrid views:GridStatePersistence.Key="История объекта: перечень" views:UnitColumns.Enabled="True" ItemsSource="{Binding Rows}"
+                          SelectedItem="{Binding Selected, Mode=TwoWay}"
+                          Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          SelectionMode="Single" SelectionUnit="FullRow"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#E0E0E0" HorizontalGridLinesBrush="#E0E0E0"
+                          Background="White" RowBackground="White" AlternatingRowBackground="White"
+                          FontSize="14" RowHeaderWidth="0" BorderThickness="0"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          MouseDoubleClick="OnGoTo" PreviewKeyDown="OnRowsKeyDown"
+                          ColumnHeaderStyle="{StaticResource HistHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="{views:Loc Фт}" Width="Auto" MinWidth="26" IsReadOnly="True"
+                                                CellTemplate="{StaticResource ObjectTypeIcon}" />
+                        <DataGridTextColumn Header="{views:Loc Поступил}" Binding="{Binding TimeText}"
+                                            Width="Auto" MinWidth="118" />
+                        <!-- ВЫБЫЛ — пусто у живого объекта. Дерево предков состоит из выбывших
+                             целиком, дерево потомков — из смеси, а отличить одно от другого
+                             было нечем: строку тащили на операцию и получали отказ «уже выбыл»,
+                             хотя до броска ничто не намекало. -->
+                        <DataGridTextColumn Header="{views:Loc Выбыл}" Binding="{Binding DepartedText}"
+                                            Width="Auto" MinWidth="118" />
+                        <DataGridTextColumn Header="№" HeaderStyle="{StaticResource HistTipOpNum}" Binding="{Binding OperationText}"
+                                            Width="Auto" MinWidth="30">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="HorizontalAlignment" Value="Center" />
+                                    <Setter Property="ToolTip"
+                                            Value="{Binding OperationNumber, Converter={StaticResource OperationName}}" />
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        <DataGridTemplateColumn Header="{views:Loc Кем}" HeaderStyle="{StaticResource HistTipWho}" Width="Auto" MinWidth="44"
+                                                CellTemplate="{StaticResource RowCreationIcon}" />
+                        <DataGridTemplateColumn Header="{views:Loc Сч}" HeaderStyle="{StaticResource HistTipComposite}" Width="Auto" MinWidth="26"
+                                                CellTemplate="{StaticResource RowCompositeIcon}" />
+                        <DataGridTemplateColumn Header="{views:Loc Вщ}" HeaderStyle="{StaticResource HistTipComplex}" Width="Auto" MinWidth="26"
+                                                CellTemplate="{StaticResource RowComplexIcon}" />
+                        <DataGridTemplateColumn Header="{views:Loc Пл}" HeaderStyle="{StaticResource HistTipPlanned}" Width="Auto" MinWidth="26"
+                                                CellTemplate="{StaticResource RowFutureIcon}" />
+                        <DataGridTemplateColumn Header="{views:Loc Рз}" HeaderStyle="{StaticResource TipReserve}" Width="Auto" MinWidth="34" IsReadOnly="True"
+                                                CellTemplate="{StaticResource RowReserveIcon}"
+                                                Visibility="{Binding Data.ReserveEnabled, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc Объект}" Binding="{Binding Name}"
+                                            Width="*" MinWidth="160" />
+                        <!-- Новый интерфейс величин (05.10.2026): число и единица; показывает views:UnitColumns. -->
+                        <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding NumberText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                        <DataGridTextColumn Header="{views:Loc Ед.}" Binding="{Binding UnitText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                        <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource HistTipQty}" Binding="{Binding QuantityText}"
+                                            Width="Auto" MinWidth="60" />
+                        <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource HistTipMass}" Binding="{Binding MassText}"
+                                            Width="Auto" MinWidth="70" />
+                        <DataGridTextColumn Header="{views:Loc Н}" HeaderStyle="{StaticResource HistTipSum}" Binding="{Binding SumText}"
+                                            Width="Auto" MinWidth="80" />
+                        <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource HistTipVolume}" Binding="{Binding VolumeText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Volume, Source={StaticResource SideProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource HistTipLength}" Binding="{Binding LengthText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Length, Source={StaticResource SideProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource HistTipArea}" Binding="{Binding AreaText}"
+                                            Width="Auto" MinWidth="70"
+                                            Visibility="{Binding Data.Shown.Area, Source={StaticResource SideProxy}, Converter={StaticResource BoolToVis}}" />
+                        <!-- РАБОЧЕЕ ВРЕМЯ: столбца нет, пока показ не включён в «Параметрах системы». -->
+                        <DataGridTextColumn Header="{views:Loc Труд}" HeaderStyle="{StaticResource HistTipWork}"
+                                            Binding="{Binding WorkText}" IsReadOnly="True"
+                                            Width="Auto" MinWidth="80"
+                                            Visibility="{Binding Data.ShowWorkTime, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}" />
+                        <DataGridTextColumn Header="{views:Loc Субъект}" Binding="{Binding SubjectText}"
+                                            Width="Auto" MinWidth="120" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- Форма: одна запись «Поле/Значение», как в окнах операций. -->
+                <DataGrid views:GridStatePersistence.Key="История объекта: форма" ItemsSource="{Binding FormFields}"
+                          Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#E0E0E0" HorizontalGridLinesBrush="#E0E0E0"
+                          Background="White" RowBackground="White"
+                          FontSize="14" RowHeaderWidth="0" BorderThickness="0"
+                          ColumnHeaderStyle="{StaticResource HistHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                            Width="Auto" MinWidth="120"
+                                            ElementStyle="{StaticResource FieldNameCell}" />
+                        <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
+                                                CellTemplateSelector="{StaticResource FormValueSelector}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <!-- Дерево: та же разметка строки, что в «Комплектности». -->
+                <TreeView ItemsSource="{Binding Roots}" Loaded="OnNodeHostLoaded"
+                          Visibility="{Binding IsTreeMode, Converter={StaticResource BoolToVis}}"
+                          ItemContainerStyle="{StaticResource HistoryTreeItem}"
+                          BorderThickness="0" Background="Transparent" Foreground="Black"
+                          SelectedItemChanged="OnTreeSelectionChanged"
+                          PreviewKeyDown="OnRowsKeyDown"
+                          ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto" />
+
+                <!-- Сеть ярлыка: те же объекты по одному разу, связи дорожками (см. ObjectNetwork).
+                     Строка — ТОТ ЖЕ шаблон, что у дерева (HistoryRow); выделение — как у строки дерева.
+                     Двойной щелчок и Enter узел текущим НЕ делают (решение пользователя, 29.09.2026) –
+                     только кнопка «Сделать текущим». -->
+                <ListBox ItemsSource="{Binding NetRows}" Loaded="OnNodeHostLoaded"
+                         SelectedItem="{Binding Selected, Mode=TwoWay}"
+                         ItemTemplate="{StaticResource HistoryRow}"
+                         Visibility="{Binding IsNetworkMode, Converter={StaticResource BoolToVis}}"
+                         BorderThickness="0" Background="Transparent" Foreground="Black"
+                         HorizontalContentAlignment="Stretch"
+                         ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Padding" Value="0" />
+                            <Setter Property="Margin" Value="0" />
+                            <Setter Property="BorderThickness" Value="0" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem">
+                                        <Border x:Name="Row" Background="Transparent">
+                                            <ContentPresenter />
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsSelected" Value="True">
+                                                <Setter TargetName="Row" Property="Background" Value="#E5F1FB" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Text="{Binding HeaderText, Converter={StaticResource Loc}}" ToolTip="{Binding Hint, Converter={StaticResource Loc}}"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,0,6"
+                   Foreground="{DynamicResource App.Foreground}" />
+
+        <!-- Значок помощи: один элемент на все окна, своя страница у каждого. -->
+
+        <views:HelpButton Grid.Row="0" Topic="Трассировка" />
+
+        <!-- ЗНАЧОК «ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО» — левее помощи, как в прочих окнах Системы.
+             Делает ровно то же, что кнопка «Назад» внизу; здесь его недоставало (замечено
+             пользователем), и уйти из окна можно было только дотянувшись до нижнего края. -->
+        <Button Grid.Row="0" Style="{StaticResource IconButton}"
+                Width="28" Height="28" Padding="0"
+                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,42,0"
+                Command="{Binding BackCommand}" ToolTip="{views:Loc Вернуться в предыдущее окно}">
+            <Viewbox Width="22" Height="22">
+                <Canvas Width="24" Height="24">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="2.2"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="M 13,6 A 8,8 0 1 1 5,14" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                </Canvas>
+            </Viewbox>
+        </Button>
+
+
+        <!-- Путь отдельной полосой: объекты, через которые переходили «Перейти». -->
+        <Border Grid.Row="1" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="1"
+                Padding="8,3" Margin="0,0,0,10">
+            <ItemsControl ItemsSource="{Binding PathItems}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="{Binding Name}" Click="OnPathClick"
+                                    Background="Transparent" BorderThickness="0" Padding="4,1"
+                                    Foreground="#0B5FA5" Cursor="Hand" FontSize="13" />
+                            <TextBlock Text="/" Foreground="#888888" VerticalAlignment="Center"
+                                       FontSize="13" Margin="2,0"
+                                       Visibility="{Binding IsLast, Converter={StaticResource FalseToVis}}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+
+        <!-- Как в таблицах: чёрное на белом, тонкая рамка, малиновые заголовки. -->
+        <!-- Общая область согласования: ширины столбцов шапки и строк дерева связаны. -->
+        <Border x:Name="SharedArea" Grid.Row="2" Background="White" BorderBrush="#C0C0C0" BorderThickness="1" Padding="10,6"
+                Grid.IsSharedSizeScope="True"
+                ScrollViewer.ScrollChanged="OnTreeScrolled">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Своя шапка нужна только дереву: у таблицы и формы она своя.
+
+                     ШАПКА ЕДЕТ ВМЕСТЕ СО СТРОКАМИ. Столбцы теперь имеют собственную ширину и
+                     под окно НЕ подгоняются (как в таблицах), поэтому их сумма может окна и не
+                     уместиться — тогда дерево прокручивается вбок. Своя прокрутка у шапки (без
+                     видимой полосы) повторяет это движение: иначе заголовки разъехались бы со
+                     своими столбцами на первом же сдвиге. Смещение задаёт код по событию
+                     прокрутки дерева (OnTreeScrolled). -->
+                <Border Grid.Row="0" Background="#F5F5F5" BorderBrush="#C0C0C0"
+                        BorderThickness="0,0,0,1" Margin="0,0,0,2"
+                        Visibility="{Binding ShowsTreeHeader, Converter={StaticResource BoolToVis}}">
+                <ScrollViewer x:Name="HeaderScroll" HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled" Focusable="False">
+                <Grid x:Name="HeaderGrid">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="ColTime" Width="118" SharedSizeGroup="HistTime" />
+                        <ColumnDefinition x:Name="ColOp" Width="30" SharedSizeGroup="HistOp" />
+                        <ColumnDefinition x:Name="ColType" Width="48" SharedSizeGroup="HistType" />
+                        <ColumnDefinition x:Name="ColObjType" Width="26" SharedSizeGroup="HistObjType" />
+                        <ColumnDefinition x:Name="ColKp" Width="26" SharedSizeGroup="HistKp" />
+                        <ColumnDefinition x:Name="ColVsh" Width="26" SharedSizeGroup="HistVsh" />
+                        <ColumnDefinition x:Name="ColPl" Width="26" SharedSizeGroup="HistPl" />
+                        <!-- ИЕРАРХИЯ — СТОЛБЕЦ КАК ВСЕ ОСТАЛЬНЫЕ: своя ширина в пикселях,
+                             растаскивается мышью и запоминается между сеансами. Ровно то же
+                             правило, что у таблиц (см. GridColumns): под ширину окна столбцы
+                             НЕ подгоняются. Прежде здесь стояла звёздочка — она забирала весь
+                             остаток окна, и числа с «Субъектом» оказывались прижаты к правому
+                             краю, за полэкрана от названий, к которым относятся. -->
+                        <ColumnDefinition x:Name="ColTree" Width="360" MinWidth="80" SharedSizeGroup="HistTree" />
+                        <!-- НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (10.10.2026): «Число» и «Ед.» вместо К, М, Н, О, Д, П – как в таблицах. Прежние
+                             столбцы код прячет нулевой шириной (ApplyMeasureColumns). -->
+                        <ColumnDefinition x:Name="ColNum" Width="90" MinWidth="40" SharedSizeGroup="HistNum" />
+                        <ColumnDefinition x:Name="ColUnit" Width="110" MinWidth="40" SharedSizeGroup="HistUnit" />
+                        <!-- Числовые столбцы дерева — те же, что в таблице. MinWidth обязателен:
+                             рядом стоят ручки ширины, и без нижней границы столбец «Номинал»
+                             схлопывался бы в ноль, пока пользователь тянет границу «Субъекта». -->
+                        <ColumnDefinition x:Name="ColQty" Width="70" MinWidth="40" SharedSizeGroup="HistQty" />
+                        <ColumnDefinition x:Name="ColMass" Width="80" MinWidth="40" SharedSizeGroup="HistMass" />
+                        <ColumnDefinition x:Name="ColSum" Width="90" MinWidth="40" SharedSizeGroup="HistSum" />
+                        <ColumnDefinition x:Name="ColVol" Width="80" MinWidth="40" SharedSizeGroup="HistVol" />
+                        <ColumnDefinition x:Name="ColLen" Width="80" MinWidth="40" SharedSizeGroup="HistLen" />
+                        <ColumnDefinition x:Name="ColArea" Width="80" MinWidth="40" SharedSizeGroup="HistArea" />
+                        <!-- РАБОЧЕЕ ВРЕМЯ: ширину ставит код при открытии — ноль, пока показ
+                             не включён в «Параметрах системы» (столбец сетки не прячется
+                             видимостью, его прячут нулевой шириной). -->
+                        <ColumnDefinition x:Name="ColWork" Width="80" MinWidth="40" SharedSizeGroup="HistWork" />
+                        <!-- Ов и Пв – по настройкам отчёта (окно «Данные», 17.10.2026); ширину ставит код. -->
+                        <ColumnDefinition x:Name="ColSpent" Width="80" MinWidth="40" SharedSizeGroup="HistSpent" />
+                        <ColumnDefinition x:Name="ColConsumed" Width="80" MinWidth="40" SharedSizeGroup="HistConsumed" />
+                        <!-- «СУБЪЕКТ» НЕ СХЛОПЫВАЕТСЯ (замечено пользователем, 11.09.2026): без нижней
+                             границы ручка и запомненная ширина сжимали его до невидимости. -->
+                        <ColumnDefinition x:Name="ColSubj" Width="120" MinWidth="60" SharedSizeGroup="HistSubj" />
+                        <!-- ХВОСТ: сюда уходит незанятая ширина окна, чтобы остальные столбцы
+                             держались слева, у своих названий. Пустой, ничего не показывает. -->
+                        <ColumnDefinition Width="*" />
+                        <!-- ЗАПАС ПОД ВЕРТИКАЛЬНУЮ ПОЛОСУ ДЕРЕВА. Ширина ставится в коде, по системной
+                             (здесь 17 — лишь значение по умолчанию): в разметке её не задать,
+                             {x:Static} даёт число, а столбцу нужна GridLength, и приведения
+                             для значения из расширения разметки не происходит — окно падало бы
+                             при открытии. Полоса съедает у дерева часть ширины, а у
+                             шапки — нет; ширина содержимого у обоих одинаковая, значит крайний правый
+                             сдвиг у шапки на эту полосу меньше, и на самом краю заголовки уезжали бы
+                             влево от своих столбцов. Пустой столбец ровно той же ширины уравнивает их. -->
+                        <ColumnDefinition x:Name="ColScrollPad" Width="17" />
+                    </Grid.ColumnDefinitions>
+
+                    <TextBlock Grid.Column="0" Text="{views:Loc Поступил}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="1" Text="№" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="2" Text="{views:Loc Кем}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" Padding="6,4,10,4" />
+                    <TextBlock Grid.Column="3" Text="{views:Loc Фт}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="4,4" />
+                    <TextBlock Grid.Column="4" Text="{views:Loc Сч}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="5" Text="{views:Loc Вщ}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="6" Text="{views:Loc Пл}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="7" Text="{Binding HierarchyHeader, Converter={StaticResource Loc}}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="0,4" />
+                    <TextBlock Grid.Column="8" Text="{views:Loc Число}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4" />
+                    <TextBlock Grid.Column="9" Text="{views:Loc Ед.}" ToolTip="{views:Loc Единица измерения}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4" />
+                    <TextBlock Grid.Column="10" Text="{views:Loc К}" ToolTip="{views:Loc Количество}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4" />
+                    <TextBlock Grid.Column="11" Text="{views:Loc М}" ToolTip="{views:Loc Масса}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4" />
+                    <TextBlock Grid.Column="12" Text="{views:Loc Н}" ToolTip="{views:Loc Номинал}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4" />
+                    <TextBlock Grid.Column="13" Text="{views:Loc О}" ToolTip="{views:Loc Объём}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="14" Text="{views:Loc Д}" ToolTip="{views:Loc Длина}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="15" Text="{views:Loc П}" ToolTip="{views:Loc Площадь}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="16" Text="{views:Loc Труд}" ToolTip="{views:Loc Трудовое время}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding ShowWork, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="17" Text="{views:Loc Ов}" ToolTip="{views:Loc Отработанное время}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding ShowSpent, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="18" Text="{views:Loc Пв}" ToolTip="{views:Loc Потребленное время}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Center" Padding="8,4"
+                               Visibility="{Binding ShowConsumed, Converter={StaticResource BoolToVis}}" />
+                    <TextBlock Grid.Column="19" Text="{views:Loc Субъект}" FontWeight="Bold" FontSize="14" Foreground="#C71585" TextTrimming="CharacterEllipsis"
+                                   HorizontalAlignment="Center" Padding="8,4" />
+
+                    <!-- Границы столбцов: тонкие серые линии по правому краю. -->
+                    <Rectangle Grid.Column="0" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="1" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="2" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="3" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="4" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="5" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="6" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="7" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="8" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="9" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="10" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="11" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="12" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+                    <Rectangle Grid.Column="13" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="14" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="15" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="16" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding ShowWork, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="17" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding ShowSpent, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="18" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True"
+                               Visibility="{Binding ShowConsumed, Converter={StaticResource BoolToVis}}" />
+                    <Rectangle Grid.Column="19" Width="1" Fill="#C0C0C0" HorizontalAlignment="Right"
+                               SnapsToDevicePixels="True" />
+
+                    <!-- РУЧКИ ШИРИНЫ — у ПРАВОГО края каждого столбца, как в таблице.
+                         ПОЧЕМУ НЕ РАЗДЕЛИТЕЛИ (GridSplitter). Разделитель работает В ЗАЧЁТ
+                         СОСЕДА: сколько прибавил одному столбцу, столько отнял у другого, и
+                         шире сетки не станет. Оттого числовые столбцы было не ухватить вовсе
+                         (соседи упирались в свой наименьший размер), а иерархию удавалось
+                         раздвинуть на считанные точки. Ручка двигает ТОЛЬКО свой столбец:
+                         сетка становится шире, а дальше дело обычной горизонтальной
+                         прокрутки — ровно так ведут себя столбцы таблиц. -->
+                    <Thumb Grid.Column="0" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="1" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="2" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="3" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="4" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="5" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="6" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="7" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="8" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="9" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="10" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="11" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="12" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                    <Thumb Grid.Column="13" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding Shown.Volume, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="14" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding Shown.Length, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="15" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding Shown.Area, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="16" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding ShowWork, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="17" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding ShowSpent, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="18" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone"
+                           Visibility="{Binding ShowConsumed, Converter={StaticResource BoolToVis}}" />
+                    <Thumb Grid.Column="19" Width="6" Panel.ZIndex="10" HorizontalAlignment="Right" Cursor="SizeWE"
+                           Style="{StaticResource ColumnGrip}" DragDelta="OnColumnDrag" DragCompleted="OnColumnDragDone" />
+                </Grid>
+                </ScrollViewer>
+                </Border>
+
+                <!-- Padding="0" ОБЯЗАТЕЛЕН: у стандартного ярлычника отступ 4 точки со всех
+                     сторон, и дерево вместе со строками съезжало вправо относительно шапки —
+                     столбцы стояли не под своими заголовками. Заодно это уравнивает ширину
+                     видимой части шапки и дерева, от которой считается крайний сдвиг. -->
+                <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0" Padding="0"
+                            SelectedIndex="{Binding ActiveTab, Mode=TwoWay}">
+                    <TabItem Header="{views:Loc Предки}" IsEnabled="{Binding AncestorsEnabled}">
+                        <ContentControl Content="{Binding Ancestors}"
+                                        ContentTemplate="{StaticResource HistorySide}" />
+                    </TabItem>
+
+                    <TabItem Header="{views:Loc Потомки}" IsEnabled="{Binding DescendantsEnabled}">
+                        <ContentControl Content="{Binding Descendants}"
+                                        ContentTemplate="{StaticResource HistorySide}" />
+                    </TabItem>
+                </TabControl>
+
+
+            </Grid>
+        </Border>
+
+        <!-- ПОД СОДЕРЖИМЫМ – ОДНА СТРОКА (решение пользователя, 19.10.2026): «Назад», затем переключатель режима итога «Таблица/Форма/Сеть»
+             (как в окне итога; «Назад» возвращён 21.10.2026), за ним значки навигации и «Посмотреть…»; справа – «Детализация» и «Сделать текущим». -->
+        <DockPanel Grid.Row="4" Margin="0,12,0,0" LastChildFill="False">
+            <!-- «НАЗАД» – КАК В «ТАБЛИЦЕ» И «ФОРМЕ» ИТОГА (решение пользователя, 21.10.2026): первым слева, за ним переключатель режима. -->
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="0,7" Margin="0,0,16,0" VerticalAlignment="Center"
+                    Command="{Binding BackToPreviousCommand}" />
+            <views:ViewModeBox DockPanel.Dock="Left" Margin="0,0,16,0" VerticalAlignment="Center" Modes="{Binding ResultModes}"
+                               Mode="{Binding ResultMode, Mode=TwoWay}" ToolTip="{views:Loc Режим просмотра}" />
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Style="{StaticResource IconButton}" Command="{Binding ActiveSide.FirstCommand}"
+                        ToolTip="{views:Loc Первая}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding ActiveSide.PrevCommand}"
+                        ToolTip="{views:Loc Предыдущая}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding ActiveSide.Position}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center" Margin="12,0"
+                           FontSize="14" MinWidth="56" TextAlignment="Center" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding ActiveSide.NextCommand}"
+                        ToolTip="{views:Loc Следующая}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding ActiveSide.LastCommand}"
+                        ToolTip="{views:Loc Последняя}">
+                    <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,6 H19 V18 H17 Z M6,6 L6,18 L15,12 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+
+                <!-- ПОРЯДОК ГРУПП: навигация → переключатель режимов → «показать всё».
+                     Между группами ПОЛУТОРНОЕ расстояние (24 против 16 внутри группы):
+                     иначе три разнородные кнопки читаются как одна вереница. -->
+                <!-- Переключатель СКРЫТ: в «Истории» только «Сеть» (решение пользователя, 29.09.2026). -->
+                <Button Style="{StaticResource IconButton}" Margin="24,0,0,0" Visibility="Collapsed"
+                        Command="{Binding CycleModeCommand}"
+                        ToolTip="{Binding ModeText}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ModeIcons}" />
+                </Button>
+
+                <!-- Развернуть / свернуть всё — ОДНА кнопка в двух положениях. Видна
+                     только в режиме дерева: в таблице и форме сворачивать нечего. -->
+                <ToggleButton Style="{StaticResource IconToggleButton}" Margin="24,0,0,0"
+                              IsChecked="{Binding AllExpanded, Mode=TwoWay}"
+                              ToolTip="{views:Loc Развернуть/свернуть все ветви}"
+                              Visibility="{Binding IsTreeMode, Converter={StaticResource BoolToVis}}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ExpandIcons}" />
+                </ToggleButton>
+
+                <!-- ПОСМОТРЕТЬ ОПЕРАЦИЮ (решение пользователя, 06.10.2026): как в окнах объектов –
+                     «Операции», операция-создатель выбранного узла выделена синим; и у выбывшего. -->
+                <Button Style="{StaticResource IconButton}" Margin="24,0,0,0"
+                        Command="{Binding OpenOperationCommand}"
+                        ToolTip="{views:Loc Посмотреть операцию}">
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Data="{StaticResource OperationRowIcon}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Canvas></Viewbox>
+                </Button>
+                <!-- ПОСМОТРЕТЬ ЦЕНУ, ВАЛЮТУ, ДОКУМЕНТ (решение пользователя, 11.10.2026) – как в окнах объектов; Ctrl – правка. -->
+                <Button Style="{StaticResource IconButton}" Margin="4,0,0,0" Command="{Binding OpenPriceCommand}"
+                        IsEnabled="{Binding HasSelectedNode}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Посмотреть цену}">
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
+                                    c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
+                                    0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
+                                    0,-0.55 -0.23,-1.06 -0.59,-1.42 z
+                                    M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
+                                    M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Margin="4,0,0,0" Command="{Binding OpenCurrencyCommand}"
+                        IsEnabled="{Binding SelectedIsMoney}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Посмотреть валюту}">
+                    <Viewbox Width="22" Height="22"><Canvas Width="16" Height="16">
+                        <Ellipse Canvas.Left="0.8" Canvas.Top="0.8" Width="14.4" Height="14.4"
+                                 Fill="Transparent" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" />
+                        <Path Fill="#999999" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1" StrokeLineJoin="Round"
+                              Data="M7.0,7.3 L7.0,9.4 C4.9,9.7 3.4,11.0 3.4,13.0 L3.4,13.4 L12.6,13.4 L12.6,13.0 C12.6,11.0 11.1,9.7 9.0,9.4 L9.0,7.3 Z" />
+                        <Ellipse Canvas.Left="5.4" Canvas.Top="2.7" Width="5.2" Height="5.4"
+                                 Fill="#999999" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Margin="4,0,0,0" Command="{Binding OpenDocumentCommand}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Посмотреть извещение}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <!-- Документы – только при синхронизированном учёте с «чужими» (как в окнах объектов). -->
+                                <DataTrigger Binding="{Binding AppSettings.SyncWithCounterparties}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasSelectedNode}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.8" StrokeLineJoin="Round"
+                              Data="M6,3 H14 L19,8 V21 H6 Z M14,3 V8 H19 M9,12 H16 M9,16 H16" />
+                    </Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+            <!-- На самом текущем объекте кнопка притушена: делать текущим то, что уже текущее,
+                 нечего (замечание пользователя). Подсказка остаётся видна и притушенной.
+                 СКРЫТА (решение пользователя, 27.10.2026: в отчётах не к месту), код оставлен. -->
+            <Button x:Name="MakeCurrentButton" Visibility="Collapsed" DockPanel.Dock="Right" Content="{views:Loc Сделать текущим}" MinWidth="140" Padding="16,7" views:ActionButton.IsAction="True"
+                    Click="OnGoTo" IsEnabled="{Binding CanMakeCurrent}"
+                    ToolTipService.ShowOnDisabled="True"
+                    ToolTip="{views:Loc Построить историю объекта (Ctrl+Enter)}" />
+
+            <!-- «Детализация» (прежде «Показать операцию», переименована 22.09.2026) — рядом с действием, левее его: не действие окна, а
+                 переход в «Детализацию» той операции, которой выбранный объект создан. -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc Детализация}" MinWidth="140" Padding="16,7"
+                    Margin="0,0,12,0" Command="{Binding ShowOperationCommand}"
+                    ToolTip="{views:Loc 'Детализация операции, которой создан объект'}" />
+        </DockPanel>
+    </Grid>
+</UserControl>

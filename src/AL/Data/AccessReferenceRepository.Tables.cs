@@ -1,11 +1,7 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using System.Data.OleDb;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
-using AL.Services;
 
 namespace AL.Data;
 
@@ -33,6 +29,7 @@ public sealed partial class AccessReferenceRepository
 
     public void Save(ReferenceTableOptions table, DataTable data)
     {
+        UnitShow.Invalidate();   // единицы и валюты для показа устарели (см. UnitShow)
         using var conn = OpenConnection();
         using var adapter = new OleDbDataAdapter(SelectVisibleSql(table.TableName), conn)
         {
@@ -46,8 +43,40 @@ public sealed partial class AccessReferenceRepository
             QuoteSuffix = "]"
         };
 
+        // Переименованные названия справочника объектов – до AcceptChanges (прежнее значение ещё помнится):
+        // картинка объекта переезжает следом (DataEvents.ObjectNameRenamed, решение пользователя, 06.10.2026).
+        var renamed = RenamedObjectNames(table.TableName, data);
+
         adapter.Update(data);
         data.AcceptChanges();
+
+        foreach (var (was, now) in renamed)
+        {
+            AL.Services.DataEvents.RaiseObjectNameRenamed(was, now);
+        }
+    }
+
+    /// <summary>Пары (прежнее, новое) изменённых «Названий» справочника объектов в сохраняемой таблице.</summary>
+    private static List<(string Was, string Now)> RenamedObjectNames(string tableName, DataTable data)
+    {
+        var list = new List<(string, string)>();
+        if (!string.Equals(tableName, ObjectTraits.Table, StringComparison.Ordinal) || !data.Columns.Contains("Название"))
+        {
+            return list;
+        }
+
+        foreach (DataRow row in data.Rows)
+        {
+            if (row.RowState == DataRowState.Modified
+                && row["Название", DataRowVersion.Original] is string was
+                && row["Название", DataRowVersion.Current] is string now
+                && !string.Equals(was, now, StringComparison.Ordinal))
+            {
+                list.Add((was, now));
+            }
+        }
+
+        return list;
     }
 
     public void AddTextColumn(ReferenceTableOptions table, string columnName)
@@ -57,6 +86,7 @@ public sealed partial class AccessReferenceRepository
         var sql = $"ALTER TABLE {Q(table.TableName)} ADD COLUMN {Q(columnName)} TEXT(255)";
         using var cmd = new OleDbCommand(sql, conn);
         cmd.ExecuteNonQuery();
+        SchemaChanged();
     }
 
     public (bool AnyObjects, bool AnyPlanned) ObjectPresence()
@@ -88,10 +118,14 @@ public sealed partial class AccessReferenceRepository
         var sql = $"ALTER TABLE {Q(table.TableName)} DROP COLUMN {Q(columnName)}";
         using var cmd = new OleDbCommand(sql, conn);
         cmd.ExecuteNonQuery();
+        SchemaChanged();
+        UserMeasureColumnGone(table.TableName, columnName, null);   // числа поля у объектов – с ним (09.10.2026)
+        SubjectLinkColumnGone(table.TableName, columnName, null);   // связи объектов по ссылочному полю – с ним (10.10.2026)
     }
 
     public int InsertReturningId(string tableName, IReadOnlyDictionary<string, object?> values)
     {
+        UnitShow.Invalidate();   // единицы и валюты для показа устарели (см. UnitShow)
         using var conn = OpenConnection();
 
         var cols = values.Keys.ToList();
@@ -119,6 +153,7 @@ public sealed partial class AccessReferenceRepository
 
     public void UpdateRow(string tableName, object id, IReadOnlyDictionary<string, object?> values)
     {
+        UnitShow.Invalidate();   // единицы и валюты для показа устарели (см. UnitShow)
         if (values.Count == 0)
         {
             return;
@@ -135,9 +170,27 @@ public sealed partial class AccessReferenceRepository
             cmd.Parameters.AddWithValue("?", values[c] ?? DBNull.Value);
         }
 
+        // Переименование названия справочника объектов – прежнее имя читаем до записи (картинка объекта, 06.10.2026).
+        string? oldName = null;
+        if (string.Equals(tableName, ObjectTraits.Table, StringComparison.Ordinal) && values.TryGetValue("Название", out var newName))
+        {
+            using var read = new OleDbCommand($"SELECT [Название] FROM {Q(tableName)} WHERE [ID] = ?", conn);
+            read.Parameters.AddWithValue("?", id);
+            oldName = read.ExecuteScalar() as string;
+            if (newName is not string nn || string.Equals(oldName, nn, StringComparison.Ordinal))
+            {
+                oldName = null;
+            }
+        }
+
         cmd.Parameters.AddWithValue("?", id); // параметр WHERE — после SET
 
         cmd.ExecuteNonQuery();
+
+        if (oldName is not null && values["Название"] is string renamedTo)
+        {
+            AL.Services.DataEvents.RaiseObjectNameRenamed(oldName, renamedTo);
+        }
     }
 
     // ⚠️ DeleteById УДАЛЁН: удалением записей справочника занимается Save по изменённой
@@ -148,7 +201,7 @@ public sealed partial class AccessReferenceRepository
         var fid = Convert.ToInt32(fieldId);
 
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
             using (var cmd = new OleDbCommand("DELETE FROM [Значения фазы] WHERE [Поле] = ?", conn, tx))
@@ -163,7 +216,7 @@ public sealed partial class AccessReferenceRepository
                 cmd.ExecuteNonQuery();
             }
 
-            tx.Commit();
+            CommitTx(conn, tx);
         }
         catch
         {
@@ -199,23 +252,25 @@ public sealed partial class AccessReferenceRepository
     }
 
     public IReadOnlyList<string> GetColumnNames(string tableName)
-    {
-        using var conn = OpenConnection();
-        using var adapter = new OleDbDataAdapter($"SELECT * FROM {Q(tableName)}", conn);
-        var dt = new DataTable();
-        adapter.FillSchema(dt, SchemaType.Source);
-        return dt.Columns.Cast<DataColumn>().Select(c => c.ColumnName)
-            // СВОЙСТВА НАЗВАНИЯ (Фт/Сч/Вщ) — служебная запись Системы, а не поля справочника
-            // (решение пользователя, 11.09.2026): в окнах и дереве их нет, как свойства объекта
-            // они не копируются. Читает и пишет их только сама Система (см. ObjectTraits).
-            .Where(c => !IsHiddenTraitColumn(tableName, c))
-            .ToList();
-    }
+        // Из памяти схемы (07.10.2026; см. SchemaCache): прежде – соединение и чтение схемы на каждый вызов.
+        => Remembered(ColumnMemory, SchemaKey(tableName), () =>
+        {
+            using var conn = OpenConnection();
+            using var adapter = new OleDbDataAdapter($"SELECT * FROM {Q(tableName)}", conn);
+            var dt = new DataTable();
+            adapter.FillSchema(dt, SchemaType.Source);
+            return dt.Columns.Cast<DataColumn>().Select(c => c.ColumnName)
+                // СВОЙСТВА НАЗВАНИЯ (Фт/Сч/Вщ) — служебная запись Системы, а не поля справочника
+                // (решение пользователя, 11.09.2026): в окнах и дереве их нет, как свойства объекта
+                // они не копируются. Читает и пишет их только сама Система (см. ObjectTraits).
+                .Where(c => !IsHiddenTraitColumn(tableName, c))
+                .ToArray();
+        });
 
     /// <summary>Столбец свойств названия в эталоне — скрыт от всего, что перечисляет поля.</summary>
     private static bool IsHiddenTraitColumn(string tableName, string column)
         => string.Equals(tableName, ObjectTraits.Table, StringComparison.OrdinalIgnoreCase)
-           && ObjectTraits.IsTrait(column);
+           && ObjectTraits.IsHiddenColumn(column);   // и ссылка на субъект (05.10.2026)
 
     /// <summary>
     /// «SELECT *» для окон справочника — но у эталона БЕЗ свойств названия: окно их не видит, а
@@ -297,6 +352,8 @@ public sealed partial class AccessReferenceRepository
 
             Add(ColumnNamesOf(conn, "Справочник субъектов"));
             Add(ColumnNamesOf(conn, "Справочник объектов"));
+            // Столбцы «Объектов» – и «Место хранения» среди них (11.10.2026): его имя пользователь правит в том же дереве.
+            Add(ColumnNamesOf(conn, ObjectStorage.Table));
             // includeHidden: скрытое поле всё равно занимает имя — берём все строки таблиц-полей.
             Add(SingleColumnOf(conn, "SELECT [Название поля] FROM [Поля фазы]"));
             Add(SingleColumnOf(conn, "SELECT [Название поля] FROM [Поля операции]"));
@@ -373,7 +430,7 @@ public sealed partial class AccessReferenceRepository
 
         // Имена свойств названия (Фт/Сч/Вщ) заняты столбцами эталона, хоть те и не показываются:
         // поле с таким именем пользователь завести не может.
-        if (ObjectTraits.IsTrait(n))
+        if (ObjectTraits.IsHiddenColumn(n))
         {
             return true;
         }
@@ -750,7 +807,7 @@ public sealed partial class AccessReferenceRepository
             using (var conn = new OleDbConnection(connStr))
             {
                 conn.Open();
-                using var tx = conn.BeginTransaction();
+                using var tx = BeginTx(conn);
                 try
                 {
                     var ddl = $"CREATE TABLE [{EscBr(tableName)}] (" +
@@ -761,7 +818,7 @@ public sealed partial class AccessReferenceRepository
                     }
 
                     WriteRows(conn, tx, tableName, cols, rows, forExcel: false);
-                    tx.Commit();
+                    CommitTx(conn, tx);
                 }
                 catch
                 {

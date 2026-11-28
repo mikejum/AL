@@ -9,6 +9,7 @@
              d:DataContext="{d:DesignInstance Type=vm:OperationBreakdownViewModel}"
              Background="{DynamicResource App.Background}">
     <UserControl.Resources>
+        <SolidColorBrush x:Key="FutureMomentBrush" Color="#FFF8D6" />
         <Style x:Key="PhaseHeader" TargetType="DataGridColumnHeader">
                 <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
                 <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -32,7 +33,8 @@
         </Grid.Style>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
+            <RowDefinition Height="*" MinHeight="120" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
@@ -69,9 +71,14 @@
         </Button>
         <!-- Ярлыки «По приходу» / «По расходу» (без объектов — скрыты) + поиск на уровне ярлыка -->
         <Grid Grid.Row="1">
-            <TabControl ItemsSource="{Binding Sides}"
+            <TabControl BorderThickness="0" ItemsSource="{Binding Sides}"
                         SelectedItem="{Binding ActiveSide, Mode=TwoWay}"
                         Background="{DynamicResource App.Background}">
+                <TabControl.ItemContainerStyle>
+                    <Style TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
+                        <Setter Property="views:ExecutionPalette.Side" Value="{Binding Header, Converter={StaticResource ExecutionSide}}" />
+                    </Style>
+                </TabControl.ItemContainerStyle>
                 <TabControl.ItemTemplate>
                     <DataTemplate>
                         <TextBlock Text="{Binding Header, Converter={StaticResource Loc}}" Padding="6,2" FontWeight="Bold" />
@@ -79,18 +86,18 @@
                 </TabControl.ItemTemplate>
                 <TabControl.ContentTemplate>
                     <DataTemplate>
-                        <Grid Background="{DynamicResource App.Background}" Margin="0,8,0,0">
+                        <Grid Background="{DynamicResource App.Background}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="*" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <!-- Объекты фазы: стандартный браузер (таблица/форма, навигация) -->
-                            <ContentControl Grid.Row="0" Content="{Binding Objects}" />
+                            <ContentControl views:ExecutionPalette.Side="{Binding Header, Converter={StaticResource ExecutionSide}}" Grid.Row="0" Content="{Binding Objects}" />
 
                             <!-- Свойства фаз (ниже объектов) — только при нескольких фазах;
                                  при одной фазе они уходят в общую нижнюю таблицу операции. -->
-                            <DataGrid Grid.Row="1" ItemsSource="{Binding PhasesView}"
+                            <DataGrid views:GridStatePersistence.Key="Детализация операции: фазы" Grid.Row="1" ItemsSource="{Binding PhasesView}"
                                       Visibility="{Binding ShowPhases, Converter={StaticResource BoolToVis}}"
                                       AutoGenerateColumns="False"
                                       IsReadOnly="True"
@@ -107,7 +114,7 @@
                                                         Width="Auto" MinWidth="80"
                                                         ElementStyle="{StaticResource ListFieldNameCell}" />
                                     <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding [Значение]}"
-                                                        Width="*" MinWidth="120">
+                                                        Width="320" MinWidth="34">
                                         <DataGridTextColumn.ElementStyle>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Padding" Value="8,0,8,0" />
@@ -139,9 +146,13 @@
             </Grid>
         </Grid>
 
-        <!-- Уровень операции: комментарий и свойства операции (общие для обоих
-             ярлыков). Показываются все заданные поля, даже пустые. -->
-        <DataGrid Grid.Row="2" ItemsSource="{Binding OperationView}"
+        <!-- Уровень операции: даты, комментарий, свойства операции и (в «Детализации») свойства фаз – как нижняя таблица окон операций (20.10.2026); общие для обоих
+             ярлыков. Показываются все заданные поля, даже пустые. -->
+        <!-- Граница объектов и нижней таблицы тянется мышью (решение пользователя, 20.10.2026). -->
+        <views:HeightSplitter Grid.Row="2" Target="{Binding ElementName=OperationGrid}" MemoryKey="Детализация: высота нижней таблицы"
+                              Visibility="{Binding ShowOperation, Converter={StaticResource BoolToVis}}" />
+
+        <DataGrid views:GridStatePersistence.Key="Детализация операции: операция" x:Name="OperationGrid" Grid.Row="3" ItemsSource="{Binding OperationView}"
                   Visibility="{Binding ShowOperation, Converter={StaticResource BoolToVis}}"
                   AutoGenerateColumns="False" IsReadOnly="True"
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserSortColumns="False"
@@ -149,12 +160,40 @@
                   GridLinesVisibility="All"
                   VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
                   ColumnHeaderStyle="{StaticResource PhaseHeader}"
-                  FontSize="14" MaxHeight="200" Margin="0,12,0,0">
+                  FontSize="14" Height="200" Margin="0,4,0,0">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding [БудущийМомент]}" Value="True">
+                            <Setter Property="Background" Value="{StaticResource FutureMomentBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.RowStyle>
+            <DataGrid.CellStyle>
+                <Style TargetType="DataGridCell">
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding [БудущийМомент]}" Value="True">
+                            <Setter Property="Background" Value="{StaticResource FutureMomentBrush}" />
+                            <Setter Property="Foreground" Value="Black" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DataGrid.CellStyle>
             <DataGrid.Columns>
                 <!-- Общий стиль: розовым, на выделенной синей строке — белым. -->
-                <DataGridTextColumn Header="{views:Loc Операция}" Binding="{Binding [Поле]}" Width="Auto" MinWidth="80"
-                                    ElementStyle="{StaticResource ListFieldNameCell}" />
-                <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding [Значение]}" Width="*" MinWidth="120">
+                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding [Поле]}" Width="Auto" MinWidth="80">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource ListFieldNameCell}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding [БудущийМомент]}" Value="True">
+                                    <Setter Property="Foreground" Value="Black" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="{views:Loc Значение}" Binding="{Binding [Значение]}" Width="320" MinWidth="34">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock">
                             <Setter Property="Padding" Value="8,0,8,0" />
@@ -167,19 +206,18 @@
         <!-- Весь нижний блок (Назад + переход по операциям списка) — ТОЛЬКО в отдельном окне
              «Детализация операции». Во встроенном виде («Исправить»/«Отменить») он лишний:
              у окна свои кнопки, а притушенные стрелки перехода сбивали с толку. -->
-        <DockPanel Grid.Row="3" Margin="0,16,0,0" LastChildFill="False"
+        <DockPanel Grid.Row="4" Margin="0,16,0,0" LastChildFill="False"
                    Visibility="{Binding ShowBack, Converter={StaticResource BoolToVis}}">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     Command="{Binding BackCommand}" />
 
-            <!-- Переход по операциям СПИСКА, не возвращаясь в таблицу: детализацию
-                 смотрят подряд. Значки те же, что в выборе иерархии «Остатков и
-                 оборотов», — стрелки влево и вправо. -->
+            <!-- Переход по операциям списка: иконки из панели навигации. -->
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding PrevOperationCommand}"
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevOperationCommand}"
                         IsEnabled="{Binding CanGoPrev}" ToolTip="{views:Loc Детализация предыдущей операции}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M16,5 L6,12 L16,19 Z" />
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" />
                     </Canvas></Viewbox>
                 </Button>
 
@@ -188,10 +226,11 @@
                            FontSize="15" FontWeight="SemiBold"
                            Foreground="{DynamicResource App.Foreground}" />
 
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding NextOperationCommand}"
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextOperationCommand}"
                         IsEnabled="{Binding CanGoNext}" ToolTip="{views:Loc Детализация следующей операции}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" />
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" />
                     </Canvas></Viewbox>
                 </Button>
             </StackPanel>

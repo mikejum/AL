@@ -1,4 +1,3 @@
-﻿using System;
 using System.Data;
 
 namespace AL.Data;
@@ -18,13 +17,19 @@ public sealed class AutoMergeStructureException : InvalidOperationException
 /// Доступ к таблице-справочнику в базе Access. Работает через DataTable,
 /// что удобно для привязки к DataGrid и поддержки произвольного набора полей.
 /// </summary>
-public interface IReferenceRepository
+public interface IReferenceRepository : IStagedCatalog
 {
     /// <summary>Загрузить таблицу целиком (со схемой и ключом) в DataTable.</summary>
     DataTable Load(ReferenceTableOptions table);
 
     /// <summary>Сохранить изменения DataTable (добавления/правки/удаления) в базу.</summary>
     void Save(ReferenceTableOptions table, DataTable data);
+
+    /// <summary>
+    /// СОХРАНИТЬ СУБЪЕКТОВ ВМЕСТЕ С ОБЪЕКТАМИ-ЛЮДЬМИ И ЦЕНОЙ ЧАСА ОДНОЙ ТРАНЗАКЦИЕЙ (решение пользователя, 15.10.2026): отказ в окне
+    /// цены («Назад») откатывает и запись субъекта. Строки принимаются только после фиксации.
+    /// </summary>
+    void SaveSubjectsWithObjects(ReferenceTableOptions table, DataTable data, DateTime moment);
 
     // ==================== Дополнительные справочники ====================
     //
@@ -76,6 +81,60 @@ public interface IReferenceRepository
     void AddTextColumn(ReferenceTableOptions table, string columnName);
 
     /// <summary>
+    /// ЧИСЛОВОЕ ПОЛЕ (DOUBLE) в таблице допсправочника (решение пользователя, 05.10.2026; см.
+    /// <see cref="NumericField"/>). В самих справочниках – отказ: числовое поле живёт только в
+    /// зависимой ветви.
+    /// </summary>
+    void AddNumericColumn(string table, string column);
+
+    /// <summary>Числовые (DOUBLE) столбцы таблицы допсправочника; у прочих таблиц – пусто.</summary>
+    System.Collections.Generic.IReadOnlySet<string> GetNumericColumnNames(string table);
+
+    /// <summary>Ссылочное поле (связь с субъектом) может жить в таблице: «Справочник объектов» либо допсправочник раздела «Объекты» (SubjectLink).</summary>
+    bool CanHaveLinkColumn(string? table);
+
+    /// <summary>Завести ссылочное поле – столбец LONG (ключ субъекта); только в разделе «Объекты».</summary>
+    void AddLinkColumn(string table, string column);
+
+    /// <summary>Ссылочные поля таблицы (признак – тип столбца LONG, служебные исключены).</summary>
+    System.Collections.Generic.IReadOnlySet<string> GetLinkColumnNames(string table);
+
+    /// <summary>Ссылочные поля верхнего уровня (столбцы «Справочника объектов»), в порядке дерева: значения – у объектов.</summary>
+    IReadOnlyList<string> GetObjectLinkFields();
+
+    /// <summary>Названия вещей «Свойств объектов» (не люди: без субъекта) – ветвь «Вещи» разделов «Орудия (Ов)», «Предметы (Пв)».</summary>
+    IReadOnlyList<string> GetThingNames();
+
+    /// <summary>Наличные фактические объекты без отрицательных величин – корни «Трассировки» в форме (14.10.2026): ключ и название.</summary>
+    IReadOnlyList<(int Id, string Name)> GetTraceableObjects();
+
+    /// <summary>Действующие связи объектов: объект → поле → ключ субъекта.</summary>
+    IReadOnlyDictionary<int, IReadOnlyDictionary<string, int>> GetSubjectLinks(IReadOnlyCollection<int> objectIds);
+
+    /// <summary>Имена всех субъектов по ключу.</summary>
+    IReadOnlyDictionary<int, string> GetSubjectNameMap();
+
+    /// <summary>
+    /// Числовые поля, относящиеся к ОБЪЕКТАМ (допсправочники с корнем в «Справочнике объектов»),
+    /// ключами отчёта: категория-путь («Объект: Название») и имя поля. Для «Пользовательских
+    /// измерителей» отчёта «Остатки и обороты».
+    /// </summary>
+    System.Collections.Generic.IReadOnlyList<CharacteristicKey> GetObjectNumericFields();
+
+    /// <summary>Пользовательские измерители – числовые поля объектов (ярлыки «Единиц измерения», списки единиц отчёта; 09.10.2026).</summary>
+    System.Collections.Generic.IReadOnlyList<Measure> GetUserMeasures();
+
+    /// <summary>Ключ пользовательского измерителя («таблица.столбец», см. UserMeasureLog) по полю отчёта; null – не числовое поле объектов.</summary>
+    string? UserMeasureKeyOf(CharacteristicKey field);
+
+    /// <summary>
+    /// Числа пользовательских измерителей у объектов (решения пользователя, 09.10.2026): объект → ключ поля → число. Записанное
+    /// в таблице «Пользовательские измерители»; строки нет (объект старше) – значение поля у названия × величина объекта.
+    /// </summary>
+    System.Collections.Generic.IReadOnlyDictionary<int, System.Collections.Generic.IReadOnlyDictionary<string, double>> GetUserMeasureValues(
+        System.Collections.Generic.IReadOnlyCollection<int> objectIds);
+
+    /// <summary>
     /// Были ли в базе объекты и плановые объекты – хоть когда-нибудь, включая выбывшие и отменённые
     /// (строки «Объектов» удаляет только очистка базы). По ним оживают пункты меню (решение
     /// пользователя, 26.09.2026).
@@ -101,12 +160,6 @@ public interface IReferenceRepository
     int CountReferences(ReferenceTableOptions table, object id);
 
     /// <summary>
-    /// Гарантировать наличие строки с заданным значением уникального поля
-    /// (используется для стартовой записи «Я сам»). Возвращает true, если добавили.
-    /// </summary>
-    bool EnsureRow(ReferenceTableOptions table, string uniqueValue);
-
-    /// <summary>
     /// Вставить строку в таблицу и вернуть присвоенный автономер (ID).
     /// </summary>
     int InsertReturningId(string tableName, IReadOnlyDictionary<string, object?> values);
@@ -115,6 +168,9 @@ public interface IReferenceRepository
     /// Найти ID строки по значению ключевого поля (или null, если не найдено).
     /// </summary>
     object? FindId(string tableName, string keyColumn, string keyValue);
+
+    /// <summary>ID многих записей по значению ключа – одним соединением (ускорение, 07.10.2026). Нет записи – нет и ключа.</summary>
+    IReadOnlyDictionary<string, int> FindIds(string tableName, string keyColumn, IEnumerable<string> keys);
 
     /// <summary>Обновить значения указанных полей строки по её ID.</summary>
     void UpdateRow(string tableName, object id, IReadOnlyDictionary<string, object?> values);
@@ -154,9 +210,8 @@ public interface IReferenceRepository
         IReadOnlyList<CharacteristicKey> characteristics,
         int? planned = 0, bool? composite = null, bool? complex = null,
         int? objectType = null, string? quantity = null,
-        // ОТБОР «Рз» (решение пользователя, 12.09.2026): null — не отбирать, false — свободные,
-        // true — зарезервированные (см. ObjectReserve).
-        bool? reserve = null,
+        // ОТБОР «Рз»: код ObjectReserve.Filter… (null – не отбирать; «О»/«Н» – с 01.10.2026).
+        int? reserve = null,
         DateTime? excludePlannedBefore = null,
         string? reportCurrency = null, DateTime? priceMoment = null,
         bool useRegistrationMoment = false,
@@ -165,12 +220,17 @@ public interface IReferenceRepository
         // ЦЕНА ЕДИНИЦЫ РАБОЧЕГО ВРЕМЕНИ. Задана — к стоимости каждого движения прибавляется
         // вложенный в объект труд, умноженный на неё. null — труд в стоимость не входит.
         decimal? workTimePrice = null,
-        // МОМЕНТ КОЭФФИЦИЕНТОВ ПЕРЕВОДА («К→М», «М→К» справочника объектов). Задан — у объекта,
+        // МОМЕНТ КОЭФФИЦИЕНТОВ ПЕРЕВОДА («К↔М» и прочие, справочника объектов). Задан — у объекта,
         // где своего показателя нет, «Количество» и «Масса» считаются переводом из его
         // собственного измерителя. null — переводов нет, показатели как в базе.
         DateTime? factorMoment = null,
         // Плановые считать по моменту операции: их срок не позже этого момента (null — не отбирать).
-        DateTime? plannedNotAfter = null);
+        DateTime? plannedNotAfter = null,
+        // ИЗНОС (решение пользователя, 01.10.2026): заполнить столбец WearRule.Column у фактических
+        // объектов, зарезервированных необязательством (см. WearRule).
+        bool wear = false,
+        // Ключи пользовательских измерителей по номеру – столбцы «__um0»… с числом у объекта (09.10.2026).
+        IReadOnlyList<string?>? userMeasureKeys = null);
 
     /// <summary>Получить список имён столбцов таблицы.</summary>
     IReadOnlyList<string> GetColumnNames(string tableName);
@@ -210,12 +270,54 @@ public interface IReferenceRepository
     /// </summary>
     int MaxObjectId();
 
+    /// <summary>Наибольший ключ «Свойств объектов» (−1 – не прочиталось): рубеж для новых названий.</summary>
+    int MaxCatalogId();
+
+    /// <summary>
+    /// Новые названия (ключ больше рубежа) без цены, у которых уже есть объекты, кроме денежных, – с моментом
+    /// первого появления (у планового – моментом регистрации). См. NewNamePriceNotice.
+    /// </summary>
+    IReadOnlyList<UnpricedName> UnpricedNamesAfter(int afterCatalogId);
+
+    /// <summary>Записать цену названия: справочник и строка «Архива цен» на момент (с действующими коэффициентами).</summary>
+    void SetNamePrice(int catalogId, decimal price, DateTime moment);
+
+    /// <summary>
+    /// ЦЕНА И ВАЛЮТА НОВЫХ НАЗВАНИЙ – В ТРАНЗАКЦИИ ДЕЙСТВИЯ (решение пользователя, 09.10.2026). При «Принудительном расчёте
+    /// себестоимости» перед фиксацией всякой транзакции, заведшей названия с объектами без цены (у денежного – без валюты, у
+    /// неосновной валюты – и без цены), репозиторий зовёт этот обработчик (окно; базу он не трогает): ответ – цены и валюты,
+    /// они пишутся той же транзакцией; null – отказ, транзакция откатывается (<see cref="MissingPriceException"/>).
+    /// Не задан – проверка не делается (тесты, служебные пути).
+    /// </summary>
+    Func<PriceRequest, IReadOnlyList<PriceAnswer>?>? PriceRequestHandler { get; set; }
+
+    /// <summary>
+    /// Вопрос о переносе связи с субъектом на одноимённый итоговый объект пользовательской операции (SubjectLink.TransferQuestion;
+    /// true – перенести). Задаёт окно (App.OnStartup); не задан – связь переносится.
+    /// </summary>
+    Func<string, bool>? SubjectLinkQuestion { get; set; }
+
     /// <summary>
     /// Названия ДЕНЕЖНЫХ объектов (номинал есть, ни количества, ни массы), у которых не задана
-    /// валюта (допсправочник «Названия», столбец «Валюта»). Для напоминания о расчётной валюте.
+    /// валюта (столбец «Валюта» справочника объектов). Для напоминания о расчётной валюте.
     /// Ошибку чтения НЕ глотает — бросает: «таких нет» и «не прочиталось» тут разные вещи.
     /// </summary>
     IReadOnlyList<string> MoneyNamesWithoutCurrency();
+
+    /// <summary>Живые денежные названия неосновной валюты без цены (курса) – напоминание о цене (06.10.2026).</summary>
+    IReadOnlyList<string> MoneyNamesWithoutPrice(string mainCurrency);
+
+    /// <summary>Оба напоминания о деньгах (без валюты, без цены) одним запросом (07.10.2026).</summary>
+    (IReadOnlyList<string> WithoutCurrency, IReadOnlyList<string> WithoutPrice) MoneyNotices(string mainCurrency);
+
+    /// <summary>
+    /// Область чтения (07.10.2026): внутри неё справочные чтения (поля фаз и операции, скрытые поля, денежные названия)
+    /// выполняются раз. Только для окон, которые лишь читают.
+    /// </summary>
+    IDisposable ReadMemo(ReadMemoStore? store = null);
+
+    /// <summary>«Трассировка» (образец, 11.10.2026): обход назад от корня по правилам, находки по условиям.</summary>
+    TraceResult Trace(TraceRequest request);
 
     /// <summary>
     /// Очистить пользовательские данные по требованию (кнопкой): объекты, операции,
@@ -225,6 +327,36 @@ public interface IReferenceRepository
     /// </summary>
     void ClearAllData();
 
+    // ==================== ШАБЛОНЫ ОПЕРАЦИЙ (решения пользователя, 22.10.2026; см. OperationTemplates) ====================
+
+    /// <summary>Шаблоны в порядке списка.</summary>
+    IReadOnlyList<OperationTemplate> GetTemplates();
+
+    /// <summary>Шаблон с этим названием (без учёта регистра) либо null.</summary>
+    OperationTemplate? FindTemplate(string name);
+
+    /// <summary>Записать шаблон; название занято – перезаписать.</summary>
+    void SaveTemplate(string name, int operationId, IReadOnlyList<string>? parts = null, bool overwrite = true);
+
+    void RenameTemplate(int id, string name);
+
+    void DeleteTemplates(IEnumerable<int> ids);
+
+    /// <summary>Новый порядок списка (ключи шаблонов в нужном порядке).</summary>
+    void ReorderTemplates(IReadOnlyList<int> orderedIds);
+
+    /// <summary>Наибольший ключ блока – рубеж перед записью окном.</summary>
+    int LastBlockId();
+
+    /// <summary>Основная (первая пользовательская) операция первого блока после рубежа; записи не было – null.</summary>
+    int? MainOperationAfter(int blockMarker);
+
+    /// <summary>Образец шаблона по его операции (операции нет – null).</summary>
+    TemplateSample? GetTemplateSample(int operationId, int? includeServiceOperation = null);
+
+    /// <summary>Подбор исходных для повтора образца; не нашлось хоть одного – null.</summary>
+    TemplateMatch? FindTemplateSources(TemplateSample sample);
+
     /// <summary>
     /// Скопировать текущую (рабочую) базу в указанный файл. Возвращает полный путь
     /// сохранённого файла. Куда сохранять, выбирает пользователь в обычном окне сохранения —
@@ -232,7 +364,7 @@ public interface IReferenceRepository
     /// и положить её поверх исходной базы проекта (base.accdb рядом с AL.sln), с которой
     /// программа начинает на чистом месте.
     /// </summary>
-    string ExportDatabase(string targetPath);
+    string ExportDatabase(string targetPath, IReadOnlyDictionary<string, string>? sections = null, bool includeObjects = true);
 
     /// <summary>
     /// ИМПОРТИРОВАТЬ БАЗУ ИЗ ФАЙЛА (решение пользователя, 19.09.2026): рабочая база
@@ -240,6 +372,9 @@ public interface IReferenceRepository
     /// Возвращает полный путь, под которым сохранена прежняя база.
     /// </summary>
     string ImportDatabase(string sourcePath);
+
+    string ImportDatabase(string sourcePath, bool includeObjects,
+        Action<IReadOnlyDictionary<string, string>?> prepareSections);
 
     /// <summary>
     /// Папка проекта (та, где лежит AL.sln) — начальная папка окна сохранения: чаще всего
@@ -270,23 +405,31 @@ public interface IReferenceRepository
     /// </summary>
     void AddObjectsWithMerge(object subjectId, string? comment, DateTime operationDate,
         IReadOnlyList<ObjectAddData> objects, IReadOnlyList<PhaseValueData> phaseValues,
-        IReadOnlyList<PhaseValueData> operationValues);
+        IReadOnlyList<PhaseValueData> operationValues,
+        // ВСЁ ДЕЙСТВИЕ «ДОБАВИТЬ» – ОДНОЙ ТРАНЗАКЦИЕЙ (решение пользователя, 08.10.2026): новые названия справочника и
+        // правка их свойств (names; ObjectRefId объекта – NewCatalogRef), валюта и единица названия (extras). Прежде окно
+        // заводило название отдельной записью, и отказ сверки оставлял его в справочнике.
+        CatalogNames? names = null, AddObjectsExtras? extras = null, int? replacesOperationId = null);
+
+    /// <summary>Добавление доступно для замены: объекты его блока не участвовали в последующих действиях.</summary>
+    bool IsLatestAddition(int operationId);
+
+    /// <summary>Действие доступной для замены операции, независимо от положения блока; null при последующих взаимодействиях.</summary>
+    int? GetLatestOperationAction(int operationId);
+
+    /// <summary>«Выполнить работу» (действие 21; см. AccessReferenceRepository.DoWork). Доли – Рв каждого предмета.</summary>
+    void PerformWork(WorkDoneInput input, IReadOnlyList<double> targetShares, int? replacesOperationId = null);
 
     /// <summary>
-    /// ОПЕРАЦИЯ 15 «РАБОЧЕЕ ВРЕМЯ»: записать труд, вложенный в объекты. Устроена как
-    /// «Изменить» и ничем от неё не отличается по существу — исходный объект выбывает,
-    /// вместо него приходит такой же, но с новым рабочим временем. Отдельная операция нужна
-    /// потому, что вещь при этом НЕ МЕНЯЕТСЯ: меняется только вложенный в неё труд, и
-    /// объявлять её изменённой было бы неправдой.
-    ///
-    /// ПЛАНОВЫХ ОБЪЕКТОВ НЕ СОЗДАЁТ: записывать труд будущим временем бессмысленно — труд
-    /// или вложен, или нет. Время операции позже времени регистрации отвергается.
+    /// «Выплатить зарплату» (действие блока 25, решение пользователя, 26.10.2026): деньги субъекта <paramref name="subjectId"/> –
+    /// работнику <paramref name="workerId"/>, каждая выплата – передачей (11), Труд выплаченных денег – работнику актом 34. Будущим моментом – плановая выплата. <paramref name="addedWork"/> – «Работа выполнена» на выплачиваемые деньги.
     /// </summary>
-    void SetWorkTime(IReadOnlyList<WorkTimeInput> items, System.DateTime registrationDate,
-        System.DateTime operationTime, string? comment,
-        IReadOnlyList<PhaseValueData> expensePhaseValues,
-        IReadOnlyList<PhaseValueData> incomePhaseValues,
-        IReadOnlyList<PhaseValueData> operationValues);
+    void PaySalary(int subjectId, int workerId, IReadOnlyList<MergePartInput> parts, DateTime registrationDate,
+        DateTime operationTime, string? comment, IReadOnlyList<PhaseValueData> expensePhaseValues,
+        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d, int? replacesOperationId = null);
+
+    /// <summary>Объекты-субъекты среди объектов: ключ объекта → ключ субъекта (название связано с субъектом).</summary>
+    IReadOnlyDictionary<int, int> SubjectsOfObjects(IReadOnlyList<int> objectIds);
 
     /// <summary>
     /// Поля фазы («Поля фазы») для указанного направления: false — приход, true — расход.
@@ -296,20 +439,11 @@ public interface IReferenceRepository
     /// </summary>
     IReadOnlyList<PhaseFieldInfo> GetPhaseFields(bool isExpense, bool includeHidden = false);
 
-    /// <summary>ID служебных полей сторон сделки: «Отправители» (приход) и «Получатели» (расход); 0 — нет.</summary>
-    (int Senders, int Receivers) GetDealPartyFieldIds();
+    /// <summary>ID служебного поля расходной фазы «Потребители» (см. DealParty.Consumers); 0 — нет.</summary>
+    int GetConsumerFieldId();
 
     /// <summary>Живые партии объекта (см. Lots): свои либо прослеженные через источник.</summary>
     IReadOnlyList<LotRow> GetLots(int objectId);
-
-    /// <summary>Имена субъектов, бывших контрагентами объектов, — словарь узла «Контрагент» (см. ObjectCounterparty).</summary>
-    IReadOnlyList<string> GetObjectCounterpartyNames();
-
-    /// <summary>
-    /// Завести служебные поля фаз, если база их ещё не знает: «Доходы» у прихода и «Расходы»
-    /// у расхода (см. <see cref="PhaseCatalog"/>). Зовётся сама из GetPhaseFields.
-    /// </summary>
-    void EnsurePhaseServiceFields();
 
     /// <summary>
     /// Поля операции («Поля операции») в порядке следования. По умолчанию без скрытых
@@ -318,12 +452,6 @@ public interface IReferenceRepository
     IReadOnlyList<PhaseFieldInfo> GetOperationFields(bool includeHidden = false);
 
     // ==================== Видимость полей (реестр «Скрытые поля») ====================
-
-    /// <summary>
-    /// Создать таблицу-реестр «Скрытые поля» ([Таблица] TEXT, [Поле] TEXT), если её ещё
-    /// нет. Поле считается скрытым, если в реестре есть строка с его владельцем и именем.
-    /// </summary>
-    void EnsureHiddenFieldsTable();
 
     /// <summary>
     /// Имена всех скрытых полей (без учёта регистра). Имена полей уникальны во всей базе,
@@ -349,13 +477,61 @@ public interface IReferenceRepository
     /// <summary>Уникальные непустые значения столбца (словарь основного поля) — для панели-словаря дерева.</summary>
     System.Collections.Generic.IReadOnlyList<string> GetDistinctColumnValues(string table, string column);
 
-    /// <summary>Имена субъектов одной половины справочника: true — свои, false — чужие
-    /// (см. <see cref="SubjectSide"/>). Для словаря ветвей «Свои»/«Чужие» в дереве структуры.</summary>
-    System.Collections.Generic.IReadOnlyList<string> GetSubjectNames(bool own);
+    /// <summary>Имена субъектов одной группы справочника (0 свои, 1 чужие, 2 работники; см.
+    /// <see cref="SubjectSide"/>). Для словаря ветвей «Свои»/«Чужие»/«Работники» в дереве.</summary>
+    System.Collections.Generic.IReadOnlyList<string> GetSubjectNames(int group);
 
-    /// <summary>Свой ли субъект (см. <see cref="SubjectSide"/>). Чужому передача идёт
-    /// с ожиданием ответа и накладной: его учёт ведётся в его базе.</summary>
+    /// <summary>Свой ли субъект (группа 0, см. <see cref="SubjectSide"/>). Чужому и работнику
+    /// передача идёт путями чужого: их учёт ведётся не в этой базе.</summary>
     bool IsOwnSubject(int subjectId);
+
+    /// <summary>Группа субъекта: 0 свой, 1 чужой, 2 работник (см. <see cref="SubjectSide"/>).</summary>
+    int GetSubjectGroup(int subjectId);
+
+    /// <summary>
+    /// Все действующие пары трудового воздействия «орудие → предмет» (с 15.10.2026 – акты «Начислить труд», 34): операция,
+    /// орудие и предмет (версии после воздействия), часы.
+    /// </summary>
+    IReadOnlyList<LaborPair> GetLaborPairs();
+
+    /// <summary>Поле «Статья» объектов (ObjectArticle; пусто – «Запасы») – для «Изменить» (16.10.2026).</summary>
+    IReadOnlyDictionary<int, int> GetArticles(IReadOnlyCollection<int> objectIds);
+
+    /// <summary>Статьи названий «Справочника объектов» (ключ записи → код; пусто – «Запасы») – столбец «Ст» справочника (17.10.2026).</summary>
+    IReadOnlyDictionary<int, int> GetNameArticles();
+
+    /// <summary>
+    /// Записать статью названия, выбранную в «Свойствах объектов» (решение пользователя, 17.10.2026). Только выбираемые значения
+    /// (<see cref="ObjectArticle.Editable"/>) и не у названий с неизменной статьёй (субъектный, абстрактный формат) – иначе отказ.
+    /// </summary>
+    void SetNameArticle(int nameId, int code);
+
+    /// <summary>Накопители Труда объектов (Пв, Ов): ключ объекта → накопители. Окно «Выполнить работу» – «Было» и «Станет» (16.10.2026).</summary>
+    IReadOnlyDictionary<int, Labor> GetLabors(IReadOnlyCollection<int> objectIds);
+
+    /// <summary>Объект, которым продолжился данный после операций (он сам, если в наличии); ушёл без преемника – null (21.10.2026).</summary>
+    int? FindLiveSuccessor(int objectId);
+
+    /// <summary>
+    /// КЛАССИФИКАТОР СВЯЗЕЙ (модель «Трассировки», 12.10.2026): предки объекта, тип связи с каждым и доля w; нет предков –
+    /// граница с причиной. Только чтение.
+    /// </summary>
+    ObjectLinks GetObjectLinks(int objectId);
+
+    /// <summary>Дополнить отсутствующие измерители коэффициентами на соответствующие моменты. Записанные величины сохраняются.</summary>
+    IReadOnlyList<Amounts?> AmountsAtMoments(IReadOnlyList<(int ObjRef, Amounts? Values, DateTime Moment)> items)
+        => items.Select(i => i.Values).ToList();
+
+    /// <summary>«Трассировка»: стоимость величин по цене названия на момент (как поступления «Себестоимости»); null – неизвестна.</summary>
+    /// <remarks>residual – за минусом износа объекта на момент (остаточная, 13.10.2026; износ – как в «Остатках и оборотах»).</remarks>
+    IReadOnlyList<decimal?> CostsAtMoments(IReadOnlyList<(int ObjectId, int ObjRef, Amounts? Values, DateTime Moment)> items,
+        string? mainCurrency, bool residual = false);
+
+    /// <summary>
+    /// «Работа выполнена» сделки (решение пользователя, 04.10.2026): Рв – поровну на полученное субъектом в только что
+    /// записанном блоке (фактическое либо обязательство; авто-соединённое – на итоговую кучу).
+    /// </summary>
+    void AddWorkToReceived(int subjectId, double work);
 
     /// <summary>
     /// СИНХРОНИЗИРУЕМ ЛИ УЧЁТ С ЭТИМ КОНТРАГЕНТОМ. Общее правило — из «Параметров системы»
@@ -375,7 +551,8 @@ public interface IReferenceRepository
     int ExchangeWithoutSync(int subjectId, int counterpartyId,
         IReadOnlyList<MergePartInput> given, ExchangeSideInput giveSide,
         IReadOnlyList<PlannedExchangeItem> received, ExchangeSideInput receiveSide,
-        string? mainCurrency = null);
+        string? mainCurrency = null, double givenWork = 0d, int? receivedFromCounterpartyId = null,
+        int? replacesOperationId = null);
 
     /// <summary>
     /// ПОЛУЧЕНИЕ ОТ ЧУЖОГО БЕЗ СИНХРОНИЗАЦИИ: объекты, заданные названиями, появляются у нас
@@ -383,7 +560,7 @@ public interface IReferenceRepository
     /// (см. AccessReferenceRepository.Receive.cs). Возвращает ID операции.
     /// </summary>
     int ReceiveObjects(int subjectId, int counterpartyId,
-        IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput side);
+        IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput side, int? replacesOperationId = null);
 
     /// <summary>
     /// ВЗЯТЬ В ДОЛГ У ЧУЖОГО БЕЗ СИНХРОНИЗАЦИИ — зеркало «Дать в долг». Две записи в одном
@@ -392,11 +569,11 @@ public interface IReferenceRepository
     /// </summary>
     int BorrowObjects(int subjectId, int counterpartyId,
         IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput receiveSide,
-        IReadOnlyList<PlannedExchangeItem> toReturn, ExchangeSideInput returnSide);
+        IReadOnlyList<PlannedExchangeItem> toReturn, ExchangeSideInput returnSide, int? replacesOperationId = null);
 
     /// <summary>
     /// СВОЙ субъект с таким именем (0 — нет такого). По нему проверяется, нам ли адресован
-    /// документ сделки: он называет получателя (см. DealFlow.Load).
+    /// извещение: оно называет получателя (см. DealFlow.Load).
     /// </summary>
     int FindOwnSubject(string? name);
 
@@ -470,19 +647,22 @@ public interface IReferenceRepository
     /// <summary>Убрать значение из словаря поля (записи не трогаются — их проверяют до вызова).</summary>
     void DeleteFieldDictionaryValue(string field, string value);
 
-    /// <summary>Встречается ли значение в столбце таблицы (справочник либо допсправочник).</summary>
-    bool ColumnValueUsed(string table, string column, string value);
-
     /// <summary>Переименовать значение в столбце таблицы (во всех её строках).</summary>
     void RenameColumnValue(string table, string column, string oldValue, string newValue);
 
-    // ==================== Архив документов сделок (см. AccessReferenceRepository.Deals) ====================
+    // ==================== Архив извещений (см. AccessReferenceRepository.Deals) ====================
 
-    /// <summary>Записать документ в архив; у нашего документа номером становится ID строки. Возвращает ID.</summary>
-    int SaveDealDocument(AL.Services.Exchange.DealDocument doc, bool received, string status);
+    /// <summary>Записать извещение в архив; у нашего номером становится ID строки. <paramref name="block"/> – привязка к блоку. Возвращает ID.</summary>
+    int SaveDealDocument(AL.Services.Exchange.DealDocument doc, bool received, int? block = null);
 
-    /// <summary>Сменить статус документа.</summary>
-    void SetDealStatus(int id, string status);
+    /// <summary>Удалить загруженное извещение, пока по нему не оформлено получение.</summary>
+    bool DeletePendingDealDocument(int id) => false;
+
+    /// <summary>Блоки, записанные после блока с этим ID, по возрастанию.</summary>
+    System.Collections.Generic.IReadOnlyList<int> BlocksAfter(int id);
+
+    /// <summary>Объекты, фактически отданные в блоке (фазы расхода с получателем) – основа извещения.</summary>
+    System.Collections.Generic.IReadOnlyList<GivenItem> GetGivenInBlock(int blockId);
 
     /// <summary>Связать документ с блоком операций, записанных по нему.</summary>
     void SetDealBlock(int id, int block);
@@ -501,9 +681,6 @@ public interface IReferenceRepository
 
     /// <summary>Все документы архива, новые первыми.</summary>
     System.Collections.Generic.IReadOnlyList<DealRecord> GetDealDocuments();
-
-    /// <summary>Документы одной темы, по порядку записи.</summary>
-    System.Collections.Generic.IReadOnlyList<DealRecord> GetThemeDocuments(System.Guid theme);
 
     /// <summary>Документ по отправителю и его номеру (наш — по ID, полученный — по номеру отправителя).</summary>
     DealRecord? FindDealDocument(string sender, int number);
@@ -542,12 +719,6 @@ public interface IReferenceRepository
 
     /// <summary>Удалить словарь поля вместе с полем (таблица + запись реестра).</summary>
     void DropFieldDictionary(string field);
-
-    /// <summary>
-    /// Автонаполнение: добавить значение в словарь поля, если словарь ЗАВЕДЁН и значения там ещё
-    /// нет. У полей без словаря — ничего не делает (их словарь и так строится из значений операций).
-    /// </summary>
-    void AbsorbIntoFieldDictionary(string field, string value);
 
     /// <summary>
     /// СЛОВАРЬ ВАЛЮТ — все известные Системе значения поля «Валюта»: и заведённые в словаре
@@ -597,18 +768,22 @@ public interface IReferenceRepository
 
     /// <summary>
     /// ДЕНОМИНАЦИЯ при смене основной валюты: разделить ВСЕ записанные цены на курс — и
-    /// действующие в «Справочнике объектов», и всю историю в «Архиве цен», одной транзакцией.
+    /// действующие в «Справочнике объектов», и всю историю в «Архиве цен», и суммы «Выполненной работы» и «Амортизации»
+    /// (решение пользователя, 06.10.2026), одной транзакцией.
     /// Пустые цены не трогаются (пустая — «неизвестна», а не ноль). Ошибки не глушатся.
     /// </summary>
     void RescalePrices(decimal rate);
+
+    /// <summary>
+    /// ПЕРЕОЦЕНКА выделенных записей «Справочника объектов»: цена × <paramref name="factor"/>, новая
+    /// цена – в «Архив цен». Записи без цены пропускаются. Возвращает число переоценённых.
+    /// </summary>
+    int RevaluePrices(System.Collections.Generic.IReadOnlyList<int> ids, decimal factor);
 
     /// <summary>Все имена полей/столбцов во всех справочниках разом — для быстрой проверки занятости имени.</summary>
     System.Collections.Generic.ISet<string> GetAllCharacteristicNames();
 
     // ==================== Порядок полей (реестр «Порядок полей») ====================
-
-    /// <summary>Создать реестр «Порядок полей» ([Таблица],[Поле],[Порядок]), если его ещё нет.</summary>
-    void EnsureFieldOrderTable();
 
     /// <summary>Порядок полей таблицы из реестра: имя поля → порядковый номер.</summary>
     System.Collections.Generic.IReadOnlyDictionary<string, int> GetFieldOrder(string table);
@@ -632,75 +807,61 @@ public interface IReferenceRepository
     void DeleteOperationField(object fieldId);
 
     /// <summary>
-    /// «Справочник объектов»: + «Валюта» (TEXT) — обязательное поле объекта (запертая ветка
-    /// дерева под «Название»); заодно заводит словарь этого поля. Безопасно вызывать многократно.
+    /// Записать валюту названия в справочник объектов (название заводится, если его нет); пусто –
+    /// валюта снимается. Непустая валюта дописывается в словарь поля «Валюта».
     /// </summary>
-    void EnsureObjectCurrencyField();
+    void SetObjectCurrency(string name, string? currency);
 
     /// <summary>
-    /// Цены: столбец «Цена» (денежный) в «Справочнике объектов» и журнал «Архив цен»
-    /// ([Название], [Момент регистрации], [Цена]). Заодно разовый перенос с прежней модели
-    /// (связанная таблица «Цены»). Безопасно вызывать многократно. См. <see cref="PriceCatalog"/>.
-    /// </summary>
-    void EnsurePriceTables();
-
-    /// <summary>
-    /// Завести столбцы коэффициентов перевода («К→М», «М→К») в справочнике объектов и в архиве,
-    /// если их ещё нет. Проверяется один раз за сеанс; нужно базам, начатым до появления этих
+    /// Завести столбцы коэффициентов перевода (перечень <see cref="Factors.All"/>) в справочнике
+    /// объектов и в архиве, если их ещё нет; прежние «К→М»/«М→К» убрать без переноса значений. Проверяется один раз за сеанс; нужно базам, начатым до появления этих
     /// столбцов (программа при запуске базу не правит — см. App.OnStartup).
     /// </summary>
     void EnsureFactorColumns();
 
     /// <summary>
-    /// Стереть коэффициент, ставший бессмысленным после того, как первый объект определил
-    /// измеритель названия: у штучного «М→К», у весового «К→М». Правка записи справочника плюс
-    /// строка журнала, обычным порядком. У денежного не стирается ничего.
+    /// Стереть коэффициенты, ставшие бессмысленными после того, как первый объект определил
+    /// измеритель названия: пары без своего измерителя (<see cref="Factors.Applicable"/>), у
+    /// денежного – все. Правка записи справочника плюс строка журнала, обычным порядком.
     /// </summary>
     void DropMeaninglessFactor(int objectRef, int? blockId = null);
 
     /// <summary>
-    /// Записать в журнал «Архив цен» цену и оба коэффициента перевода. Строка пишется при
-    /// изменении ЛЮБОГО из трёх значений и хранит все три: история у них общая.
+    /// Записать в журнал «Архив цен» цену и все коэффициенты перевода. Строка пишется при
+    /// изменении ЛЮБОГО из значений и хранит их все: история у них общая.
     /// <paramref name="moment"/> = null — взять текущий момент.
     /// </summary>
     /// <paramref name="blockId"/> — блок, записавший строку автоматически; null — запись пользователя.
-    void ArchivePrice(string name, decimal? price, double? toMass, double? toQty, DateTime? moment,
+    void ArchivePrice(string name, decimal? price, FactorValues factors, DateTime? moment,
         int? blockId = null);
 
     /// <summary>
     /// Коэффициенты перевода у названия объекта (null — названия в справочнике нет). Спрашивают
     /// по номеру самого объекта: окно решения держит в руках присланный объект.
     /// </summary>
-    (double? ToMass, double? ToQty)? FactorsOfObject(int objectId);
+    FactorValues? FactorsOfObject(int objectId);
 
     /// <summary>
     /// Записать коэффициент, выведенный из ручного перевода измерителя: правка записи
-    /// справочника плюс строка журнала. <paramref name="toMass"/>: true — «К→М», false — «М→К».
-    /// Возвращает false, если писать было некуда.
+    /// справочника плюс строка журнала. <paramref name="factor"/> – который из перечня; значение –
+    /// от собственного измерителя названия. Возвращает false, если писать было некуда.
     /// </summary>
-    bool SetObjectFactor(int objectId, bool toMass, double value, int? blockId = null);
+    bool SetObjectFactor(int objectId, Factor factor, double value, int? blockId = null);
 
     /// <summary>
     /// То же, что <see cref="SetObjectFactor"/>, но запись справочника — по НАЗВАНИЮ: у названия,
     /// заведённого самой операцией, объекта до записи нет. false — названия нет.
     /// </summary>
-    bool SetNameFactor(string name, bool toMass, double value, int? blockId = null);
+    bool SetNameFactor(string name, Factor factor, double value, int? blockId = null);
 
     /// <summary>Коэффициенты перевода названия (null — названия в справочнике нет).</summary>
-    (double? ToMass, double? ToQty)? FactorsOfName(string name);
+    FactorValues? FactorsOfName(string name);
 
     /// <summary>ID строк «Архива цен», записанных блоком (по возрастанию).</summary>
     IReadOnlyList<int> PriceArchiveRowsOfBlock(int blockId);
 
     /// <summary>Пользовательская операция блока (нет — первая операция блока; нет блока — null).</summary>
     int? UserOperationOfBlock(int blockId);
-
-    /// <summary>
-    /// Объект переименован — переименовать его в «Архиве цен». Вызывается из
-    /// <see cref="PropagateOwnerValueRename"/>; отдельно нужен потому, что архив в реестре
-    /// допсправочников не числится.
-    /// </summary>
-    void RenamePriceOwner(string oldName, string newName);
 
     /// <summary>
     /// Актуализировать будущий объект: одной операцией (атомарно) объект выбывает,
@@ -728,7 +889,8 @@ public interface IReferenceRepository
         decimal? requestedAmount = null,
         DateTime? operationTime = null, string? comment = null,
         IReadOnlyList<PhaseValueData>? phaseValues = null,
-        IReadOnlyList<PhaseValueData>? operationValues = null);
+        IReadOnlyList<PhaseValueData>? operationValues = null,
+        double addedWork = 0d, int? replacesOperationId = null, int? initiatorSubjectId = null);
 
     /// <summary>
     /// Предварительные данные для окна «Актуализировать плановое удаление» (окно «Было/Станет»):
@@ -764,7 +926,8 @@ public interface IReferenceRepository
     /// −план отдающего не найден (создали только факт получателя — для инфо-сообщения).</returns>
     ActualizationResult ActualizeObjectsEdited(IReadOnlyList<MergePartInput> parts, DateTime registrationDate,
         DateTime operationTime, string? comment, IReadOnlyList<PhaseValueData> phaseValues,
-        IReadOnlyList<PhaseValueData> operationValues, int initiatorSubjectId = 0);
+        IReadOnlyList<PhaseValueData> operationValues, int initiatorSubjectId = 0, double addedWork = 0d,
+        IReadOnlyList<PhaseValueData>? expensePhaseValues = null, int? replacesOperationId = null);
 
     /// <summary>
     /// Прочитать данные объектов (для окна «Соединить»): название, поля справочника,
@@ -788,12 +951,6 @@ public interface IReferenceRepository
     /// <paramref name="allowNegative"/>.
     /// </summary>
     int? FindCurrentObjectByCatalog(int subjectId, int catalogRef, bool allowNegative = false);
-
-    /// <summary>
-    /// Последний ВЫБЫВШИЙ объект субъекта по образцу справочника (по времени выбытия). Нужен
-    /// смотровым окнам: истории объекта выбывший годится наравне с текущим.
-    /// </summary>
-    int? FindDepartedObjectByCatalog(int subjectId, int catalogRef, bool allowNegative = false);
 
     /// <summary>Названия объектов из «Справочника объектов» (для выпадающего списка ручного ввода).</summary>
     IReadOnlyList<string> GetObjectCatalogNames();
@@ -847,6 +1004,36 @@ public interface IReferenceRepository
     /// </summary>
     ObjectTraitValues? GetObjectTraitsByName(string name);
 
+    /// <summary>Названия абстрактного формата («Фт» = 7, решение пользователя, 04.10.2026) – для значка «Фт» и запретов окон.</summary>
+    IReadOnlyCollection<string> GetAbstractNames();
+
+    /// <summary>Названия субъектного формата («Фт» = 8, решение пользователя, 05.10.2026) – для значка «Фт» и запретов окон.</summary>
+    IReadOnlyCollection<string> GetSubjectNames();
+
+    /// <summary>
+    /// Пересекается ли имя субъекта с названием объекта (null – нет; иначе текст отказа). Своё же название
+    /// субъекта (связанное с ним) пересечением не считается.
+    /// </summary>
+    string? SubjectNameClash(string name);
+
+    /// <summary>
+    /// Завести объект-человека субъекта (свой либо работник; К = 1, субъектный, составной, сложный) служебным
+    /// «Добавить», если его ещё нет. Владелец – сам свой субъект, у работника – «Я сам». true – заведён.
+    /// </summary>
+    bool EnsureSubjectObject(int subjectId, DateTime moment);
+
+    /// <summary>Названия объектов-людей – вслед за именами субъектов (после переименования в «Свойствах субъектов»).</summary>
+    void SyncSubjectObjectNames();
+
+    /// <summary>Удалить незадействованный объект-человек субъекта с операцией его заведения и записью справочника.</summary>
+    void DeleteSubjectObject(int subjectId);
+
+    /// <summary>Завести объект «Я сам» (наименьший ключ субъектов), если его нет: при запуске и после очистки базы.</summary>
+    void EnsureSelfSubjectObject();
+
+    /// <summary>Живой объект-субъект субъекта (null – нет).</summary>
+    int? LiveSubjectObject(int subjectId);
+
     /// <summary>
     /// Записать в эталон выбранные пользователем свойства названия — ТОЛЬКО ТЕ, ЧТО ЕЩЁ НЕ ИЗВЕСТНЫ
     /// (решение пользователя, 11.09.2026): известное значение не меняется. Составной — всегда и
@@ -865,7 +1052,7 @@ public interface IReferenceRepository
     /// «Удалить» в справочнике освобождает название, заведённое по ошибке и отменённое.
     /// true — сброшено; false — есть неотменённые объекты либо объектов нет вовсе.
     /// </summary>
-    bool ResetObjectTraitsIfOnlyUndone(int objRef);
+    bool ResetObjectTraitsIfOnlyUndone(int objRef, bool checkOnly = false);
 
     /// <summary>
     /// Найти текущий ФАКТИЧЕСКИЙ (неплановый, невыбывший) объект субъекта по названию из
@@ -901,7 +1088,7 @@ public interface IReferenceRepository
         IReadOnlyList<PhaseValueData>? operationValues = null,
         // Свойства НОВОГО названия, выбранные пользователем (решение пользователя, 11.09.2026);
         // «не известен» — по эталону.
-        ObjectTraitValues traits = default);
+        ObjectTraitValues traits = default, double addedWork = 0d, int? replacesOperationId = null);
 
     /// <summary>
     /// ЧАСТИЧНО (или полностью) ОТМЕНИТЬ плановое выбытие — «удалить» часть отрицательного
@@ -912,19 +1099,23 @@ public interface IReferenceRepository
     /// </summary>
     void CancelNegativePlan(int negObjectId, decimal cancelMagnitude, string? comment,
         IReadOnlyList<PhaseValueData>? phaseValues = null,
-        IReadOnlyList<PhaseValueData>? operationValues = null);
+        IReadOnlyList<PhaseValueData>? operationValues = null, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
 
     /// <summary>
     /// «Изменить» ОТРИЦАТЕЛЬНЫЙ плановый объект (плановое выбытие): название и/или срок выбытия.
     /// Старый отрицательный плановый объект выбывает «сейчас», регистрируется новый — с новым
     /// названием (заводится в справочнике, если нет) и новым сроком (<paramref name="newPlanDate"/>),
     /// тип тот же, а величина — <paramref name="newMagnitude"/> (положительная; null — прежняя).
+    /// Контрагент: null сохраняет прежнего, 0 снимает; новое имя создаётся в той же транзакции.
     /// Не отрицательный/не плановый/выбывший — исключение.
     /// </summary>
     void ModifyNegativePlan(int oldObjectId, string newName, DateTime newPlanDate, string? comment,
         decimal? newMagnitude = null,
         IReadOnlyList<PhaseValueData>? phaseValues = null,
-        IReadOnlyList<PhaseValueData>? operationValues = null);
+        IReadOnlyList<PhaseValueData>? operationValues = null,
+        int? newCounterpartyId = null, string? newCounterpartyName = null, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
 
     /// <summary>
     /// Соединить объекты (или их части) в один. Для каждого исходного объекта задаётся,
@@ -947,7 +1138,22 @@ public interface IReferenceRepository
         IReadOnlyList<PhaseValueData> expensePhaseValues, IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, bool mix = false, decimal? newSum = null,
         int? newQty = null, double? newMass = null, IReadOnlyCollection<string>? createdNames = null,
-        double addedWork = 0d);
+        double addedWork = 0d,
+        // ВЕЛИЧИНЫ ИТОГА ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): задано — прежние newQty/newMass/newSum
+        // не читаются; у сборки — количество и сопутствующие числа, у сплавления — измеритель итога
+        // (масса, объём, длина либо площадь; решение пользователя, 26.09.2026) и номинал.
+        Amounts? newValues = null, int? replacesOperationId = null, int? initiatorSubjectId = null);
+
+    /// <summary>
+    /// «17. ПОТРЕБИТЬ» (решения пользователя, 05.10.2026): фактические объекты (целиком либо часть) выбывают, потреблённые
+    /// субъектом <paramref name="consumerId"/> (свой либо работник). Запись – как у <see cref="DeleteObjectParts"/>
+    /// текущим моментом: блок с действием 20, операция 33 (см. <see cref="Consumption"/>), ключ потребителя – в поле
+    /// «Потребители» расходной фазы. Будущий момент, плановые объекты и «чужой» потребитель – отказ. Возвращает ID операции.
+    /// </summary>
+    int ConsumeObjects(int consumerId, IReadOnlyList<MergePartInput> parts, DateTime registrationDate,
+        DateTime operationTime, string? comment, IReadOnlyList<PhaseValueData> expensePhaseValues,
+        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
 
     /// <summary>
     /// Удалить объекты (или их части) из базы (операция «Удалить», Номер 14). Для каждого
@@ -959,7 +1165,8 @@ public interface IReferenceRepository
     /// </summary>
     int DeleteObjectParts(IReadOnlyList<MergePartInput> parts, DateTime registrationDate, DateTime operationTime,
         string? comment, IReadOnlyList<PhaseValueData> expensePhaseValues,
-        IReadOnlyList<PhaseValueData> operationValues);
+        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
 
     /// <summary>
     /// «Обменять» (Номер операции 12): субъект передаёт контрагенту объекты
@@ -979,6 +1186,8 @@ public interface IReferenceRepository
     /// «Актуальность»).
     /// </summary>
     OperationCorrectionData GetOperationCorrection(int operationId);
+
+    void CorrectOperations(IReadOnlyList<OperationTextCorrection> operations, int initiatorSubjectId);
 
     /// <summary>
     /// Данные для детализации операции исправления: ID исправленной операции (для показа её
@@ -1025,19 +1234,6 @@ public interface IReferenceRepository
     IReadOnlyList<int> GetActualPhaseIds(IReadOnlyList<int> operationIds, bool isExpense);
 
     /// <summary>
-    /// История объекта: дерево происхождения (<paramref name="forward"/> = false) либо
-    /// дерево следствий (true). Глубина ограничена, циклы не разворачиваются.
-    ///
-    /// <paramref name="maxDepth"/> — до какого уровня разворачивать. Значение задаётся
-    /// пользователем в «Настройка → Параметры системы» (1…50) и передаётся вызывающим;
-    /// умолчание 12 оставлено запасным на случай вызова без параметра.
-    ///
-    /// <paramref name="stopAt"/> — номера операций, на которых ветвь обрывается: объект,
-    /// созданный такой операцией, дальше не разворачивается. Нужно вложенности:
-    /// разделение, разложение и смешение не образуют состава, поэтому для неё цепочка
-    /// на них заканчивается, как на добавлении.
-    /// </summary>
-    /// <summary>
     /// Уцелевшие потомки объекта — те, что произошли от него по цепочке операций и
     /// до сих пор в наличии (дата выбытия пуста). Если сам объект в наличии, список
     /// состоит из него одного: потомков у него ещё нет.
@@ -1059,8 +1255,15 @@ public interface IReferenceRepository
     /// </summary>
     DateTime? GetLatestArrival(IReadOnlyList<int> objectIds);
 
-    ObjectHistoryItem? GetObjectHistory(int objectId, bool forward, int maxDepth = 12,
-        IReadOnlyCollection<int>? stopAt = null);
+    /// <summary>Последняя регистрация приходной фазы объектов, независимо от срока выполнения.</summary>
+    DateTime? GetLatestArrivalRegistration(IReadOnlyList<int> objectIds, bool plannedOnly = false);
+
+    /// <summary>
+    /// СОСТАВНЫЕ ЧАСТИ ОБЪЕКТА – дерево состава по классификатору связей (окно частей «Разобрать»). Глубина ограничена
+    /// (<paramref name="maxDepth"/>, параметр системы «Глубина трассировки иерархии»), циклы не разворачиваются.
+    /// </summary>
+    /// <param name="singleUnit">Состав кучи – одной штуки (true) либо целиком (false или null). Операции используют выбранный объект целиком.</param>
+    ObjectHistoryItem? GetComposition(int objectId, int maxDepth = 12, bool? singleUnit = null);
 
     /// <param name="initiatorSubjectId">
     /// Кто исправляет (текущий субъект). Пишется в «Инициатор» операции исправления — по нему
@@ -1077,6 +1280,8 @@ public interface IReferenceRepository
 
     /// <summary>Можно ли отменить операцию (все созданные объекты в наличии).</summary>
     bool CanUndoOperation(int operationId, out string? reason);
+
+    IReadOnlySet<int> GetUndoneOperationBlocks();
 
     /// <summary>
     /// Можно ли отменить операцию КАСКАДОМ — вместе с её потомками (операциями, которые
@@ -1124,7 +1329,7 @@ public interface IReferenceRepository
     int ExchangeObjects(int subjectId, int counterpartyId,
         IReadOnlyList<MergePartInput> given, IReadOnlyList<MergePartInput> taken,
         ExchangeSideInput givingSide, ExchangeSideInput takingSide, int operationNumber = 12,
-        string? mainCurrency = null);
+        string? mainCurrency = null, double givenWork = 0d, int? replacesOperationId = null);
 
     /// <summary>
     /// ПЛАНОВАЯ Передача/Обмен (будущая дата): создаёт ПАРЫ плановых объектов в одной операции
@@ -1140,7 +1345,7 @@ public interface IReferenceRepository
     void ExchangePlanned(int subjectId, int counterpartyId,
         IReadOnlyList<MergePartInput> given, IReadOnlyList<MergePartInput> taken,
         ExchangeSideInput giveSide, ExchangeSideInput takeSide, int operationNumber,
-        string? mainCurrency = null);
+        string? mainCurrency = null, double givenWork = 0d, int? replacesOperationId = null);
 
     /// <summary>Завести служебные столбцы индивидуальных настроек контрагентов, если их ещё нет.</summary>
     void EnsureSubjectSettingColumns();
@@ -1164,7 +1369,7 @@ public interface IReferenceRepository
     void ExchangePlannedByNames(int subjectId, int counterpartyId,
         IReadOnlyList<PlannedExchangeItem> give, IReadOnlyList<PlannedExchangeItem> take,
         ExchangeSideInput giveSide, ExchangeSideInput takeSide, int operationNumber, int creation = 0,
-        string? mainCurrency = null);
+        string? mainCurrency = null, double givenWork = 0d, int? replacesOperationId = null);
 
     /// <summary>
     /// «Одолжить» (Номер 13): передача с возвратом. Две операции одного номера в базах обоих
@@ -1177,19 +1382,18 @@ public interface IReferenceRepository
     int LendObjects(int subjectId, int counterpartyId,
         IReadOnlyList<MergePartInput> lent, IReadOnlyList<PlannedExchangeItem> returned,
         ExchangeSideInput transferSide, ExchangeSideInput returnSide,
-        bool transferPlanned, string? mainCurrency = null);
+        bool transferPlanned, string? mainCurrency = null, int? replacesOperationId = null,
+        double givenWork = 0d, int? givenToolId = null);
 
     /// <summary>
     /// «ОДОЛЖИТЬ» ПО НАЗВАНИЯМ (решение пользователя): одолжить вещь, которой в учёте ещё нет.
     /// Обе записи плановые и лежат в одном блоке (действие 13): (1) плановая передача
     /// названных объектов контрагенту — у субъекта возникает отрицательный объект со сроком;
     /// (2) плановый возврат контрагента субъекту (служебная 21), всегда позже передачи.
-    /// Чужому с синхронизацией окно сначала выписывает документ-предложение (см. DealFlow),
-    /// а сюда приходят при исполнении сделки по «Выполнено».
     /// </summary>
     void LendObjectsByNames(int subjectId, int counterpartyId,
         IReadOnlyList<PlannedExchangeItem> lent, ExchangeSideInput transferSide,
-        IReadOnlyList<PlannedExchangeItem> returned, ExchangeSideInput returnSide);
+        IReadOnlyList<PlannedExchangeItem> returned, ExchangeSideInput returnSide, int? replacesOperationId = null);
 
     /// <summary>
     /// Данные разделяемого объекта: собственные поля и (для составного) исходные части
@@ -1201,14 +1405,8 @@ public interface IReferenceRepository
     /// из которых он в конечном счёте состоит. Поиск идёт вниз и останавливается на
     /// первом простом элементарном объекте; одинаковые схлопываются в одну строку.
     /// </summary>
-    MaterialComposition GetMaterialComposition(int objectId);
-
-    /// <summary>
-    /// ПОСТАВЩИКИ ОБЪЕКТА — от кого он получен: контрагент обязательства, которым объект
-    /// образован, и субъекты, от которых он пришёл передачей, обменом, одалживанием, куплей.
-    /// Пусто — объект ни от кого не приходил (своего производства).
-    /// </summary>
-    ObjectSuppliers GetObjectSuppliers(int objectId);
+    /// <param name="singleUnit">См. <see cref="GetComposition"/>.</param>
+    MaterialComposition GetMaterialComposition(int objectId, bool? singleUnit = null);
 
     /// <summary>
     /// Вещественный состав ВЗЯТЫХ ШТУК кучи — тех, что уйдут по методу выбытия (ФИФО/ЛИФО).
@@ -1239,7 +1437,7 @@ public interface IReferenceRepository
         DateTime registrationDate, DateTime operationTime, string? comment,
         IReadOnlyList<PhaseValueData> expensePhaseValues, IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, IReadOnlyCollection<string>? createdNames = null,
-        bool byCount = false, double addedWork = 0d);
+        bool byCount = false, double addedWork = 0d, int? replacesOperationId = null, int? initiatorSubjectId = null);
 
 
     /// <summary>
@@ -1261,7 +1459,8 @@ public interface IReferenceRepository
         DateTime registrationDate, DateTime operationTime, string? comment,
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues,
-        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d);
+        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d,
+        int? replacesOperationId = null, int? initiatorSubjectId = null);
 
     /// <summary>
     /// Данные раскладываемого объекта (сложного элементарного): собственные поля и начальные
@@ -1291,7 +1490,9 @@ public interface IReferenceRepository
         string? comment,
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues, IReadOnlyList<PhaseValueData> operationValues,
-        double? restMass = null, double addedWork = 0d);
+        double? restMass = null, double addedWork = 0d,
+        // ВЕЛИЧИНЫ ОСТАТКА ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): задано — restMass не читается.
+        Amounts? restValues = null, int? replacesOperationId = null, int? initiatorSubjectId = null);
 
     /// <summary>
     /// Изменить числовые поля выбранных объектов (операция «Изменить», Номер 6): каждый
@@ -1312,7 +1513,8 @@ public interface IReferenceRepository
     int ModifyObjects(IReadOnlyList<ModifyObjectInput> items, DateTime registrationDate, DateTime operationTime,
         string? comment, IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues, IReadOnlyList<PhaseValueData> operationValues,
-        IReadOnlyCollection<string>? createdNames = null, double addedWork = 0d);
+        IReadOnlyCollection<string>? createdNames = null, double addedWork = 0d, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
 
     /// <summary>
     /// «Расплавить» (Номер 7): составной объект (1 шт.) превращается в один сложный
@@ -1336,7 +1538,10 @@ public interface IReferenceRepository
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, IReadOnlyCollection<string>? createdNames = null,
-        double? resultMass = null, double addedWork = 0d, int? resultQty = null);
+        double? resultMass = null, double addedWork = 0d, int? resultQty = null,
+        // ВЕЛИЧИНЫ ИТОГА ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): задано — resultMass/resultQty/resultSum
+        // не читаются; измеритель итога — любой сохраняющий величину (решение пользователя, 26.09.2026).
+        Amounts? resultValues = null, int? replacesOperationId = null, int? initiatorSubjectId = null);
 
     /// <summary>
     /// «Сплавить» для одного объекта количеством больше 1 (Номер 6): единицы сплавляются
@@ -1366,16 +1571,51 @@ public interface IReferenceRepository
         IReadOnlyList<PhaseValueData> expensePhaseValues,
         IReadOnlyList<PhaseValueData> incomePhaseValues,
         IReadOnlyList<PhaseValueData> operationValues, IReadOnlyCollection<string>? createdNames = null,
-        double addedWork = 0d, double? resultMass = null, int? resultQty = null);
+        double addedWork = 0d, double? resultMass = null, int? resultQty = null,
+        // Величины итога по всем измерителям (этап 3, 27.09.2026); задано — resultMass/resultQty/resultSum не читаются.
+        Amounts? resultValues = null, int? replacesOperationId = null, int? initiatorSubjectId = null);
 
+    // ЕДИНИЦЫ ИЗМЕРЕНИЯ (решения пользователя, 04.10.2026; см. MeasureUnits, AccessReferenceRepository.Units.cs).
+
+    /// <summary>Все единицы; недостающие основные (измеритель, валюта) заводятся с единицами по умолчанию.</summary>
+    IReadOnlyList<MeasureUnit> GetMeasureUnits();
+
+    /// <summary>Добавить единицу; возвращает ключ. Неверное название или соотношение – InvalidOperationException.</summary>
+    int AddMeasureUnit(Measure measure, string currency, string name, double ratio);
+
+    /// <summary>Изменить название и соотношение (у основной соотношение – 1, у валюты – и название прежнее).</summary>
+    void UpdateMeasureUnit(int id, string name, double ratio);
+
+    /// <summary>Удалить единицу (основную – нельзя).</summary>
+    void DeleteMeasureUnit(int id);
+
+    /// <summary>Валюту удалили из словаря – её единицы удаляются (06.10.2026).</summary>
+    void DeleteCurrencyUnits(string currency);
+
+    /// <summary>
+    /// Названия «Свойств объектов» с этой валютой: с объектами в базе (любыми, и выбывшими) и без них (07.10.2026).
+    /// </summary>
+    (IReadOnlyList<string> WithObjects, IReadOnlyList<string> WithoutObjects) GetCurrencyNames(string currency);
+
+    /// <summary>
+    /// УДАЛИТЬ ВАЛЮТУ (решение пользователя, 07.10.2026; «Единицы измерения», ярлык валюты): у названий без объектов
+    /// валюта снимается, значение уходит из словаря валют, единицы – вместе с ним. Есть объекты – отказ
+    /// (<see cref="InvalidOperationException"/>). Основную валюту проверяет вызывающий.
+    /// </summary>
+    void DeleteCurrency(string currency);
+
+    /// <summary>Валюта денежного названия (значение «Валюта» допсправочника); null – не указана.</summary>
+    string? CurrencyOfObjectName(string name);
+
+    /// <summary>Единицы названий: название → ключ единицы, которой его добавляли последний раз.</summary>
+    IReadOnlyDictionary<string, int> GetNameUnits();
+
+    /// <summary>Запомнить единицу названия (прежняя перезаписывается).</summary>
+    void SetNameUnit(string name, int unitId);
+
+    /// <summary>Валюты денежных названий: название → валюта допсправочника.</summary>
+    IReadOnlyDictionary<string, string> GetObjectCurrencies();
 }
-
-/// <summary>
-/// Один объект операции «Рабочее время»: что правим и СКОЛЬКО СТАНЕТ. Передаётся именно
-/// ИТОГ, а не поправка: складывает окно, оно же и показывает результат пользователю на
-/// ярлыке «Станет» — а операция записывает ровно то, что человек видел перед нажатием.
-/// </summary>
-public sealed record WorkTimeInput(int SourceId, double WorkTime);
 
 /// <summary>Данные одного добавляемого объекта (для пакетного добавления одной операцией).</summary>
 public sealed record ObjectAddData(
@@ -1390,7 +1630,22 @@ public sealed record ObjectAddData(
     object? WorkTime = null,
     // СВОЙСТВА НАЗВАНИЯ, ВЫБРАННЫЕ ПОЛЬЗОВАТЕЛЕМ (решение пользователя, 11.09.2026). «Не известен» —
     // по эталону, а у нового названия Сч/Вщ — элементарный/простой, Фт — по числам.
-    ObjectTraitValues Traits = default);
+    ObjectTraitValues Traits = default,
+    // ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3 «новых измерителей», 27.09.2026): задано — прежняя
+    // тройка не читается; пусто — из тройки (старые вызовы).
+    Amounts Values = default)
+{
+    /// <summary>Величины объекта по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty
+        ? Amounts.Of(ToInt(Quantity), ToDouble(Mass), ToDecimal(Sum))
+        : Values;
+
+    private static int? ToInt(object? v) => v is null or DBNull ? null : Convert.ToInt32(v);
+
+    private static double? ToDouble(object? v) => v is null or DBNull ? null : Convert.ToDouble(v);
+
+    private static decimal? ToDecimal(object? v) => v is null or DBNull ? null : Convert.ToDecimal(v);
+}
 
 /// <summary>Поле фазы из таблицы «Поля фазы»: ID и название.</summary>
 /// <summary>
@@ -1430,6 +1685,9 @@ public sealed record PhaseCorrection(int PhaseId, IReadOnlyList<PhaseValueData> 
 
 /// <summary>Действующие значения фазы для окна «Исправить».</summary>
 public sealed record PhaseCorrectionInfo(int PhaseId, bool IsExpense, IReadOnlyDictionary<int, string> Values);
+
+public sealed record OperationTextCorrection(int Id, string Comment, IReadOnlyList<PhaseValueData> Values,
+    IReadOnlyList<PhaseCorrection> Phases);
 
 /// <summary>Действующие значения операции и её фаз для окна «Исправить».</summary>
 /// <summary>
@@ -1471,7 +1729,30 @@ public sealed record ObjectHistoryItem(
     bool PartsUnknown = false,
     // САМА СТРОКА ВОПРОСОВ — не объект. Её добавляет окно отчёта; репозиторий таких узлов не отдаёт
     // (иначе «Разобрать» приняла бы вопрос за часть).
-    bool IsUnknownRow = false);
+    bool IsUnknownRow = false,
+    // ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 6 «новых измерителей», 02.10.2026): прежняя тройка
+    // не несла объёма, длины и площади – смотровые окна показывали такой объект пустым.
+    Amounts Values = default,
+    // «ТРАССИРОВКА», СЕТЬ (решения пользователя, 17.10.2026): итоговый объект (отвечает условиям забора) подсвечивается; за узлом искомое
+    // определить невозможно – узел помечен.
+    bool IsFind = false,
+    bool Impossible = false,
+    // «ТРАССИРОВКА», СЕТЬ (17.10.2026): Ов и Пв узла (в доле узла, в единицах отчёта) и что показывать – по настройкам отчёта (окно «Данные»);
+    // ShowWork = null – «Труд» по галочке «Параметров системы» (прочие окна «Истории»).
+    double? Spent = null,
+    double? Consumed = null,
+    bool? ShowWork = null,
+    bool ShowSpent = false,
+    bool ShowConsumed = false,
+    // Для «Трассировки»: при выключенных коэффициентах пустые измерители не превращать в «?».
+    bool ShowMissingMeasures = true)
+{
+    /// <summary>Величины объекта: заданные либо из прежней тройки.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
+
+    /// <summary>Отрицательный (плановое выбытие) – хоть один показатель меньше нуля, по всем измерителям.</summary>
+    public bool Negative => Amounts.AnyNegative;
+}
 
 /// <summary>Характеристики одной фазы на срезе «до» или «после» исправления.</summary>
 public sealed record CorrectionPhaseSnapshot(bool IsExpense, IReadOnlyDictionary<int, string> Values);
@@ -1504,7 +1785,14 @@ public sealed record OperationCorrectionData(
 /// названия — как в «Добавить» (решение пользователя, 18.09.2026). Пусто — по эталону/образцу.
 /// </param>
 public sealed record PlannedExchangeItem(string Name, int TypeField, decimal Magnitude,
-    ObjectTraitValues Traits = default);
+    ObjectTraitValues Traits = default)
+{
+    /// <summary>Измеритель величины (по коду <see cref="TypeField"/>).</summary>
+    public Measure Measure => Measures.ByCode(TypeField);
+
+    /// <summary>Величина как набор показателей: ровно один — в измерителе.</summary>
+    public Amounts Amounts => Amounts.Single(Measure, Magnitude);
+}
 
 /// <summary>Контрагент и его индивидуальные папки корреспонденции (пусто — общая).</summary>
 public sealed record SubjectFolders(int Id, string Name, string Incoming, string Outgoing);
@@ -1534,7 +1822,17 @@ public sealed record MergePartInput(
     int? TakenQty,
     double? TakenMass,
     decimal? TakenSum,
-    string? NewName = null);
+    string? NewName = null,
+    // ВЗЯТОЕ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): задано — тройка не читается; пусто — из тройки.
+    Amounts TakenValues = default)
+{
+    /// <summary>Часть по величинам (пустой показатель — «нет такой характеристики»).</summary>
+    public static MergePartInput Of(int sourceId, bool wholeObject, Amounts taken, string? newName = null)
+        => new(sourceId, wholeObject, taken.Qty, taken.Mass, taken.Sum, newName, taken);
+
+    /// <summary>Взятая часть по всем измерителям.</summary>
+    public Amounts Taken => TakenValues.IsEmpty ? Amounts.Of(TakenQty, TakenMass, TakenSum) : TakenValues;
+}
 
 /// <summary>Данные объекта для окна «Соединить» (просмотр).</summary>
 public sealed record MergeObjectInfo(
@@ -1558,13 +1856,23 @@ public sealed record MergeObjectInfo(
     double? WorkTime = null,
     // РЕЗЕРВ (решение пользователя, 12.09.2026): ключ ВТОРОЙ ПОЛОВИНЫ связи «резерв ↔ основание»
     // (см. ObjectReserve). 0 — «Свободно». Пользователю показывается только значок, а не ключ.
-    int ReserveKey = 0)
+    int ReserveKey = 0,
+    // ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): читатель заполняет их вместе с тройкой;
+    // пусто — из тройки.
+    Amounts Values = default,
+    // НАКОПИТЕЛИ ТРУДА (Пв, Ов): окна действий показывают их вместо Труда (решение пользователя, 16.10.2026).
+    Labor Labor = default)
 {
+    public bool IsAbstract { get; init; }
+
     /// <summary>ОБЯЗАТЕЛЬСТВО — плановый объект с контрагентом (обещанное кому-то).</summary>
     public bool Obligation => Planned && CounterpartyId != 0;
 
     /// <summary>ЗАРЕЗЕРВИРОВАН — есть ссылка на вторую половину связи (резерв либо основание).</summary>
     public bool Reserved => ReserveKey != ObjectReserve.Free;
+
+    /// <summary>Величины объекта по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
 }
 
 /// <summary>
@@ -1590,17 +1898,42 @@ public sealed record DisassemblePartInput(IReadOnlyList<int> Path, string Name, 
 /// </param>
 public sealed record MaterialPart(int ObjectRef, string Name, int Quantity, double? Mass,
     bool Composite = false, bool Complex = false, bool Planned = false, int? SourceId = null,
-    bool Unknown = false)
+    bool Unknown = false,
+    // КОД ИЗМЕРИТЕЛЯ ОБЪЕКТА для значка «Фт» (этап 6 «новых измерителей», 02.10.2026): масса у
+    // объёмного, протяжённого и плоского вещества – пересчётная, а значок – его собственный.
+    int? MeasureCode = null,
+    // ОБЪЁМ, ДЛИНА, ПЛОЩАДЬ ВЕЩЕСТВА В ДОЛЕ (этап 6): показ рядом с массой; доля неизвестна – пусто.
+    Amounts Own = default)
 {
+    /// <summary>Новый интерфейс величин (05.10.2026): число и единица (см. UnitShow).</summary>
+    public string NumberText => UnitShow.Number(Name, ShowValues, Unknown);
+
+    public string UnitText => UnitShow.Unit(Name, ShowValues, Unknown);
+
+    private Amounts ShowValues => Own
+        .With(Measures.Qty, Quantity > 0 ? Quantity : null)
+        .With(Measures.Mass, MeasureCode is null or 1 && Mass is double m ? (decimal)m : null);
+
+    /// <summary>Объём, длина, площадь для показа: нет – пусто; формат вещества, а доля неизвестна – вопрос.</summary>
+    public string VolumeText => OwnText(Measures.Volume);
+
+    public string LengthText => OwnText(Measures.Length);
+
+    public string AreaText => OwnText(Measures.Area);
+
+    private string OwnText(Measure m) => Unknown ? "?"
+        : Own[m] is decimal v
+            ? (v == 0m ? string.Empty : Math.Round(v, 4, MidpointRounding.AwayFromZero).ToString("#,##0.####", System.Globalization.CultureInfo.CurrentCulture))
+            : MeasureCode == m.Code ? "?" : string.Empty;
+
     /// <summary>
-    /// Тип объекта для значка столбца «Тип»: 0 — штучный (есть количество),
-    /// 1 — весовой (есть масса), 2 — денежный (есть номинал). У вещественной части
-    /// номинала нет, поэтому она бывает только штучной либо весовой.
+    /// Тип объекта для значка столбца «Фт» – код измерителя: собственный (MeasureCode), а без
+    /// него 0 – штучный (есть количество), 1 – весовой (есть масса).
     /// </summary>
-    public int ObjectType => Quantity > 0 ? 0 : (Mass is > 0 ? 1 : 0);
+    public int ObjectType => AL.Services.AbstractNames.TypeCode(MeasureCode ?? (Quantity > 0 ? 0 : (Mass is > 0 ? 1 : 0)), Name);
 
     /// <summary>Количество для показа: у штучного — число, у весового/денежного — пусто.</summary>
-    public string QuantityText => Unknown ? "?" : Quantity > 0 ? Quantity.ToString() : string.Empty;
+    public string QuantityText => Unknown ? "?" : Quantity > 0 ? Quantity.ToString("#,##0") : string.Empty;
 
     /// <summary>
     /// Масса для показа: у весового — число (четыре знака), у штучного (масса ноль) — пусто,
@@ -1609,7 +1942,7 @@ public sealed record MaterialPart(int ObjectRef, string Name, int Quantity, doub
     /// </summary>
     public string MassText => Unknown ? "?" : Mass is not double m
         ? "?"
-        : m == 0d ? string.Empty : m.ToString("0.####", System.Globalization.CultureInfo.CurrentCulture);
+        : m == 0d ? string.Empty : m.ToString("#,##0.####", System.Globalization.CultureInfo.CurrentCulture);
 }
 
 /// <summary>
@@ -1635,7 +1968,9 @@ public sealed record MaterialNode(
     string Subject,
     IReadOnlyList<MaterialNode> Children,
     /// <summary>ОБЯЗАТЕЛЬСТВО — плановый объект с контрагентом: значок у него свой.</summary>
-    bool Obligation = false);
+    bool Obligation = false,
+    /// <summary>Собственные величины объекта (этап 6 «новых измерителей») – для значка «Фт».</summary>
+    Amounts Values = default);
 
 
 /// <summary>
@@ -1656,31 +1991,6 @@ public sealed record MaterialComposition(MaterialNode? Tree, IReadOnlyList<Mater
     bool QuantityKnown, bool Complete = true);
 
 /// <summary>
-/// ПОСТАВЩИК ОБЪЕКТА: субъект, от которого объект пришёл, и то, сколько объекта на него
-/// приходится. <c>ByObligation</c> — пришёл по обещанию (актуализация обязательства); иначе
-/// получен прямой сделкой (передача, обмен, одалживание, купля).
-/// </summary>
-public sealed record SupplierRow(string Name, double? Quantity, double? Mass, bool ByObligation)
-{
-    /// <summary>
-    /// Количество для показа: у весового объекта его нет. ДРОБНОЕ (решение пользователя,
-    /// 17.09.2026): доля поставленного после разрезания целой не бывает — 4 шт. × ⅓. Долю не
-    /// установить — ВОПРОС, как и у массы: ноль читался бы как «от поставщика ничего».
-    /// </summary>
-    public string QuantityText => Quantity is not double q ? "?"
-        : Math.Abs(q) > 1e-9 ? q.ToString("0.####") : string.Empty;
-
-    /// <summary>Основание — чем объект пришёл (столбец отчёта).</summary>
-    public string Reason => ByObligation ? "Обязательство" : "Сделка";
-}
-
-/// <summary>
-/// Поставщики объекта и признак, можно ли доверять количествам (то же правило, что у
-/// вещественного состава: на разделении количество теряется).
-/// </summary>
-public sealed record ObjectSuppliers(IReadOnlyList<SupplierRow> Suppliers, bool QuantityKnown);
-
-/// <summary>
 /// Вещество при разложении: что извлекается, а что собирается обратно.
 /// <c>Chosen</c> — выбрано пользователем; масса берётся из вещественного состава, сумму
 /// пользователь правит сам.
@@ -1688,7 +1998,14 @@ public sealed record ObjectSuppliers(IReadOnlyList<SupplierRow> Suppliers, bool 
 /// происходит ОДНОЗНАЧНО (единственный источник). Пусто, если вещество схлопнуто из
 /// нескольких одинаковых листов (происхождение неоднозначно) — тогда «Наследует» не пишется.
 /// </summary>
-public sealed record DecomposePartInput(int ObjectRef, string Name, double? Mass, decimal? Sum, bool Chosen, int Quantity = 0, int? SourceId = null);
+public sealed record DecomposePartInput(int ObjectRef, string Name, double? Mass, decimal? Sum, bool Chosen, int Quantity = 0, int? SourceId = null,
+    // Величины по всем измерителям (этап 3, 27.09.2026): вещество — в измерителе исходного объекта
+    // (решение пользователя, 26.09.2026); пусто — из тройки.
+    Amounts Values = default)
+{
+    /// <summary>Величины вещества по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity == 0 ? null : Quantity, Mass, Sum) : Values;
+}
 
 /// <summary>
 /// Характеристика для отчёта: категория (Субъект/Объект/Фаза/Операция), имя поля и, если задан,
@@ -1718,14 +2035,14 @@ public sealed record CharacteristicKey(string Category, string Name,
     /// КАТЕГОРИЯ РАСХОДНОЙ ПОЛОВИНЫ СВЯЗКИ («Фаза (расход)» либо «Получатель»). null — пара
     /// по приходной категории (см. ExpenseSideOf): так читаются отчёты, сохранённые до 09.09.2026.
     /// </summary>
-    string? LinkedExpenseCategory = null)
+    string? LinkedExpenseCategory = null, bool FilterNegated = false)
 {
     /// <summary>Категория расходной половины связки — заданная либо парная приходной.</summary>
     public string LinkedCategory
         => LinkedExpenseCategory ?? ExpenseSideOf(Category) ?? PhaseExpenseCategory;
 
     /// <summary>
-    /// ПОДСТАНОВКА «ТЕКУЩИЙ СУБЪЕКТ» — значение допкритерия «Субъект: Имя = [Текущий субъект]».
+    /// ПОДСТАНОВКА «ТЕКУЩИЙ СУБЪЕКТ» — значение критериев «Субъект: Имя» и «Объект: Название» в обоих отчётах.
     ///
     /// Отчёт хранится один на всех, а смотрит его каждый за себя: подстановка заменяется именем
     /// ТОГО, КТО ОТЧЁТ ОТКРЫЛ, в тот миг, когда отчёт строится. Прежде в критерий писали само имя,
@@ -1734,6 +2051,38 @@ public sealed record CharacteristicKey(string Category, string Name,
     /// субъектов), поэтому спутать подстановку с настоящим именем нельзя.
     /// </summary>
     public const string CurrentSubjectToken = "[Текущий субъект]";
+
+    /// <summary>
+    /// «[ПУСТО]» В СЛОВАРЕ ОТЧЁТОВ (решение пользователя, 18.10.2026): у пользовательских текстовых полей объектов и субъектов и у полей фаз
+    /// прихода и расхода – значение отбора «поле не заполнено» (допкритерий уровня «Остатков и оборотов», условие «Трассировки»).
+    /// </summary>
+    public const string EmptyToken = "[пусто]";
+
+    /// <summary>
+    /// «[ВЫБРАННЫЙ ОБЪЕКТ]» (решение пользователя, 18.10.2026) – значение «Названия» в условиях «Трассировки»: только
+    /// выбранный объект (корень обхода), больше ничего. Так пропускают корень («≠») либо останавливаются на нём («=» в условиях останова).
+    /// </summary>
+    public const string SelectedObjectToken = "[Выбранный объект]";
+    public const string SelectedSubjectToken = "[Выбранный субъект]";
+
+    /// <summary>Значение отвечает набору отбора: оно в наборе либо пусто, а в наборе «[пусто]».</summary>
+    public static bool FilterHas(ISet<string> set, string? value)
+        => value is not null && set.Contains(value) || string.IsNullOrWhiteSpace(value) && set.Contains(EmptyToken);
+
+    /// <summary>
+    /// НЕСКОЛЬКО ЗНАЧЕНИЙ СВОЙСТВА У ОДНОГО ДВИЖЕНИЯ (решение пользователя, 19.10.2026; «Орудия», «Предметы» – партнёры по акту труда):
+    /// значения склеиваются разделителем; отчёт разворачивает строку – по строке на значение (<see cref="SplitValues"/>), условие
+    /// выполнено, если подходит любое. Одно значение – как есть, ни одного – пусто.
+    /// </summary>
+    public const char ValueSeparator = '\u001F';
+
+    /// <summary>См. <see cref="ValueSeparator"/>.</summary>
+    public static string JoinValues(IEnumerable<string> values)
+        => string.Join(ValueSeparator, values);
+
+    /// <summary>Значения склеенного свойства (одно – само значение).</summary>
+    public static string[] SplitValues(string? value)
+        => string.IsNullOrEmpty(value) ? new[] { string.Empty } : value.Split(ValueSeparator);
 
     /// <summary>Категория «Контрагент»: те же поля, что у «Субъект», но резолвятся на
     /// КОНТРАГЕНТА объекта (поле «Контрагент» объекта). Имена полей совпадают с «Субъект».</summary>
@@ -1752,9 +2101,76 @@ public sealed record CharacteristicKey(string Category, string Name,
     public const string SenderCategory = "Отправитель";
     public const string ReceiverCategory = "Получатель";
 
+    /// <summary>ПОТРЕБИТЕЛЬ (решение пользователя, 05.10.2026; «17. Потребить»): поля субъекта по ключу из поля «Потребители»
+    /// расходной фазы (см. DealParty.Consumers). Вкладка отчёта «Потребители (расход)»; сторона – расход, как у получателя.</summary>
+    public const string ConsumerCategory = "Потребитель";
+
+    /// <summary>
+    /// ОРУДИЕ И ПРЕДМЕТ ТРУДОВОГО ВОЗДЕЙСТВИЯ (решения пользователя, 14.10.2026): признак ДВИЖЕНИЯ – операции воздействия
+    /// («Время рабочее», OperationLabor). «Орудие» – у операции, где у объекта выросло «Отработанное время», «Предмет» – у прочих
+    /// операций воздействия (и отметок «Работы выполнена»); значение – сам объект: человек – поля его субъекта (ветви групп),
+    /// вещь – ветвь «Вещи» (SubjectSide.ThingsTitle) и «Имя» – название вещи. В остатках крестик, в оборотах – только Ов
+    /// (орудие) и Пв (предмет) по «Времени рабочему», прочие измерители – крестик. Разделы вкладки «Отношения» «Орудия (Ов)»,
+    /// «Предметы (Пв)».
+    /// </summary>
+    public const string ToolCategory = "Орудие";
+
+    /// <summary>См. <see cref="ToolCategory"/>.</summary>
+    public const string TargetCategory = "Предмет";
+
+    /// <summary>
+    /// ОПЕРАЦИЯ ВЫБЫТИЯ (решение пользователя, 26.10.2026; раздел «Операции (выбытие)» вкладки «Отношения»): те же свойства, что у
+    /// «Операции», но у операции, которая объект ИЗРАСХОДОВАЛА (расходная фаза с объектом). Не выбыл – пусто. Зависимые ветви –
+    /// путём «Операция (выбытие): Склад». Ключ столбца квалифицированный (<see cref="ColumnKey"/>).
+    /// </summary>
+    public const string DepartureOpCategory = "Операция (выбытие)";
+
+    /// <summary>Категория (и путь от неё) – операция выбытия.</summary>
+    public static bool IsDepartureOp(string? category)
+        => category is not null && (category == DepartureOpCategory
+                                    || category.StartsWith(DepartureOpCategory + ": ", System.StringComparison.Ordinal));
+
+    /// <summary>Та же категория у операции движения: «Операция (выбытие): Склад» → «Операция: Склад».</summary>
+    public static string DepartureBase(string category)
+        => IsDepartureOp(category) ? "Операция" + category[DepartureOpCategory.Length..] : category;
+
+    /// <summary>Категория (и путь от неё) – орудие либо предмет воздействия.</summary>
+    public static bool IsLaborCategory(string? category, bool tool)
+        => category is not null && (category == (tool ? ToolCategory : TargetCategory)
+                                    || category.StartsWith((tool ? ToolCategory : TargetCategory) + ": ", System.StringComparison.Ordinal));
+
+    /// <summary>
+    /// СВЯЗАННЫЙ (решения пользователя, 10.10.2026; ссылочное поле «Свойств», см. SubjectLink): поля субъекта, связанного с объектом
+    /// по таблице «Связи с субъектами». У КАЖДОГО ССЫЛОЧНОГО ПОЛЯ СВОЯ КАТЕГОРИЯ – «Связанный (Хозяин)» (<see cref="LinkedCategoryOf"/>),
+    /// раздел вкладки «Отношения» – «Связанные (Хозяин)». Как у контрагента – свойство объекта, а не движения: есть и в остатках.
+    /// </summary>
+    public const string LinkedSubjectCategory = "Связанный";
+
+    /// <summary>Категория связанного субъекта по ссылочному полю: «Связанный (Хозяин)».</summary>
+    public static string LinkedCategoryOf(string field) => LinkedSubjectCategory + " (" + field + ")";
+
+    /// <summary>Ссылочное поле категории «Связанный (Хозяин)» (и пути «Связанный (Хозяин): Город»); null – не такая категория.</summary>
+    public static string? LinkFieldOf(string? category)
+    {
+        if (category is null || !category.StartsWith(LinkedSubjectCategory + " (", System.StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var start = LinkedSubjectCategory.Length + 2;
+        var path = category.IndexOf("): ", start, System.StringComparison.Ordinal);
+        var end = path >= 0 ? path : category.EndsWith(")", System.StringComparison.Ordinal) ? category.Length - 1 : -1;
+        return end > start ? category[start..end] : null;
+    }
+
+    /// <summary>Категория связанного субъекта (без пути).</summary>
+    public static bool IsLinkedCategory(string? category)
+        => LinkFieldOf(category) is { } f && category == LinkedCategoryOf(f);
+
     /// <summary>Категория, чьи поля — поля субъекта, но чужого: контрагент, отправитель, получатель.</summary>
     public static bool IsPartyCategory(string? category)
-        => category is CounterpartyCategory or SenderCategory or ReceiverCategory;
+        => category is CounterpartyCategory or SenderCategory or ReceiverCategory or ConsumerCategory or ToolCategory or TargetCategory
+           || IsLinkedCategory(category);
 
     /// <summary>
     /// СВОЙСТВО СВЯЗАННОГО СПРАВОЧНИКА У СТОРОНЫ СДЕЛКИ (решение пользователя, 17.09.2026):
@@ -1764,7 +2180,13 @@ public sealed record CharacteristicKey(string Category, string Name,
     /// </summary>
     public static string? PartyOfPath(string? category)
     {
-        foreach (var party in new[] { CounterpartyCategory, SenderCategory, ReceiverCategory })
+        // «Связанный (Хозяин): Город» – сторона «Связанный (Хозяин)».
+        if (LinkFieldOf(category) is { } linkField && !IsLinkedCategory(category))
+        {
+            return LinkedCategoryOf(linkField);
+        }
+
+        foreach (var party in new[] { CounterpartyCategory, SenderCategory, ReceiverCategory, ConsumerCategory, ToolCategory, TargetCategory })
         {
             if (category is not null && category.StartsWith(party + ": ", System.StringComparison.Ordinal))
             {
@@ -1799,6 +2221,7 @@ public sealed record CharacteristicKey(string Category, string Name,
     {
         PhaseExpenseCategory => PhaseIncomeCategory,
         ReceiverCategory => SenderCategory,
+        ConsumerCategory => SenderCategory,   // потребитель – свойство по расходу (05.10.2026)
         _ => null
     };
 
@@ -1935,25 +2358,6 @@ public sealed record CharacteristicKey(string Category, string Name,
         }
     }
 
-    /// <summary>Является ли имя ветвью «Периодов» (сравнение точное — имена заданы Системой).</summary>
-    public static bool IsPeriodName(string? name)
-    {
-        if (name is null)
-        {
-            return false;
-        }
-
-        foreach (var n in PeriodNames)
-        {
-            if (string.Equals(n, name, System.StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
     /// <summary>Понедельник той недели, в которую попадает момент (ISO: неделя начинается с него).</summary>
     private static System.DateTime MondayOf(System.DateTime moment)
     {
@@ -1975,6 +2379,8 @@ public sealed record CharacteristicKey(string Category, string Name,
         // одноимённое поле пользовательского справочника завести никто не мешает, и два разных
         // свойства слились бы в один столбец.
         || string.Equals(category, PeriodCategory, System.StringComparison.Ordinal)
+        // Операция выбытия (26.10.2026): одноимённое свойство операции движения – другой столбец.
+        || IsDepartureOp(category)
             ? category + ": " + name
             : name;
 
@@ -2030,7 +2436,11 @@ public sealed record SplitComponentInfo(
     // воссоздаваемой части. Наследование по нему НЕ пишется: разрезание составного объекта
     // структуру теряет безвозвратно. Поле остаётся для отчётов и отладки — им удобно
     // сопоставить воссозданную часть с исходной.
-    int SourceObjectId = 0);
+    int SourceObjectId = 0,
+    // Величины по всем измерителям (этап 3, 27.09.2026); пусто — из тройки.
+    Amounts Values = default)
+{
+}
 
 /// <summary>
 /// Данные разделяемого объекта. <see cref="Composite"/> — составной ли он;
@@ -2057,14 +2467,29 @@ public sealed record SplitSource(
     // (плановый объект с контрагентом). Нужны значку «Пл»: он различает плановый в срок и
     // просроченный, обязательство и не обязательство — теми же кодами, что и списки объектов.
     DateTime? Deadline = null,
-    bool Obligation = false);
+    bool Obligation = false,
+    // Величины по всем измерителям (этап 3, 27.09.2026); пусто — из тройки.
+    Amounts Values = default)
+{
+    /// <summary>Величины объекта по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
+}
 
 /// <summary>Новая часть при разделении элементарного объекта.</summary>
 public sealed record SplitPartInput(
     string Name,
     int? Quantity,
     double? Mass,
-    decimal? Sum);
+    decimal? Sum,
+    // Величины по всем измерителям (этап 3, 27.09.2026); пусто — из тройки.
+    Amounts Values = default)
+{
+    /// <summary>Часть по величинам.</summary>
+    public static SplitPartInput Of(string name, Amounts values) => new(name, values.Qty, values.Mass, values.Sum, values);
+
+    /// <summary>Величины части по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
+}
 
 /// <summary>Изменяемый объект: исходный ID и новые числовые значения.</summary>
 /// <summary>
@@ -2100,7 +2525,24 @@ public sealed record ModifyObjectInput(
     // у поля «Рз» значение «Свободно». Тогда резерв снимается у ОБЕИХ половин — у пары
     // авто-изменением в том же блоке (см. ObjectReserve). По умолчанию резерв сохраняется:
     // «Изменить» — тот же объект с другими свойствами, и отложен он по-прежнему.
-    bool FreeReserve = false);
+    bool FreeReserve = false,
+    // ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026): «Станет» и взятая в «Было» часть; задано —
+    // прежние тройки не читаются.
+    Amounts Values = default,
+    Amounts TakenValues = default,
+    // НОВЫЙ КОНТРАГЕНТ (имени нет в «Свойствах субъектов», пользователь согласился завести): субъект заводится в транзакции
+    // операции (решение пользователя, 08.10.2026: всё действие – одной транзакцией; прежде окно заводило его до записи).
+    string? NewCounterpartyName = null,
+    // ПВ И ОВ, ЗАДАННЫЕ В ОКНЕ (решение пользователя, 16.10.2026: Труд – расчётный, «Изменить» правит накопители): null – не
+    // трогать (либо по WorkTime, как прежде).
+    Labor? Labor = null)
+{
+    /// <summary>Величины результата по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
+
+    /// <summary>Взятая часть по всем измерителям (пусто — весь объект).</summary>
+    public Amounts Taken => TakenValues.IsEmpty ? Amounts.Of(TakenQty, TakenMass, TakenSum) : TakenValues;
+}
 
 /// <summary>
 /// Исходные данные будущего объекта для окна «Актуализировать»: собственные данные
@@ -2128,7 +2570,13 @@ public sealed record ActualizationSource(
     bool Obligation = false,
     // РЕЗЕРВ (решение пользователя, 12.09.2026): отложен ли объект под основание — значок «Рз»
     // стои́т там же, где «Пл» (см. ObjectReserve).
-    bool Reserved = false);
+    bool Reserved = false,
+    // Величины по всем измерителям (этап 3, 27.09.2026); пусто — из тройки.
+    Amounts Values = default)
+{
+    /// <summary>Величины объекта по всем измерителям.</summary>
+    public Amounts Amounts => Values.IsEmpty ? Amounts.Of(Quantity, Mass, Sum) : Values;
+}
 
 /// <summary>
 /// Данные для окна актуализации планового удаления. «Было» показывает два объекта:
@@ -2151,4 +2599,258 @@ public sealed record NegativePlanPreview(
     int FactId,
     int? FactQty,
     double? FactMass,
-    decimal? FactSum);
+    decimal? FactSum,
+    // Величины по всем измерителям (этап 3, 27.09.2026); пусто — из троек.
+    Amounts PlanValues = default,
+    Amounts FactValues = default)
+{
+    /// <summary>Величина к списанию по всем измерителям (положительная).</summary>
+    public Amounts PlanAmounts => PlanValues.IsEmpty ? Amounts.Of(PlanQty, PlanMass, PlanSum) : PlanValues;
+
+    /// <summary>Величины фактического тёзки по всем измерителям.</summary>
+    public Amounts FactAmounts => FactValues.IsEmpty ? Amounts.Of(FactQty, FactMass, FactSum) : FactValues;
+}
+
+/// <summary>Пара трудового воздействия «орудие → предмет» (см. IReferenceRepository.GetLaborPairs).</summary>
+public sealed record LaborPair(int Operation, int Tool, int Target, double Work);
+
+/// <summary>Новое название без цены и момент его первого появления (см. NewNamePriceNotice).</summary>
+public sealed record UnpricedName(int CatalogId, string Name, DateTime Moment);
+
+/// <summary>
+/// Новое название действия, которому нужна цена либо валюта (см. IReferenceRepository.PriceRequestHandler). Денежное без валюты –
+/// <paramref name="NeedsCurrency"/> (цена – если валюта окажется неосновной); прочее – <paramref name="NeedsPrice"/>.
+/// </summary>
+public sealed record MissingPrice(int CatalogId, string Name, bool IsMoney, bool NeedsCurrency, bool NeedsPrice,
+    string? Currency, DateTime Moment);
+
+/// <summary>Запрос окну: названия, валюты на выбор, основная валюта.</summary>
+/// <remarks>MainCurrencyUnits – единицы номинала основной валюты: у поля «Цена» список, цена вписывается в выбранной, в базу – в основной валюте (решение пользователя, 15.10.2026).</remarks>
+public sealed record PriceRequest(IReadOnlyList<MissingPrice> Names, IReadOnlyList<string> Currencies, string MainCurrency,
+    IReadOnlyList<MeasureUnit>? MainCurrencyUnits = null);
+
+/// <summary>Ответ окна по названию: валюта (у денежного без валюты) и цена в основной валюте (null – не нужна).</summary>
+public sealed record PriceAnswer(int CatalogId, string? Currency, decimal? Price);
+
+/// <summary>Цена (валюта) нового названия не указана – действие не записано, транзакция откатилась.</summary>
+public sealed class MissingPriceException : InvalidOperationException
+{
+    /// <summary>
+    /// Отказ окна цены («Назад»): пользователю уже сказано, что ввести (NewNamePriceNotice.Request), и он возвращается в
+    /// заполненное окно операции – сообщение окна операции с этим текстом не показывается (DialogService; решение
+    /// пользователя, 09.10.2026).
+    /// </summary>
+    public const string Declined = "Действие не записано: цена (валюта) новых объектов не введена.";
+
+    public MissingPriceException(string message) : base(message)
+    {
+    }
+
+    /// <summary>Сообщение – об отказе окна цены (показывать его незачем).</summary>
+    public static bool IsDeclined(string? message) => message?.Contains(Declined) == true;
+}
+
+/// <summary>Статьи отчёта «Себестоимость» (решение пользователя, 04.10.2026).</summary>
+public static class CostArticle
+{
+    /// <summary>Получено от поставщиков (алгоритм «Поставщиков объекта»).</summary>
+    public const int Suppliers = 1;
+
+    /// <summary>Добавлено самим субъектом (ветви, оканчивающиеся добавлением).</summary>
+    public const int Added = 2;
+
+    /// <summary>Зарплата работников (строки «Амортизации», орудие – объект-субъект работника).</summary>
+    public const int Salary = 3;
+
+    /// <summary>Отработано своими (строки «Амортизации», орудие – объект-субъект своего; решение пользователя, 08.10.2026).</summary>
+    public const int OwnWork = 4;
+
+    /// <summary>Амортизация (строки «Амортизации», орудие – вещь).</summary>
+    public const int Amortization = 5;
+
+    public static string Name(int article) => article switch
+    {
+        Suppliers => "Получено от поставщиков",
+        Added => "Добавлено",
+        Salary => "Зарплата работников",
+        OwnWork => "Отработано своими",
+        Amortization => "Амортизация",
+        _ => string.Empty
+    };
+}
+
+/// <summary>ПРЕРЫВАНИЕ ПОСТРОЕНИЯ ОТЧЁТА КЛАВИШЕЙ ESCAPE («Трассировка»): сообщение исключения <see cref="OperationCanceledException"/>.</summary>
+public static class EscapeCancel
+{
+    public const string Reason = "Escape";
+    public const string Message = "Построение отчета прервано пользователем.";
+}
+
+/// <summary>
+/// НАЗВАНИЯ СПРАВОЧНИКА ДЛЯ «ДОБАВИТЬ» (решение пользователя, 08.10.2026: все записи действия – одной транзакцией): новые
+/// записи (столбец → значение) и правка свойств существующих (ключ записи → значения). Заводятся внутри транзакции
+/// <see cref="IReferenceRepository.AddObjectsWithMerge"/>; объект ссылается на новую запись через <see cref="NewCatalogRef"/>.
+/// </summary>
+/// <summary>
+/// ОТЛОЖЕННЫЕ НАЗВАНИЯ: окно действия кладёт сюда новое название (StageCatalogRecord) – оно заводится первым шагом транзакции
+/// действия; после попытки записи окно сбрасывает отложенное (DiscardStaged). Решение пользователя, 08.10.2026.
+/// </summary>
+public interface IStagedCatalog
+{
+    void StageCatalogRecord(string name, IReadOnlyDictionary<string, object?> values);
+
+    void StageActionPrice(string name, decimal? price, string? currency, DateTime moment, bool writePrice = true) { }
+    IReadOnlyDictionary<string, decimal?> ActionPrices() => new Dictionary<string, decimal?>();
+
+    void DiscardStaged();
+
+    /// <summary>Рв на полученное: окно сделки откладывает его до записи, сделка пишет его перед фиксацией своей транзакции.</summary>
+    void StageReceivedWork(int subjectId, double work);
+    void StageReceivedWork(int subjectId, double work, int? toolId);
+
+    /// <summary>Коэффициент, вычисленный окном: пишется перед фиксацией транзакции операции (справочник и «Архив цен»).</summary>
+    void StageObjectFactor(int objectId, Factor factor, double value);
+
+    /// <summary>То же по названию (у названия, которое заводит сама операция, объекта до записи нет).</summary>
+    void StageNameFactor(string name, Factor factor, double value);
+
+    /// <summary>
+    /// КОЭФФИЦИЕНТ ПАРЫ, вычисленный окном (решение пользователя, 13.10.2026; см. <see cref="PairFactors"/>): единиц измерителя
+    /// итогового на единицу измерителя исходного. Исходный – по объекту (если задан) либо по названию; пишется перед фиксацией
+    /// транзакции операции (таблица пар и её журнал со ссылкой на блок).
+    /// </summary>
+    void StagePairFactor(int? sourceObjectId, string sourceName, string resultName, Factor kind, double value);
+
+    /// <summary>Коэффициент пары «исходный → итоговый» (обратная строка – 1/значение); null – пары нет.</summary>
+    double? PairFactor(string sourceName, string resultName, Factor kind);
+
+    /// <summary>Пары одного вида для ярлыка «Коэффициентов»: ID, Название, Итоговый объект, значение (столбец – «К↔М» и т. п.).</summary>
+    System.Data.DataTable GetPairFactors(Factor kind);
+
+    /// <summary>Журнал пар одного вида для ярлыка «Архива цен»: то же плюс «Зарегистрировано» и «Блок».</summary>
+    System.Data.DataTable GetPairFactorArchive(Factor kind);
+
+    /// <summary>Завести (id null) либо исправить пару окном «Коэффициенты». Возвращает текст отказа либо null.</summary>
+    string? SavePairFactor(int? id, Factor kind, string sourceName, string resultName, double value);
+
+    /// <summary>Удалить пару (в журнале – пустое значение).</summary>
+    void DeletePairFactor(int id);
+
+    /// <summary>
+    /// Завести (id null) либо исправить строку журнала пар – как строку «Архива цен»: новая – текущим моментом, правка момент не
+    /// трогает и снимает ссылку на операцию; действующие пары не меняются. Текст отказа либо null.
+    /// </summary>
+    string? SavePairArchiveRow(int? id, Factor kind, string sourceName, string resultName, double? value);
+
+    /// <summary>Удалить строку журнала пар (действующие пары не меняются).</summary>
+    void DeletePairArchiveRow(int id);
+
+    /// <summary>Удалить пары и их журнал, где участвует название (удаление записи «Свойств объектов»).</summary>
+    void DeletePairFactorsOfName(int catalogRef);
+
+    /// <summary>
+    /// Отложить выбор окна: итоговым объектам названия <paramref name="objectName"/> – связь по ссылочному полю <paramref name="field"/>
+    /// с субъектом (null – явно никого). Пишется при фиксации транзакции действия, вопрос о переносе им не задаётся.
+    /// </summary>
+    void StageObjectLink(string objectName, string field, int? subjectId);
+
+    // ==================== Место хранения (задание пользователя, 11.10.2026; см. ObjectStorage) ====================
+
+    /// <summary>Действующее имя столбца «Места хранения» в «Объектах» (пользователь переименовывает его в «Свойствах»).</summary>
+    string StorageColumn { get; }
+
+    /// <summary>Имя основного ярлыка – места объектов с пустым полем («Основное»; переименовывается).</summary>
+    string MainStorageName { get; }
+
+    /// <summary>Переименовать основной ярлык (имя занято другим местом – отказ).</summary>
+    void RenameMainStorage(string newName);
+
+    /// <summary>
+    /// Переименовать место хранения (ярлык «1. Объекты», правое меню «Изменить»): у объектов, в зависимой ветви, словаре и синонимах;
+    /// основное место – только имя ярлыка. Имя занято – отказ.
+    /// </summary>
+    void RenameStoragePlace(string oldValue, string newValue);
+
+    /// <summary>
+    /// НОВОЕ МЕСТО ХРАНЕНИЯ – ЯРЛЫКОМ (решение пользователя, 22.10.2026): значение словаря поля «Место хранения» в «Свойствах»; ярлык встаёт
+    /// справа от <paramref name="after"/> (пусто – от основного, null – в конец). Занятое имя – отказ.
+    /// </summary>
+    void AddStoragePlace(string name, string? after);
+
+    /// <summary>
+    /// ПЕРЕСТАВИТЬ ЯРЛЫК (решение пользователя, 22.10.2026): место <paramref name="name"/> встаёт на место ярлыка <paramref name="target"/> (пусто –
+    /// основной: первым после него); прочие сдвигаются.
+    /// </summary>
+    void MoveStoragePlace(string name, string target);
+
+    /// <summary>Удалить место хранения (ярлык и значение словаря). Основное и задействованное в объектах – отказ.</summary>
+    void DeleteStoragePlace(string name);
+
+    /// <summary>Места хранения базы (кроме основного): значения поля у объектов и словарь поля, по алфавиту.</summary>
+    IReadOnlyList<string> GetStoragePlaces();
+
+    /// <summary>Места объектов (пусто – основное).</summary>
+    IReadOnlyDictionary<int, string> GetObjectPlaces(IReadOnlyCollection<int> objectIds);
+
+    /// <summary>Отложенный выбор окна: место итогового объекта по названию (пусто – основное); пишется транзакцией действия.</summary>
+    void StagePlace(string objectName, string? place);
+
+    /// <summary>Место объектов пользовательского действия без исходных («Добавить», получение) – открытый ярлык «1. Объекты»; действует до смены ярлыка.</summary>
+    void StageDefaultPlace(string? place);
+
+    /// <summary>Открытый ярлык «1. Объекты» (пусто – основной): умолчание места в «Станет».</summary>
+    string CurrentPlace { get; }
+
+    /// <summary>
+    /// «ПЕРЕМЕСТИТЬ» (действие 22, операция «Изменить»): объекты (целиком либо взятая часть) получают место <paramref name="place"/>;
+    /// величины, название, резерв, связи и контрагент сохраняются; авто-соединение с тёзкой нового места.
+    /// </summary>
+    int MoveObjects(IReadOnlyList<ModifyObjectInput> items, string? place, DateTime registrationDate, DateTime operationTime,
+        string? comment, IReadOnlyList<PhaseValueData> expensePhaseValues, IReadOnlyList<PhaseValueData> incomePhaseValues,
+        IReadOnlyList<PhaseValueData> operationValues, double addedWork = 0d, int? replacesOperationId = null,
+        int? initiatorSubjectId = null);
+
+    /// <summary>Переместить объекты целиком (перетаскивание на ярлык) – без окна.</summary>
+    int MoveWholeObjects(IReadOnlyList<int> objectIds, string? place, DateTime moment, string? comment,
+        IReadOnlyList<PhaseValueData> expensePhaseValues, IReadOnlyList<PhaseValueData> incomePhaseValues,
+        IReadOnlyList<PhaseValueData> operationValues);
+
+    // ==================== Операторы (регистрация, 24.10.2026) ====================
+
+    /// <summary>Зарегистрированные операторы в порядке регистрации.</summary>
+    IReadOnlyList<OperatorInfo> GetOperators();
+
+    /// <summary>Логины операторов (словарь ветви «Операторы», отбор «Оператор»).</summary>
+    IReadOnlyList<string> GetOperatorLogins();
+
+    /// <summary>Оператор с этим логином (без учёта регистра) либо null.</summary>
+    OperatorInfo? FindOperator(string login);
+
+    /// <summary>Вход: оператор, если логин есть и пароль подходит; иначе null.</summary>
+    OperatorInfo? CheckOperator(string login, string password);
+
+    /// <summary>Зарегистрировать оператора (логин занят – исключение).</summary>
+    OperatorInfo RegisterOperator(string login, string password);
+
+    /// <summary>Отпечаток данных базы – для контроля внешних изменений (см. DbGuard).</summary>
+    DbFingerprint ComputeFingerprint();
+}
+
+public sealed record CatalogNames(
+    IReadOnlyList<IReadOnlyDictionary<string, object?>> NewRows,
+    IReadOnlyList<(object Id, IReadOnlyDictionary<string, object?> Values)> Updates);
+
+/// <summary>Ссылка объекта на ещё не заведённое название – номер строки в <see cref="CatalogNames.NewRows"/>.</summary>
+public sealed record NewCatalogRef(int Index);
+
+/// <summary>
+/// Прочее, что «Добавить» пишет вместе с объектами (той же транзакцией): валюта денежного названия без валюты и единица,
+/// которой название добавили.
+/// </summary>
+public sealed record AddObjectsExtras(
+    IReadOnlyList<(string Name, string Currency)> Currencies,
+    IReadOnlyList<(string Name, int UnitId)> NameUnits,
+    // Автонаполнение словарей полей операции и фазы (поле → введённое значение) – тоже в транзакции (решение пользователя,
+    // 08.10.2026); у поля без словаря ничего не пишется.
+    IReadOnlyList<(string Field, string Value)>? DictionaryValues = null,
+    IReadOnlyList<string>? MainCurrencyMoneyNames = null);

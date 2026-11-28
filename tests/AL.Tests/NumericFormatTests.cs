@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -100,10 +97,6 @@ public sealed class NumericFormatTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -152,13 +145,19 @@ public sealed class NumericFormatTests : IDisposable
     /// EditFlow.FocusInvalid) либо по просьбе модели (FieldFocus) — оба пути штатные (CLAUDE.md);
     /// пометка обязательна, просьба — где окно ею пользуется.
     /// </summary>
-    private void AssertFormatError(bool committed, FieldEntry field, string fieldName, IReadOnlyList<int> liveBefore,
-        string? prefix = null, bool requestsFocus = true)
+    private void AssertFormatError(Func<bool> commit, FieldEntry field, string fieldName, IReadOnlyList<int> liveBefore,
+        bool requestsFocus = true)
     {
         foreach (var m in _dialog.Messages) _out.WriteLine("сообщение: " + m);
 
-        Assert.False(committed);
-        Assert.Contains((prefix ?? string.Empty) + ObjectNumericRule.FormatMessage(fieldName), _dialog.Messages);
+        UiThread.Run(() =>
+        {
+            Assert.False(commit());
+            UiThread.DoEvents();
+            Assert.Equal(Bad, field.Value);
+            Assert.False(commit());
+        });
+        Assert.Contains("Недопустимый формат для числового поля.", _dialog.Messages);
         Assert.True(field.Invalid, "ошибочное поле помечено — по пометке окно ставит курсор");
         if (requestsFocus)
         {
@@ -176,6 +175,41 @@ public sealed class NumericFormatTests : IDisposable
     // ================= Тест 16: «Станет» =================
 
     [Fact]
+    public void Собрать_текст_в_номинале_результата()
+    {
+        var ids = new[] { Add("Болт", qty: 5), Add("Песок", mass: 10d) };
+        var live = _db.LiveObjectIds();
+        var w = new MergeOperationViewModel(_db.Repo, NewState(), _dialog, new Shell(), ids, mix: false);
+        Assert.True(w.Load());
+        Named(w.Fields, "Название").Value = "Новая смесь";
+        var sum = Named(w.Fields, "Номинал");
+        sum.Value = Bad;
+
+        AssertFormatError(w.TryCommit, sum, "Номинал", live);
+    }
+
+    [Theory]
+    [InlineData("ошибка", "Недопустимый формат для числового поля.")]
+    [InlineData("-1", "Число должно быть положительным.")]
+    [InlineData("1.123", "Допускается не более двух знаков после запятой.")]
+    public void Расплавить_сообщения_при_правке_номинала(string input, string expected)
+    {
+        UiThread.Run(() =>
+        {
+            var bolts = Add("Болт", qty: 5);
+            var w = new RemeltOperationViewModel(_db.Repo, NewState(), _dialog, new Shell(), bolts, meltUnits: true);
+            Assert.True(w.Load());
+            var sum = w.AfterRows[0].SumField;
+            sum.Value = input;
+            UiThread.DoEvents();
+            sum.Value = input + " ";
+            UiThread.DoEvents();
+            Assert.Contains(expected, _dialog.Messages);
+            Assert.Equal(input + " ", sum.Value);
+        });
+    }
+
+    [Fact]
     public void Тест16_Собрать_текст_в_пустой_массе()
     {
         var ids = new[] { Add("Болт", qty: 5), Add("Песок", mass: 10d) };
@@ -187,7 +221,7 @@ public sealed class NumericFormatTests : IDisposable
         Assert.Equal(string.Empty, mass.Value);   // поле было пустым
         mass.Value = Bad;
 
-        AssertFormatError(w.TryCommit(), mass, "Масса", live);
+        AssertFormatError(w.TryCommit, mass, "Масса", live);
     }
 
     [Fact]
@@ -202,7 +236,7 @@ public sealed class NumericFormatTests : IDisposable
         Assert.Equal(string.Empty, qty.Value);
         qty.Value = Bad;
 
-        AssertFormatError(w.TryCommit(), qty, "Количество", live);
+        AssertFormatError(w.TryCommit, qty, "Количество", live);
     }
 
     [Theory]
@@ -226,10 +260,9 @@ public sealed class NumericFormatTests : IDisposable
         var hadInvalid = w.FinishSaveCommit();
 
         Assert.True(hadInvalid || w.HasInvalid);
-        var committed = !(hadInvalid || w.HasInvalid) && w.TryCommit();
 
         // Окно «Разрезать» ставит курсор по пометке (FinishSaveCommit → EditFlow.FocusInvalid).
-        AssertFormatError(committed, field, "Количество", live, requestsFocus: false);
+        AssertFormatError(w.TryCommit, field, "Количество", live, requestsFocus: false);
     }
 
     [Fact]
@@ -244,7 +277,7 @@ public sealed class NumericFormatTests : IDisposable
         Assert.Equal(string.Empty, after.QtyField.Value);
         after.QtyField.Value = Bad;
 
-        AssertFormatError(w.TryCommit(), after.QtyField, "Количество", live);
+        AssertFormatError(w.TryCommit, after.QtyField, "Количество", live);
     }
 
     [Fact]
@@ -259,12 +292,17 @@ public sealed class NumericFormatTests : IDisposable
 
         var w = new DecomposeOperationViewModel(_db.Repo, NewState(), _dialog, new Shell(), alloy, input);
         Assert.True(w.Load());
+        // Выход под прежним названием заперт (решение пользователя, 15.10.2026): переименуем все – правятся все, кроме последнего.
+        for (var i = 0; i < w.Parts.Count; i++)
+        {
+            w.Parts[i].NameField.Value = "Вещество новое " + (i + 1);
+        }
+
         var part = w.Parts.First(p => !p.MassField.IsReadOnly);
-        part.NameField.Value = "Вещество новое";
         part.MassField.Value = string.Empty;
         part.MassField.Value = Bad;
 
-        AssertFormatError(w.TryCommit(), part.MassField, "Масса", live);
+        AssertFormatError(w.TryCommit, part.MassField, "Масса", live);
     }
 
     // ================= Тест 17: «Было» =================
@@ -288,8 +326,9 @@ public sealed class NumericFormatTests : IDisposable
         // циклом в UiThread, откат шёл в чужом потоке и снимал пометку раньше проверки (26.09.2026).
         w.BeginSaveCommit();
         row.MassField.Value = Bad;
+        Assert.True(w.FinishSaveCommit());
 
-        AssertFormatError(w.TryCommit(), row.MassField, "Масса", live, prefix: "Объект «Песок»: ");
+        AssertFormatError(w.TryCommit, row.MassField, "Масса", live);
     }
 
     [Fact]
@@ -307,6 +346,6 @@ public sealed class NumericFormatTests : IDisposable
         var before = w.BeforeRows[0];
         before.MassField.Value = Bad;
 
-        AssertFormatError(w.TryCommit(), before.MassField, "Масса", live, prefix: "Объект «Смесь»: ");
+        AssertFormatError(w.TryCommit, before.MassField, "Масса", live);
     }
 }

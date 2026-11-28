@@ -4,6 +4,9 @@
              xmlns:views="clr-namespace:AL.Views"
              Loaded="OnViewLoaded">
     <UserControl.Resources>
+        <!-- Посредник модели окна: столбцам таблиц – показ О, Д, П (этап 6 «новых измерителей», 02.10.2026). -->
+        <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
+
         <!-- Значки Сч/Вщ/Пл: строка здесь — объект со свойствами, а не запись таблицы,
              поэтому шаблоны свои. Вид тот же, ради единообразия. -->
         <DataTemplate x:Key="SubComposite">
@@ -86,7 +89,7 @@
                 </Canvas>
             </Viewbox>
         </Button>
-        <DataGrid x:Name="PartsGrid" Grid.Row="1" ItemsSource="{Binding Parts}"
+        <DataGrid views:GridStatePersistence.Key="Разложить – выбор веществ: перечень" views:UnitColumns.Enabled="True" x:Name="PartsGrid" Grid.Row="1" ItemsSource="{Binding Parts}"
                   Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}"
                   SelectedItem="{Binding Current, Mode=TwoWay}"
                   SelectionMode="Extended"
@@ -112,16 +115,28 @@
                 <DataGridTemplateColumn Header="{views:Loc Пл}" HeaderStyle="{StaticResource TipPlanned}" CellTemplate="{StaticResource SubPlanned}"
                                         Width="Auto" MinWidth="26" />
                 <DataGridTextColumn Header="{views:Loc Вещество}" HeaderStyle="{StaticResource TipSubstance}" Binding="{Binding Name}" Width="*" MinWidth="160" />
+                <!-- Новый интерфейс величин (05.10.2026): число и единица; показывает views:UnitColumns. -->
+                <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding NumberText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                <DataGridTextColumn Header="{views:Loc Ед.}" Binding="{Binding UnitText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
                 <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Width="Auto" MinWidth="60"
                                     Binding="{Binding QuantityText}" />
                 <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Width="Auto" MinWidth="90"
                                     Binding="{Binding MassText}" />
+                <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource TipVolume}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding VolumeText}"
+                                    Visibility="{Binding Data.Shown.Volume, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource TipLength}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding LengthText}"
+                                    Visibility="{Binding Data.Shown.Length, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource TipArea}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding AreaText}"
+                                    Visibility="{Binding Data.Shown.Area, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
             </DataGrid.Columns>
         </DataGrid>
 
         <!-- Режим формы верхней таблицы — по образцу окон выбора из справочников:
              одна запись «на бок» (свойство/значение), только просмотр. -->
-        <DataGrid x:Name="PartsFormGrid" Grid.Row="1"
+        <DataGrid views:GridStatePersistence.Key="Разложить – выбор веществ: форма" x:Name="PartsFormGrid" Grid.Row="1"
                   Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}"
                   ItemsSource="{Binding CurrentFields}"
                   AutoGenerateColumns="False" IsReadOnly="True"
@@ -173,8 +188,8 @@
 
             <!-- Переключатель режима и навигация по ВЕРХНЕЙ таблице — СЛЕВА (единый шаблон). -->
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="0,0,16,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
                 <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первое}">
                     <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
@@ -203,7 +218,8 @@
             </StackPanel>
         </DockPanel>
 
-        <DataGrid x:Name="ChosenGrid" Grid.Row="3" ItemsSource="{Binding Chosen}" RowHeight="26" views:WholeRows.Count="5"
+        <DataGrid views:GridStatePersistence.Key="Разложить – выбор веществ: выбор" views:UnitColumns.Enabled="True" x:Name="ChosenGrid" Grid.Row="3" ItemsSource="{Binding Chosen}" RowHeight="26" views:WholeRows.Count="5"
+                  CanUserResizeColumns="False"
                   SelectedItem="{Binding CurrentChosen, Mode=TwoWay}"
                   SelectionMode="Extended"
                   SelectionChanged="OnChosenSelectionChanged"
@@ -229,10 +245,22 @@
                 <DataGridTemplateColumn Header="{views:Loc Пл}" HeaderStyle="{StaticResource TipPlanned}" CellTemplate="{StaticResource SubPlanned}"
                                         Width="Auto" MinWidth="26" />
                 <DataGridTextColumn Header="{views:Loc Вещество}" HeaderStyle="{StaticResource TipSubstance}" Binding="{Binding Name}" Width="*" MinWidth="160" />
+                <!-- Новый интерфейс величин (05.10.2026): число и единица; показывает views:UnitColumns. -->
+                <DataGridTextColumn Header="{views:Loc Число}" Binding="{Binding NumberText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
+                <DataGridTextColumn Header="{views:Loc Ед.}" Binding="{Binding UnitText}" Width="Auto" MinWidth="70" Visibility="Collapsed" />
                 <DataGridTextColumn Header="{views:Loc К}" HeaderStyle="{StaticResource TipQty}" Width="Auto" MinWidth="60"
                                     Binding="{Binding QuantityText}" />
                 <DataGridTextColumn Header="{views:Loc М}" HeaderStyle="{StaticResource TipMass}" Width="Auto" MinWidth="90"
                                     Binding="{Binding MassText}" />
+                <DataGridTextColumn Header="{views:Loc О}" HeaderStyle="{StaticResource TipVolume}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding VolumeText}"
+                                    Visibility="{Binding Data.Shown.Volume, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc Д}" HeaderStyle="{StaticResource TipLength}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding LengthText}"
+                                    Visibility="{Binding Data.Shown.Length, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
+                <DataGridTextColumn Header="{views:Loc П}" HeaderStyle="{StaticResource TipArea}" Width="Auto" MinWidth="70"
+                                    Binding="{Binding AreaText}"
+                                    Visibility="{Binding Data.Shown.Area, Source={StaticResource VmProxy}, Converter={StaticResource BoolToVis}}" />
             </DataGrid.Columns>
         </DataGrid>
 
@@ -242,10 +270,21 @@
         <Border x:Name="ChosenFlash" Grid.Row="3" IsHitTestVisible="False"
                 BorderBrush="#3FB950" BorderThickness="2" Opacity="0" />
 
-        <DockPanel Grid.Row="4" Margin="0,18,0,0">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+        <!-- Выбрано «Разрезать на части» – окно веществ притушено («Разделить» новой кнопки, 27.10.2026). -->
+        <Border Grid.Row="1" Grid.RowSpan="3" Background="{DynamicResource App.Background}" Opacity="0.65"
+                Visibility="{Binding Switch.IsDimmed, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}" />
+
+        <DockPanel Grid.Row="4" Margin="0,18,0,0" LastChildFill="False">
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     HorizontalAlignment="Left" Command="{Binding BackCommand}" />
-            <Button Content="{views:Loc Дальше}" MinWidth="120" Padding="16,7"
+            <!-- «РАЗДЕЛИТЬ» НОВОЙ КНОПКИ (27.10.2026): стрелка – список «Разобрать/Вынуть», «Разложить на вещества», «Разрезать на части». -->
+            <Button x:Name="DivideArrow" DockPanel.Dock="Right" Width="30" Margin="-1,0,0,0" Padding="0" Click="OnDivideList"
+                    ToolTip="{views:Loc Выбрать действие}"
+                    Visibility="{Binding HasSwitch, Converter={StaticResource BoolToVis}}">
+                <Path Data="M0,0 L10,0 L5,6 Z" Fill="Black" Width="10" Height="6" Stretch="Fill"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
+            <Button ToolTip="Ctrl+Enter" x:Name="DividePick" DockPanel.Dock="Right" Content="{Binding Switch.ButtonText, FallbackValue=Дальше, TargetNullValue=Дальше}" MinWidth="120" Padding="16,7"
                     HorizontalAlignment="Right" IsDefault="True"
                     Command="{Binding PickCommand}" />
         </DockPanel>

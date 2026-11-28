@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
 
 namespace AL.Data;
@@ -20,10 +18,12 @@ public sealed partial class AccessReferenceRepository
     /// </summary>
     private void MergePlannedOfBlock(OleDbConnection conn, OleDbTransaction tx, int blockId)
     {
-        var arrived = new List<(int Id, int Subj, int ObjRef, DateTime Term, int Qty, double Mass, decimal Sum)>();
+        // Величины — по всем измерителям (этап 3 «новых измерителей», 27.09.2026): тройка не
+        // перечисляется ни в запросе, ни в чтении.
+        var arrived = new List<(int Id, int Subj, int ObjRef, DateTime Term, Amounts A)>();
         using (var cmd = new OleDbCommand(
             "SELECT DISTINCT ob.[ID], ob.[Субъект], ob.[Объект], ob.[Дата создания], " +
-            "ob.[Количество], ob.[Масса], ob.[Сумма] " +
+            $"{Measures.ColumnsSql("ob")} " +
             "FROM (([Группы] g INNER JOIN [Фаза] ph ON g.[Фаза] = ph.[ID]) " +
             "INNER JOIN [Операции] o ON ph.[Операция] = o.[ID]) " +
             "INNER JOIN [Объекты] ob ON g.[Объект] = ob.[ID] " +
@@ -44,17 +44,16 @@ public sealed partial class AccessReferenceRepository
                     r["Субъект"] is null or DBNull ? 0 : Convert.ToInt32(r["Субъект"]),
                     r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]),
                     Convert.ToDateTime(r["Дата создания"]),
-                    r["Количество"] is null or DBNull ? 0 : Convert.ToInt32(r["Количество"]),
-                    r["Масса"] is null or DBNull ? 0d : Convert.ToDouble(r["Масса"]),
-                    r["Сумма"] is null or DBNull ? 0m : Convert.ToDecimal(r["Сумма"])));
+                    Amounts.Read(r)));
             }
         }
 
         // По порядку записи; уже соединённые предыдущим шагом MergeIdentical пропускает сам.
+        // Величины — по всем измерителям (этап 6 «новых измерителей», 02.10.2026); пусто — ноль, как и прежде.
         foreach (var a in arrived)
         {
             MergeIdentical(conn, tx, a.Subj, blockId, a.Term, a.Id, a.ObjRef, a.Term,
-                a.Qty, a.Mass, a.Sum, isFuture: true);
+                a.A.NullsToZero(), isFuture: true);
         }
     }
 

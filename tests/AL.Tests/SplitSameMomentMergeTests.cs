@@ -1,10 +1,5 @@
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
-using AL.ViewModels;
 using Xunit;
 using Xunit.Abstractions;
 

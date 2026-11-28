@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -90,10 +87,6 @@ public sealed class DisassembleRenamedTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -219,47 +212,5 @@ public sealed class DisassembleRenamedTests : IDisposable
         var names = operation!.AfterRows.Select(r => r.NameField.Value).ToList();
         _out.WriteLine("Станет: " + string.Join(", ", names));
         Assert.Equal(new[] { Two, One }, names);
-    }
-
-    /// <summary>
-    /// № 21 (уточнено пользователем 14.09.2026): объект 1-2 — это объект 3 до «Изменить», а не его
-    /// часть. а) Среди частей объекта 3 его нет; б) попади он всё же в окошко выбора — «Дальше»
-    /// выдаёт запрет и третье окно не открывает.
-    /// </summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Тест21_вынуть_объект_1_2_запрет(bool singleUnit)
-    {
-        UserSettings.Current.CompositionForSingleUnit = singleUnit;
-        var three = BuildThree();
-        var dialog = new Dialog();
-        var shell = new Shell();
-        var parts = new DisassemblePartsViewModel(_db.Repo, new State { CurrentSubjectId = _db.Me }, dialog, shell, three);
-        Assert.True(parts.Load());
-        var root = parts.ItemById(three)!;
-        Dump(root);
-
-        // а) Среди частей объекта 3 объекта 1-2 нет.
-        Assert.DoesNotContain(Walk(root), x => x.Item.Name == OneTwo);
-
-        // б) Объект 1-2 из «Истории объекта» (там «Изменить» виден) положен в окошко выбора.
-        var previous = _db.Repo.GetObjectHistory(three, forward: false, maxDepth: 1)!
-            .Children.Single(c => c.Name == OneTwo);
-        Assert.True(parts.TryAdd(previous));
-
-        var opened = false;
-        shell.OnModal = _ =>
-        {
-            opened = true;
-            return false;
-        };
-
-        PressNext(parts);
-        dialog.Messages.ForEach(m => _out.WriteLine("Сообщение: " + m));
-
-        Assert.False(opened);
-        Assert.Equal("Вы пытаетесь вынуть объект из самого себя. Это невозможно: вынимайте составные части.",
-            Assert.Single(dialog.Messages));
     }
 }

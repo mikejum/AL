@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -21,7 +19,15 @@ namespace AL.Views;
 /// </summary>
 public partial class MergeOperationView : UserControl
 {
-    public MergeOperationView() => InitializeComponent();
+    private MergeOperationViewModel? _focusVm;
+    private readonly FormFieldFocus _beforeFormFocus;
+
+    public MergeOperationView()
+    {
+        InitializeComponent();
+        _beforeFormFocus = new FormFieldFocus(BeforeFormGrid);
+        Unloaded += OnMergeUnloaded;
+    }
 
     /// <summary>
     /// При каждом создании/показе окна: если активна вкладка «Было» и запомнена правившаяся
@@ -36,6 +42,16 @@ public partial class MergeOperationView : UserControl
         }
 
         BuildBeforePropertyColumns(vm);
+        if (!ReferenceEquals(_focusVm, vm))
+        {
+            if (_focusVm is not null)
+            {
+                _focusVm.BeforeCurrentChanging -= OnBeforeCurrentChanging;
+            }
+
+            _focusVm = vm;
+            _focusVm.BeforeCurrentChanging += OnBeforeCurrentChanging;
+        }
 
         Dispatcher.BeginInvoke(new Action(() =>
         {
@@ -62,6 +78,48 @@ public partial class MergeOperationView : UserControl
                 FocusStaloFirst();
             }
         }), DispatcherPriority.Background);
+    }
+
+    private void OnMergeUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (_focusVm is not null)
+        {
+            _focusVm.BeforeCurrentChanging -= OnBeforeCurrentChanging;
+            _focusVm = null;
+        }
+    }
+
+    /// <summary>
+    /// При перелистывании «Было» запоминаем активное поле и переносим курсор в него же у
+    /// следующего объекта (как MoveTo в окне «Добавить»).
+    /// </summary>
+    private void OnBeforeCurrentChanging()
+    {
+        if (_focusVm is not { BeforeIsFormMode: true } vm || BeforeFormGrid.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var focus = _beforeFormFocus.Capture();
+        BeforeFormGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        Dispatcher.BeginInvoke(new Action(() => RestoreBeforeNavigationFocus(vm, focus)), DispatcherPriority.ApplicationIdle);
+    }
+
+    private void RestoreBeforeNavigationFocus(MergeOperationViewModel vm, FormFieldFocusKey? focus)
+    {
+        if (!vm.BeforeIsFormMode || BeforeFormGrid.Visibility != Visibility.Visible
+            || vm.BeforeCurrent is not { } current || BeforeFormGrid.Items.Count == 0)
+        {
+            return;
+        }
+
+        var target = FormFieldFocusKey.Resolve(focus, current.FormFields);
+        if (target is null)
+        {
+            return;
+        }
+
+        FormGridEditorFocus.Focus(BeforeFormGrid, target);
     }
 
     /// <summary>
@@ -100,7 +158,7 @@ public partial class MergeOperationView : UserControl
             {
                 BeforeGrid.Columns.Insert(at + i, new DataGridTextColumn
                 {
-                    Header = catalog[i],
+                    Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(catalog[i])),
                     Binding = new Binding($"[{catalog[i]}]"),
                     IsReadOnly = true,
                     Width = DataGridLength.Auto,
@@ -210,13 +268,9 @@ public partial class MergeOperationView : UserControl
         // Отсутствующую у объекта свойство (пустое поле) редактировать нельзя.
         if (e.Row?.Item is MergePartRowViewModel row)
         {
-            var f = Lang.Ru(e.Column?.Header as string) switch
-            {
-                "Количество" => row.QtyField,
-                "Масса" => row.MassField,
-                "Номинал" => row.SumField,
-                _ => null
-            };
+            // Поле — по перечню измерителей (этап 3, 27.09.2026): и К, М, Н, и О, Д, П.
+            // «Число» нового интерфейса величин (05.10.2026) – посредник поля измерителя (row.FieldForColumn).
+            var f = row.FieldForColumn(Lang.Ru(e.Column?.Header as string) ?? e.Column?.Header as string);
             if (f is { IsReadOnly: true })
             {
                 e.Cancel = true;
@@ -271,7 +325,12 @@ public partial class MergeOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -279,6 +338,7 @@ public partial class MergeOperationView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
         }
         else
@@ -336,6 +396,40 @@ public partial class MergeOperationView : UserControl
                 e.Handled = EditFlow.FocusLastValue(this);
                 break;
         }
+    }
+
+    /// <summary>Список кнопки «Соединить» (27.10.2026): «Собрать в целое» / «Сплавить/Смешать» – смена операции, не выполнение.</summary>
+    private void OnModeList(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MergeOperationViewModel vm)
+        {
+            return;
+        }
+
+        EditFlow.CommitAllEdits(this);
+        var menu = new ContextMenu
+        {
+            Style = Application.Current?.TryFindResource("PlainContextMenu") as Style,
+            PlacementTarget = OkButton,
+            Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            MinWidth = OkButton.ActualWidth + ModeArrow.ActualWidth
+        };
+        var itemStyle = Application.Current?.TryFindResource("PlainMenuItem") as Style;
+        foreach (var (mix, text) in MergeOperationViewModel.ModeChoices)
+        {
+            var item = new MenuItem
+            {
+                Header = Lang.T(text),
+                Style = itemStyle,
+                FontWeight = mix == vm.IsMix ? FontWeights.Bold : FontWeights.Normal
+            };
+            var m = mix;
+            // Отложенно: меню сперва закрывается, а смена операции перестраивает окно.
+            item.Click += (_, _) => Dispatcher.BeginInvoke(new Action(() => vm.SwitchMode(m)), DispatcherPriority.Normal);
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
     }
 
     private void OnCancel(object sender, RoutedEventArgs e)

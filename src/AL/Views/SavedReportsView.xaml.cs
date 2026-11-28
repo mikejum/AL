@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -12,6 +10,7 @@ public partial class SavedReportsView : UserControl
     public SavedReportsView()
     {
         InitializeComponent();
+        RowReorder.Attach<AL.Services.SavedReport>(Grid, (dragged, target) => Vm?.MoveOnto(dragged, target));   // порядок перетаскиванием (23.10.2026)
     }
 
     private SavedReportsViewModel? Vm => DataContext as SavedReportsViewModel;
@@ -42,6 +41,62 @@ public partial class SavedReportsView : UserControl
             vm.ShowCommand.Execute(report);
             e.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// «НАСТРОИТЬ» (решение пользователя, 12.10.2026): во второе окно, привязанное к выделенному отчёту; Ctrl+щелчок – без
+    /// привязки. Ctrl+Enter (общая клавиша кнопки действия) – обычное нажатие: Ctrl там зажат ради клавиши.
+    /// </summary>
+    private void OnConfigure(object sender, RoutedEventArgs e)
+    {
+        var ctrl = !MainWindow.FromActionKey && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+        Vm?.Configure(unbound: ctrl);
+    }
+
+    /// <summary>
+    /// «ДОБАВИТЬ» (решение пользователя, 12.10.2026): окно названия (как у переименования), затем – настройка нового отчёта.
+    /// Переход – после закрытия окна названия: переход закрывает встроенные окна сам, а окно названия закрывается после записи.
+    /// </summary>
+    private void OnAdd(object sender, RoutedEventArgs e) => OpenAdd(copy: false);
+
+    private void OnCopy(object sender, RoutedEventArgs e) => OpenAdd(copy: true);
+
+    private void OpenAdd(bool copy)
+    {
+        if (Vm is not { } vm)
+        {
+            return;
+        }
+
+        string? accepted = null;
+        var source = copy ? vm.Selected : null;
+        if (copy && source is null) return;
+
+        var panel = new TabbedAddPanel(
+            vm.Shell,
+            vm.Dialogs,
+            "Добавить отчёт",
+            new List<ObjectTab> { new(new List<FieldEntry> { new() { Name = "Название", Value = string.Empty } }, null, "Отчёт") },
+            () => new List<FieldEntry> { new() { Name = "Название", Value = string.Empty } },
+            "Название",
+            operationFields: null,
+            commit: (data, _) =>
+            {
+                accepted = vm.CheckNewName(data.Count > 0 ? data[0].Fields.FirstOrDefault()?.Value : null);
+                if (accepted is null)
+                {
+                    return false;
+                }
+
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background,
+                    new System.Action(() => { if (source is null) vm.StartNew(accepted); else vm.StartCopy(source, accepted); }));
+                return true;
+            },
+            singleRecord: true,
+            okText: "Сохранить",   // решение пользователя, 12.10.2026
+            helpTopic: vm.HelpTopic);
+
+        vm.Shell.ShowModal(panel);
     }
 
     /// <summary>Переименование — через тот же механизм правки записи, что и в справочниках

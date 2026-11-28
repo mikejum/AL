@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
+﻿using AL.Data;
 using Xunit;
 
 namespace AL.Tests;

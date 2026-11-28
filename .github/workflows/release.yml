@@ -1,0 +1,36 @@
+name: Build Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install Access Runtime on the disposable runner
+        run: ./release/Install-AccessRuntime.ps1
+      - name: Build and verify release archive
+        run: |
+          & './release/Собрать готовую версию.ps1' -Out "$env:RUNNER_TEMP/AL-release-output"
+      - name: Upload verified archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: AL-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/AL-release-output/*.zip
+          if-no-files-found: error
+          retention-days: 14

@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -20,6 +17,11 @@ namespace AL.Tests;
 ///
 /// Каждый случай проверяется двумя путями, которыми пользователь открывает отчёт: из настройки
 /// («Показать») и двойным щелчком по сохранённому отчёту.
+///
+/// 13.10.2026: коэффициенты с количеством – у пар, отчёт количество не переводит (решение пользователя).
+/// Тесты 3, 4 (штучный) теперь проверяют, что масса штучного не появляется и при паре «К↔М»; тесты 5, 6
+/// (весовой) проверяют прежнее правило «прежний/новый коэффициент» на коэффициенте названия «М↔О»
+/// (объём весового), а количество весового не переводится.
 /// </summary>
 // Меняет параметры системы (AutoPrice) — не параллельно с другими такими классами.
 [Collection("Настройки программы")]
@@ -110,10 +112,6 @@ public sealed class BalanceReportFactorTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -145,17 +143,18 @@ public sealed class BalanceReportFactorTests : IDisposable
     /// Два коэффициента в архиве: прежний на <see cref="OldMoment"/>, новый на
     /// <see cref="NewMoment"/>; в справочнике действует новый.
     /// </summary>
-    private void TwoFactors(int objectId, string name, bool toMass, double old, double @new)
+    private void TwoFactors(int objectId, string name, double old, double @new)
     {
-        Assert.True(_db.Repo.SetObjectFactor(objectId, toMass, @new));   // справочник + строка «сейчас»
+        // Коэффициент названия «М↔О» (с 13.10.2026 «К↔М» у названия нет – он у пары).
+        Assert.True(_db.Repo.SetObjectFactor(objectId, Factors.MassVolume, @new));   // справочник + строка «сейчас»
         ClearArchive(name);                                              // ровно две строки, как в задаче
-        _db.Repo.ArchivePrice(name, null, toMass ? old : null, toMass ? null : old, OldMoment);
-        _db.Repo.ArchivePrice(name, null, toMass ? @new : null, toMass ? null : @new, NewMoment);
+        _db.Repo.ArchivePrice(name, null, FactorValues.Empty.With(Factors.MassVolume, old), OldMoment);
+        _db.Repo.ArchivePrice(name, null, FactorValues.Empty.With(Factors.MassVolume, @new), NewMoment);
     }
 
     private void ClearArchive(string name)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand("DELETE FROM [Архив цен] WHERE [Название] = ?", conn);
         cmd.Parameters.Add("?", OleDbType.VarWChar).Value = name;
@@ -185,7 +184,7 @@ public sealed class BalanceReportFactorTests : IDisposable
                     UseOpening: false, UseTurnover: false, UseClosing: true,
                     TurnoverNet: true, ShowIncome: true, ShowExpense: true,
                     new[] { ByName },
-                    UseFactors: true, FactorAtPeriodEnd: !modern, FilterPlanned: null));
+                    UseFactors: true, FactorAtPeriodEnd: !modern, FilterPlanned: null, UseVolume: true));
         }
 
         // Показ сохранённого отчёта ставит песочные часы (UiBusy) — это требует потока разметки.
@@ -227,16 +226,19 @@ public sealed class BalanceReportFactorTests : IDisposable
             DateTo = PeriodEnd.ToString(CultureInfo.CurrentCulture),
             UseQuantity = true,
             UseMass = true,
+            UseVolume = true,
             UseClosing = true,
+            UseFactors = true,
+            FactorAtPeriodEnd = !modern,
             FilterPlanned = null,
             SubjectAuto = false,
             Hierarchy = new List<SavedChar> { new() { Category = "Объект", Name = "Название" } }
         };
 
-        // Коэффициенты – параметр системы (перенесены из настройки отчёта, 19.09.2026).
+        // Сохранённый отчёт использует свои настройки, даже если прежние общие противоположны.
         var (useFactors, atEnd) = (UserSettings.Current.UseFactors, UserSettings.Current.FactorAtPeriodEnd);
-        UserSettings.Current.UseFactors = true;
-        UserSettings.Current.FactorAtPeriodEnd = !modern;
+        UserSettings.Current.UseFactors = false;
+        UserSettings.Current.FactorAtPeriodEnd = modern;
         try
         {
             saved.ShowCommand.Execute(report);
@@ -253,6 +255,13 @@ public sealed class BalanceReportFactorTests : IDisposable
     /// <summary>Остаток количества и массы в строке названия; пустая ячейка — null.</summary>
     private (double? Qty, double? Mass) Closing(BalanceReportViewModel report, string name)
     {
+        var (qty, mass, _) = ClosingAll(report, name);
+        return (qty, mass);
+    }
+
+    /// <summary>Остаток количества, массы и объёма в строке названия; пустая ячейка (и «0») — null.</summary>
+    private (double? Qty, double? Mass, double? Volume) ClosingAll(BalanceReportViewModel report, string name)
+    {
         var row = report.Rows.FirstOrDefault(r => r.Label == name);
         Assert.True(row is not null, $"в отчёте нет строки «{name}»");
 
@@ -260,123 +269,158 @@ public sealed class BalanceReportFactorTests : IDisposable
         {
             var text = row!.Cells.TryGetValue(key, out var v) ? v.Trim() : string.Empty;
             _out.WriteLine($"{name}: {key} = «{text}»");
-            return text.Length == 0
+            return text.Length == 0 || text == "×" || text == "?"
                 ? null
                 : double.Parse(text.Replace(" ", string.Empty).Replace(" ", string.Empty),
                     CultureInfo.CurrentCulture);
         }
 
-        return (Cell("close_qty"), Cell("close_mass"));
+        static double? NonZero(double? v) => v is 0d ? null : v;
+        return (NonZero(Cell("close_qty")), NonZero(Cell("close_mass")), NonZero(Cell("close_vol")));
     }
 
-    /// <summary>Пометить название деньгами: «Валюта» во втором уровне справочника объектов.</summary>
+    /// <summary>Пометить название деньгами: «Валюта» справочника объектов.</summary>
     private void MarkMoney(string name, string currency)
     {
         CatalogRef(name);
 
-        // Второй уровень «Названия» с «Валютой» заводит очистка базы, но молча: под нагрузкой
-        // параллельных тестов провайдер ей иногда отказывал. Заводим ещё раз (вызов безопасен
-        // многократно) и берём имя таблицы из реестра допсправочников.
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            using var probe = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
-            probe.Open();
-            using var find = new OleDbCommand(
-                "SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = ? AND [Поле] = ?", probe);
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Справочник объектов";
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Название";
-            table = find.ExecuteScalar() is string t ? t : string.Empty;
-        }
-
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
-        conn.Open();
-        using var cmd = new OleDbCommand($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", conn);
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = name;
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = currency;
-        cmd.ExecuteNonQuery();
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, currency);
     }
 
-    // ================= Тесты 3, 4: штучный, «К→М» =================
+    // ================= Тесты 3, 4: штучный – масса не переводится =================
 
+    /// <summary>
+    /// 13.10.2026: коэффициенты с количеством – у пар, отчёт количество не переводит. Прежде масса болтов
+    /// бралась по «К↔М» названия (7 × 0,45 либо 7 × 0,35); теперь у названия «К↔М» нет, а пара «Болт → Лом»
+    /// – не свойство болта: массы в отчёте нет ни при современных, ни при исторических коэффициентах.
+    /// </summary>
     [Theory]
     [InlineData(Path.Настройка)]
     [InlineData(Path.Сохранённый)]
-    public void Тест3_Штучный_современные_да_новый_КМ(Path path)
+    public void Тест3_Штучный_современные_да_масса_не_переводится(Path path)
     {
-        var bolts = Add("Болт", qty: 7);
-        TwoFactors(bolts, "Болт", toMass: true, old: 0.35d, @new: 0.45d);
+        Add("Болт", qty: 7);
+        Add("Лом", mass: 1d);
+        Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, "Болт", "Лом", 0.45d));
 
         var (qty, mass) = Closing(Report(path, modern: true), "Болт");
 
         Assert.Equal(7d, qty);
-        Assert.NotNull(mass);
-        Assert.Equal(3.15d, mass!.Value, 4);    // 7 × 0,45
+        Assert.Null(mass);
     }
 
     [Theory]
     [InlineData(Path.Настройка)]
     [InlineData(Path.Сохранённый)]
-    public void Тест4_Штучный_современные_нет_прежний_КМ(Path path)
+    public void Тест4_Штучный_современные_нет_масса_не_переводится(Path path)
     {
-        var bolts = Add("Болт", qty: 7);
-        TwoFactors(bolts, "Болт", toMass: true, old: 0.35d, @new: 0.45d);
+        Add("Болт", qty: 7);
+        Add("Лом", mass: 1d);
+        Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, "Болт", "Лом", 0.35d));
 
         var (qty, mass) = Closing(Report(path, modern: false), "Болт");
 
         Assert.Equal(7d, qty);
-        Assert.NotNull(mass);
-        Assert.Equal(2.45d, mass!.Value, 4);    // 7 × 0,35
+        Assert.Null(mass);
     }
 
-    // ================= Тесты 5, 6: весовой, «М→К» =================
+    // ================= Тесты 5, 6: весовой, «М↔О» (объём на единицу массы) =================
 
     [Theory]
     [InlineData(Path.Настройка)]
     [InlineData(Path.Сохранённый)]
-    public void Тест5_Весовой_современные_да_новый_МК(Path path)
+    public void Тест5_Весовой_современные_да_новый_МО(Path path)
     {
         var sand = Add("Песок", mass: 12.5d);
-        TwoFactors(sand, "Песок", toMass: false, old: 2d, @new: 3.2d);
+        TwoFactors(sand, "Песок", old: 2d, @new: 3.2d);
 
-        var (qty, mass) = Closing(Report(path, modern: true), "Песок");
+        var (qty, mass, volume) = ClosingAll(Report(path, modern: true), "Песок");
 
         Assert.Equal(12.5d, mass);
-        Assert.Equal(40d, qty);                 // 12,5 × 3,2
+        Assert.NotNull(volume);
+        Assert.Equal(40d, volume!.Value, 4);    // 12,5 × 3,2
+        Assert.Null(qty);                       // количество весового не переводится (13.10.2026)
     }
 
     [Theory]
     [InlineData(Path.Настройка)]
     [InlineData(Path.Сохранённый)]
-    public void Тест6_Весовой_современные_нет_прежний_МК(Path path)
+    public void Тест6_Весовой_современные_нет_прежний_МО(Path path)
     {
         var sand = Add("Песок", mass: 12.5d);
-        TwoFactors(sand, "Песок", toMass: false, old: 2d, @new: 3.2d);
+        TwoFactors(sand, "Песок", old: 2d, @new: 3.2d);
 
-        var (qty, mass) = Closing(Report(path, modern: false), "Песок");
+        var (qty, mass, volume) = ClosingAll(Report(path, modern: false), "Песок");
 
         Assert.Equal(12.5d, mass);
-        Assert.Equal(25d, qty);                 // 12,5 × 2
+        Assert.NotNull(volume);
+        Assert.Equal(25d, volume!.Value, 4);    // 12,5 × 2
+        Assert.Null(qty);
+    }
+
+    [Fact]
+    public void Трассировка_коэффициенты_на_момент_узла_и_текущий_с_сохранением_записанных_величин()
+    {
+        var catalog = _db.Repo.InsertReturningId("Справочник объектов", new Dictionary<string, object?> { ["Название"] = "Коэффициенты трассировки" });
+        Assert.True(_db.Repo.SetNameFactor("Коэффициенты трассировки", Factors.MassVolume, 3.2d));
+        ClearArchive("Коэффициенты трассировки");
+        _db.Repo.ArchivePrice("Коэффициенты трассировки", null, FactorValues.Empty.With(Factors.MassVolume, 2d), OldMoment);
+        _db.Repo.ArchivePrice("Коэффициенты трассировки", null, FactorValues.Empty.With(Factors.MassVolume, 3.2d), NewMoment);
+        var values = Amounts.Single(Measures.Mass, 10m);
+        var result = _db.Repo.AmountsAtMoments(new (int, Amounts?, DateTime)[]
+        {
+            (catalog, values, PeriodEnd),
+            (catalog, values, AppClock.Now),
+            (catalog, values.With(Measures.Volume, 42m), AppClock.Now),
+            (catalog, null, AppClock.Now),
+            (catalog, Amounts.Single(Measures.Sum, 100m), AppClock.Now)
+        });
+        Assert.Equal(20m, result[0]!.Value[Measures.Volume]);
+        Assert.Equal(32m, result[1]!.Value[Measures.Volume]);
+        Assert.Equal(10m, result[1]!.Value[Measures.Mass]);
+        Assert.Equal(42m, result[2]!.Value[Measures.Volume]);
+        Assert.Null(result[3]);
+        Assert.Null(result[4]!.Value[Measures.Mass]);
+    }
+
+    /// <summary>
+    /// ТЕСТ 276: ИСТОРИЧЕСКОГО КОЭФФИЦИЕНТА НЕТ – ЕГО НЕТ (решение пользователя, 15.10.2026; 01.10–15.10.2026 брался самый ранний):
+    /// оба коэффициента записаны позже конца периода – переводить нечем, объём пуст.
+    /// 13.10.2026: на коэффициенте названия «М↔О» (у названия «К↔М» больше нет).
+    /// </summary>
+    [Fact]
+    public void Исторического_коэффициента_нет_переводить_нечем()
+    {
+        var sand = Add("Песок", mass: 7d);
+        Assert.True(_db.Repo.SetObjectFactor(sand, Factors.MassVolume, 0.45d));
+        ClearArchive("Песок");
+        _db.Repo.ArchivePrice("Песок", null, FactorValues.Empty.With(Factors.MassVolume, 0.35d), NewMoment);
+        _db.Repo.ArchivePrice("Песок", null, FactorValues.Empty.With(Factors.MassVolume, 0.45d), NewMoment.AddMonths(1));
+
+        var (_, mass, volume) = ClosingAll(Report(Path.Настройка, modern: false), "Песок");
+
+        Assert.Equal(7d, mass);
+        Assert.Null(volume);   // на конец периода коэффициента ещё не было
     }
 
     // ================= Показ коэффициента: два знака =================
 
     /// <summary>
     /// КОЭФФИЦИЕНТ В ОТЧЁТЕ — ДВА ЗНАКА, округлённо (решение пользователя, 13.09.2026): и
-    /// приклеенным столбцом «Название | К→М», и самостоятельным уровнем. В базе — как было.
+    /// приклеенным столбцом «Название | М↔О», и самостоятельным уровнем. В базе — как было.
+    /// 13.10.2026: на «М↔О» – «К↔М» у названия больше нет.
     /// </summary>
     [Fact]
     public void Коэффициент_на_экране_с_двумя_знаками_в_базе_как_есть()
     {
-        const double tail = 0.6499999999999999;   // так выходит вычисленный вес штуки
-        var bolts = Add("Болт", qty: 2);
-        Assert.True(_db.Repo.SetObjectFactor(bolts, toMass: true, tail));
+        const double tail = 0.6499999999999999;   // так выходит вычисленный коэффициент
+        var sand = Add("Песок", mass: 2d);
+        Assert.True(_db.Repo.SetObjectFactor(sand, Factors.MassVolume, tail));
 
         // ОЖИДАЕМОЕ — ОТ ЗНАЧЕНИЯ В БАЗЕ (просьба пользователя): округление этого значения до
         // двух знаков, а не заранее вписанное число.
-        var stored = _db.Repo.FactorsOfObject(bolts)!.Value.ToMass!.Value;
+        var stored = _db.Repo.FactorsOfObject(sand)!.Value[Factors.MassVolume]!.Value;
         var shown = Math.Round(stored, 2, MidpointRounding.AwayFromZero).ToString("0.00", CultureInfo.CurrentCulture);
 
         BalanceReportViewModel Build(CharacteristicKey level) => new(_db.Repo, _shell, _dialog,
@@ -385,32 +429,33 @@ public sealed class BalanceReportFactorTests : IDisposable
                 UseOpening: false, UseTurnover: false, UseClosing: true,
                 TurnoverNet: true, ShowIncome: true, ShowExpense: true,
                 new[] { level },
-                UseFactors: true, FactorAtPeriodEnd: false, FilterPlanned: null));
+                UseFactors: true, FactorAtPeriodEnd: false, FilterPlanned: null, UseVolume: true));
 
         // Приклеенным столбцом, как на экране пользователя.
         var attached = Build(ByName with
         {
-            Attached = new[] { new CharacteristicKey("Объект", "К→М"), new CharacteristicKey("Объект", "М→К") }
+            Attached = new[] { new CharacteristicKey("Объект", "М↔О"), new CharacteristicKey("Объект", "М↔Д") }
         });
-        var row = attached.Rows.Single(r => r.Label == "Болт");
+        var row = attached.Rows.Single(r => r.Label == "Песок");
         _out.WriteLine(string.Join("; ", row.Cells.Select(c => $"{c.Key}={c.Value}")));
         Assert.Equal(shown, row.Cells["att0_0"]);
 
         // Самостоятельным уровнем — подпись строки.
-        var level = Build(new CharacteristicKey("Объект", "К→М"));
+        var level = Build(new CharacteristicKey("Объект", "М↔О"));
         Assert.Contains(level.Rows, r => r.Label == shown);
 
-        // В базе значение прежнее, и масса считается по нему (с точностью хранения массы).
+        // В базе значение прежнее, и объём считается по нему (с точностью хранения).
         Assert.Equal(tail, stored);
-        Assert.Equal(2 * stored, Closing(attached, "Болт").Mass!.Value, 4);
+        Assert.Equal(2 * stored, ClosingAll(attached, "Песок").Volume!.Value, 4);
     }
 
     // ================= Автоцена покупки не стирает коэффициент =================
 
     /// <summary>
-    /// Покупка за деньги пишет цену в «Архив цен». Строка архива хранит ВСЕ ТРИ значения (цену и
-    /// оба коэффициента), а отчёт берёт последнюю строку целиком — и строка автоцены без
-    /// коэффициентов прежде стирала их: после покупки болтов их масса в отчёте пропадала.
+    /// Покупка за деньги пишет цену в «Архив цен». Строка архива хранит цену и все коэффициенты
+    /// названия, а отчёт берёт последнюю строку целиком — и строка автоцены без коэффициентов
+    /// прежде стирала их: после покупки болтов их масса в отчёте пропадала. 13.10.2026: на весовом
+    /// с «М↔О» (коэффициенты с количеством – у пар, отчёт количество не переводит).
     /// </summary>
     [Fact]
     public void Покупка_с_автоценой_не_стирает_коэффициент()
@@ -419,33 +464,33 @@ public sealed class BalanceReportFactorTests : IDisposable
         UserSettings.Current.AutoPrice = true;
         try
         {
-            var bolts = Add("Болт", qty: 7);
-            TwoFactors(bolts, "Болт", toMass: true, old: 0.35d, @new: 0.45d);
+            var sand = Add("Песок", mass: 7d);
+            TwoFactors(sand, "Песок", old: 2d, @new: 3.2d);
 
             MarkMoney("Рубль", "RUB");
             var rubles = Add("Рубль", sum: 100m);
             var seller = _db.AddSubject("Пётр");
 
-            // Покупка ПОСЛЕ нового коэффициента: 5 болтов за 100 рублей (цена 20).
+            // Покупка ПОСЛЕ нового коэффициента: 5 кг песка за 100 рублей (цена 20).
             var reg = NewMoment.AddDays(1);
             _db.Repo.ExchangeWithoutSync(_db.Me, seller,
                 new[] { new MergePartInput(rubles, true, null, null, null) },
                 new ExchangeSideInput(reg, reg, null, NoValues, NoValues, NoValues),
-                new[] { new PlannedExchangeItem("Болт", 0, 5) },
+                new[] { new PlannedExchangeItem("Песок", Measures.Mass.Code, 5) },
                 new ExchangeSideInput(reg, reg, null, NoValues, NoValues, NoValues),
                 mainCurrency: "RUB");
 
-            var (qty, mass) = Closing(new BalanceReportViewModel(_db.Repo, _shell, _dialog,
+            var (_, mass, volume) = ClosingAll(new BalanceReportViewModel(_db.Repo, _shell, _dialog,
                 new BalanceReportParams(new List<int>(), null, AppClock.Now,
                     UseQty: true, UseMass: true, UseSum: false,
                     UseOpening: false, UseTurnover: false, UseClosing: true,
                     TurnoverNet: true, ShowIncome: true, ShowExpense: true,
                     new[] { ByName },
-                    UseFactors: true, FactorAtPeriodEnd: false, FilterPlanned: null)), "Болт");
+                    UseFactors: true, FactorAtPeriodEnd: false, FilterPlanned: null, UseVolume: true)), "Песок");
 
-            Assert.Equal(12d, qty);
-            Assert.NotNull(mass);
-            Assert.Equal(5.4d, mass!.Value, 4);  // 12 × 0,45
+            Assert.Equal(12d, mass);
+            Assert.NotNull(volume);
+            Assert.Equal(38.4d, volume!.Value, 4);  // 12 × 3,2
         }
         finally
         {

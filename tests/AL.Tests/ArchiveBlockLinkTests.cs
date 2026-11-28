@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -76,7 +72,7 @@ public sealed class ArchiveBlockLinkTests : IDisposable
 
     private OleDbConnection Open()
     {
-        var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         return conn;
     }
@@ -115,18 +111,9 @@ public sealed class ArchiveBlockLinkTests : IDisposable
     private void MarkMoney(string name)
     {
         CatalogRef(name);
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            using var probe = Open();
-            using var find = new OleDbCommand(
-                "SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = 'Справочник объектов' AND [Поле] = 'Название'", probe);
-            table = find.ExecuteScalar() is string t ? t : string.Empty;
-        }
 
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        Run($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", name, Currency);
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, Currency);
     }
 
     private int LastBlock()
@@ -171,13 +158,14 @@ public sealed class ArchiveBlockLinkTests : IDisposable
     [Fact]
     public void Добавить_стирает_лишний_коэффициент_со_ссылкой()
     {
-        // Название заведено заранее, с обоими коэффициентами — строки пользователя, без ссылки.
+        // Название заведено заранее, с двумя коэффициентами — строки пользователя, без ссылки.
         CatalogRef("Болт");
-        Assert.True(_db.Repo.SetNameFactor("Болт", toMass: true, 0.4d));
-        Assert.True(_db.Repo.SetNameFactor("Болт", toMass: false, 2.5d));
+        // (13.10.2026: коэффициенты с количеством – у пар; у названия остались М↔П, М↔О, М↔Д.)
+        Assert.True(_db.Repo.SetNameFactor("Болт", Factors.MassArea, 0.4d));
+        Assert.True(_db.Repo.SetNameFactor("Болт", Factors.MassVolume, 2.5d));
         Assert.All(Archive("Болт"), a => Assert.Null(a.Block));
 
-        Add(_db.Me, "Болт", qty: 5);   // первый объект: штучный — «М→К» бессмыслен
+        Add(_db.Me, "Болт", qty: 5);   // первый объект: штучный — «М↔П» и «М↔О» бессмысленны (пары без количества)
 
         var last = Archive("Болт").Last();
         Assert.Equal(LastBlock(), last.Block);
@@ -227,16 +215,20 @@ public sealed class ArchiveBlockLinkTests : IDisposable
         var given = new[] { new MergePartInput(rubles, true, null, null, null) };
         var taken = new[] { new MergePartInput(bolts, true, null, null, null) };
 
-        if (planned)
+        // ОБМЕН СО СВОИМ ЗАПРЕЩЁН (решение пользователя, 12.10.2026): запись отклонена, цены не пишется. Ссылку цены на блок при
+        // обмене проверяют варианты с чужим.
+        var ex = Assert.ThrowsAny<Exception>(() =>
         {
-            _db.Repo.ExchangePlanned(_db.Me, own, given, taken, side, side, 12, Currency);
-        }
-        else
-        {
-            _db.Repo.ExchangeObjects(_db.Me, own, given, taken, side, side, 12, Currency);
-        }
-
-        AssertPriceLinked("Болт", LastBlock());
+            if (planned)
+            {
+                _db.Repo.ExchangePlanned(_db.Me, own, given, taken, side, side, 12, Currency);
+            }
+            else
+            {
+                _db.Repo.ExchangeObjects(_db.Me, own, given, taken, side, side, 12, Currency);
+            }
+        });
+        Assert.Contains(SubjectSide.OwnSwapRefusal, ex.ToString());
     }
 
     [Fact]
@@ -277,7 +269,7 @@ public sealed class ArchiveBlockLinkTests : IDisposable
     public void Запись_пользователя_без_ссылки_и_правка_снимает_ссылку()
     {
         // Вписанное в справочнике (путь ObjectsRefViewModel) — без ссылки.
-        _db.Repo.ArchivePrice("Гайка", 3m, null, null, null);
+        _db.Repo.ArchivePrice("Гайка", 3m, FactorValues.Empty, null);
         Assert.Null(Archive("Гайка").Single().Block);
 
         // Автоматическая строка, затем ручная правка её цены в окне архива.

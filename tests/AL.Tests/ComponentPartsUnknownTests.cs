@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -88,10 +85,6 @@ public sealed class ComponentPartsUnknownTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -129,7 +122,7 @@ public sealed class ComponentPartsUnknownTests : IDisposable
 
     private ObjectHistoryItem Tree(string name)
     {
-        var tree = _db.Repo.GetObjectHistory(Obj(name), forward: false, maxDepth: 12, stopAt: StopOperations)!;
+        var tree = _db.Repo.GetComposition(Obj(name), 12)!;
         Dump(tree);
         return tree;
     }
@@ -177,7 +170,14 @@ public sealed class ComponentPartsUnknownTests : IDisposable
 
         // Окно: под каждой половиной – одна строка вопросов.
         var w = Report("Собранный гараж");
+        Assert.False(w.CanGoUp);
+        Assert.True(w.CanGoDown);
+        w.ShowAll = true;
+        Assert.False(w.CanGoUp);
+        Assert.False(w.CanGoDown);
+        w.ShowAll = false;
         w.GoDown(w.Rows[0]);
+        Assert.True(w.CanGoUp);
         Assert.DoesNotContain(w.Rows, r => r.IsUnknownRow);
         foreach (var name in new[] { "Половина гаража 1", "Половина гаража 2" })
         {

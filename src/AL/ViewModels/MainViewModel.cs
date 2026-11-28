@@ -1,7 +1,8 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 
 namespace AL.ViewModels;
 
@@ -25,24 +26,63 @@ public partial class MainViewModel : ObservableObject
         Shell = shell;
         Dialog = dialog;
         _settings = settings;
+        // Значок «дерево» из таблицы раздела ведёт на страницу «Свойства» (07.10.2026).
+        settings.Properties.RevealRequested += GoToProperties;
         _reports = reports;
 
         Nodes = new ObservableCollection<NavItemViewModel>
         {
+            // «I. ДЕЙСТВИЯ», «II. ОТЧЁТЫ», «III. НАСТРОЙКА» (решение пользователя, 28.10.2026; с 09.10.2026 отчёты были в «Действиях»).
             operations,
             reports,
             settings
         };
 
+        // Те же разделы и номера, что в MainWindow.OnWindowPreviewKeyDown.
+        string[] menuModifiers = ["Alt", "Ctrl+Shift", "Ctrl+Alt"];
+        for (int section = 0; section < Nodes.Count; section++)
+        {
+            var items = Nodes[section].Children;
+            for (int position = 0; position < items.Count; position++)
+                items[position].MenuShortcut = $"{menuModifiers[section]}+{position + 1}";
+        }
+
         // Нумерация РАЗДЕЛОВ римскими цифрами (подпункты внутри — арабскими). Меняет только подпись
         // в меню (MenuTitleOverride), не заголовки окон/ключи настроек (Title).
+        // БЕЗ ПОДПИСИ КЛАВИШ (решение пользователя, 07.10.2026; с 06.10.2026 были «(Ctrl+№)» и т. д.) – клавиши работают.
         operations.MenuTitleOverride = "I. " + operations.MenuTitle;
-        reports.MenuTitleOverride = "II. " + reports.MenuTitle;
+        reports.MenuTitleOverride = "II. " + reports.MenuTitle;   // «II. Отчёты» – свой раздел (28.10.2026)
         settings.MenuTitleOverride = "III. " + settings.MenuTitle;
+
+        // «Умолчания» и «Коэффициенты» – кнопками в «Свойствах» (решение пользователя, 28.10.2026).
+        settings.Properties.OpenDefaults = () => GoToSettingsPage(settings.Defaults);
+        settings.Objects.OpenFactors = GoToPricePage;
+        // У обоих – «Назад» слева внизу, навигация следом (решение пользователя, 28.10.2026): в предыдущее окно.
+        settings.Defaults.PageBack = GoBack;
+        settings.PriceObjects.PageBack = GoBack;
+        settings.PriceObjects.ShowBackButton = true;
 
         // Переход «в настройки» из «Отчётов сохранённых»: открыть «Остатки-обороты»,
         // предзаполнив выбранным отчётом (в строке сохранения — его название).
         reports.SavedReports.RequestEditSettings = OpenReportSetup;
+
+        // «ОТЧЁТЫ ПОЛЬЗОВАТЕЛЯ» – ПЕРВОЕ ОКНО «ОСТАТКОВ И ОБОРОТОВ» (решение пользователя, 12.10.2026): «Настроить» с Ctrl – без
+        // привязки, «Добавить» – новый отчёт; «Назад» с первой страницы настройки – обратно в список.
+        reports.SavedReports.RequestUnboundSettings = () => OpenSetup(s => s.StartUnbound());
+        reports.Setup.BackToList = () => Navigate(reports.SavedReports);
+
+        // Синхронизацию с «чужими» включили или сняли – «4. Выбрать документ» оживает или притухает (07.10.2026).
+        appState.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(IAppState.SyncWithCounterparties))
+            {
+                RefreshAvailability();
+            }
+        };
+
+        // Смена действия в окне выбора (список у кнопки, Alt+№) – обычный переход по меню.
+        operations.Objects.NavigateRequested += target => Navigate(target);
+        operations.OperationsHost.NavigateRequested += target => Navigate(target);
 
         // Кнопка «назад» доступна, пока есть куда возвращаться: открыто окно поверх страницы
         // либо в истории есть страница. Признак окна живёт в хосте — слушаем его.
@@ -80,6 +120,9 @@ public partial class MainViewModel : ObservableObject
 
     private readonly IReferenceRepository _repo;
 
+    /// <summary>Репозиторий – для области чтения при сборке правого меню (MainWindow.DropTargetsOf).</summary>
+    public IReferenceRepository Repo => _repo;
+
     /// <summary>
     /// Объекты (и плановые объекты) в базе уже были. ПРИЗНАКИ ТОЛЬКО ВЗВОДЯТСЯ – до очистки базы
     /// (решение пользователя: пункты не должны притухать случайно, во время работы). Строки
@@ -115,6 +158,7 @@ public partial class MainViewModel : ObservableObject
 
         const string firstObject = "Пункт станет доступен после добавления первого объекта";
         const string firstPlanned = "Пункт станет доступен после появления первого планового объекта";
+        const string noSync = "Пункт доступен при включённом обмене извещениями с «чужими» (Параметры системы)";
         foreach (var section in Nodes)
         {
             if (ReferenceEquals(section, _settings))
@@ -122,20 +166,42 @@ public partial class MainViewModel : ObservableObject
                 continue;
             }
 
-            foreach (var item in section.Children)
+            // Окна действий живут в окнах выбора (07.10.2026): притушенные – пункты их списка.
+            foreach (var item in section.Children.SelectMany(c => c is ActionHostViewModel h ? h.ExecutionActions : new[] { c }))
             {
-                var needsPlanned = item is ActualizeObjectsViewModel || item.GetType() == typeof(FutureObjectsViewModel);
-                // «17. Одобрить/Отклонить» – всегда: документ контрагента можно принять и на пустой базе
+                var needsPlanned = item is ActualizeObjectsViewModel;
+                // «7. Извещения» – всегда: извещение контрагента можно принять и на пустой базе
                 // (решение пользователя, 26.09.2026).
                 // «Передать/Получить» – тоже: первой операцией можно получить объекты от контрагента
                 // (решение пользователя, 29.09.2026).
-                var always = item is AddOperationViewModel || item.GetType() == typeof(DeleteObjectsViewModel)
+                var always = item is AddObjectsViewModel || item.GetType() == typeof(DeleteObjectsViewModel)
+                             || item is FormsViewModel   // «5. Формы» – лист можно готовить и на пустой базе (14.10.2026)
                              || item is DealListViewModel || item is TransferObjectsViewModel;
                 var dimmed = !always && (needsPlanned ? !_everPlanned : !_everObjects);
                 item.IsDimmed = dimmed;
                 item.DimmedTip = dimmed ? Lang.T(needsPlanned ? firstPlanned : firstObject) : null;
+
+                // «4. ВЫБРАТЬ ДОКУМЕНТ» – ТОЛЬКО ПРИ СИНХРОНИЗАЦИИ С «ЧУЖИМИ» (решение пользователя, 07.10.2026): документы
+                // ходят лишь при синхронизированном учёте (галочка «Параметров системы»).
+                if (item is DealListViewModel && !AppState.SyncWithCounterparties)
+                {
+                    item.IsDimmed = true;
+                    item.DimmedTip = Lang.T(noSync);
+                }
+            }
+
+            // Окно выбора притушено, только когда притушены все его действия.
+            foreach (var host in section.Children.OfType<ActionHostViewModel>())
+            {
+                var dimmed = host.Actions.All(a => a.IsDimmed);
+                host.IsDimmed = dimmed;
+                host.DimmedTip = dimmed ? Lang.T(firstObject) : null;
             }
         }
+
+        // Окно под пунктом меню (настройка «Остатков и оборотов», 12.10.2026) доступно, когда доступен его пункт.
+        _reports.Setup.IsDimmed = _reports.Setup.MenuOwner?.IsDimmed ?? false;
+        _reports.Setup.DimmedTip = _reports.Setup.MenuOwner?.DimmedTip;
     }
 
     /// <summary>Раздел «Отчёты» — нужен для перехода к настройке отчёта из «Сохранённых».</summary>
@@ -144,19 +210,87 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Раздел «Отчёты» — для переходов на его страницы из встроенных окон (см. DealListViewModel.OpenOperations).</summary>
     public ReportsViewModel Reports => _reports;
 
-    /// <summary>Открыть «Остатки-обороты» с настройками выбранного сохранённого отчёта.</summary>
-    private void OpenReportSetup(SavedReport report)
+    /// <summary>
+    /// Режим фильтрации по требованию (см. ReportViewModelBase.LoadOnDemandMode):
+    /// запоминается между сеансами; включение очищает таблицы всех таких окон – дальше они заполняются по «Показать».
+    /// </summary>
+    public bool OnDemandLoad
     {
-        _reports.IsExpanded = true;         // раскрыть «Отчёты»
+        get => UserSettings.Current.LoadOnDemand;
+        set
+        {
+            if (UserSettings.Current.LoadOnDemand == value)
+            {
+                return;
+            }
 
-        // Метка «выделили программой» — как во всех программных переходах: иначе дерево
-        // ответит на смену выделения ЕЩЁ ОДНИМ переходом, отложенным, и он придёт уже после
-        // LoadFrom, обнулив предзаполнение (Navigate перечитывает страницу).
-        ProgrammaticSelection = _reports.Setup;
+            UserSettings.Current.LoadOnDemand = value;
+            UserSettings.Current.Save();
+            OnPropertyChanged();
+            if (value)
+            {
+                foreach (var page in OnDemandPages())
+                {
+                    page.ClearForDemand();
+                }
+            }
+            else if (SelectedContent is { SupportsOnDemand: true } and IOnDemandPage shown)
+            {
+                // Сняли флажок – показанная таблица заполняется по установленным отборам сразу (решение пользователя,
+                // 09.10.2026); прочие окна прочтут список сами при открытии, как прежде.
+                shown.ShowOnDemand();
+            }
+        }
+    }
 
-        _reports.Setup.IsSelected = true;   // выделить «Остатки-обороты» в дереве
-        _reports.Setup.LoadFrom(report);    // предзаполнить (в т.ч. название в строке сохранения)
-        Navigate(_reports.Setup);           // показать в правой панели
+    /// <summary>Окна с выборкой по запросу – действия окон выбора и прочие пункты меню.</summary>
+    private IEnumerable<IOnDemandPage> OnDemandPages()
+        => Nodes.SelectMany(n => n.Children)
+            .SelectMany(c => c is ActionHostViewModel host ? host.Actions : new[] { c })
+            .Where(p => p.SupportsOnDemand)
+            .OfType<IOnDemandPage>()
+            .Distinct();
+
+    /// <summary>«Показать» в шапке: прочитать список показанного окна по его отборам.</summary>
+    [RelayCommand]
+    private void ShowOnDemand()
+    {
+        if (SelectedContent is { SupportsOnDemand: true } and IOnDemandPage page)
+        {
+            page.ShowOnDemand();
+        }
+    }
+
+    /// <summary>
+    /// ПОРЯДОК ПОСТРОЕНИЯ ЗАПОМИНАЕМЫХ ОКОН ЗАРАНЕЕ (этап 2, 08.10.2026; см. Views/PageCache): сперва самые ходовые –
+    /// «1. Выбрать объект», «2. Выбрать операцию», «3. Остатки и обороты»; затем остальные запоминаемые.
+    /// </summary>
+    public IEnumerable<NavItemViewModel> PrebuildOrder()
+    {
+        var ops = (OperationsViewModel)Nodes[0];
+        var first = new NavItemViewModel[]
+        {
+            ops.Objects, ops.OperationsHost,
+            _reports.Setup,
+            _settings.Defaults, _settings.PriceObjects,   // окна без пункта меню (28.10.2026)
+        };
+        var rest = Nodes.SelectMany(n => n.Children).Where(c => c.KeepsView && !first.Contains(c));
+        return first.Concat(rest).ToList();
+    }
+
+    /// <summary>Открыть настройку «Остатков и оборотов» (второе окно) с настройками выбранного отчёта, привязанную к нему.</summary>
+    private void OpenReportSetup(SavedReport report) => OpenSetup(s => s.BindTo(report));
+
+    /// <summary>
+    /// ВО ВТОРОЕ ОКНО «ОСТАТКОВ И ОБОРОТОВ» (12.10.2026): своего пункта у настройки нет – подсвечен «3. Остатки и обороты»
+    /// (MenuOwner). Подготовка – ДО перехода: переход ставит первую страницу, а LoadFrom страницу не трогает.
+    /// </summary>
+    private void OpenSetup(Action<BalanceReportSetupViewModel> prepare)
+    {
+        _reports.IsExpanded = true;   // раскрыть «Отчёты»
+        ProgrammaticSelection = _reports.SavedReports;
+        prepare(_reports.Setup);
+        Navigate(_reports.Setup);
     }
 
     /// <summary>Раздел «Настройка» — нужен для перехода к «Субъектам» из левой панели.</summary>
@@ -188,7 +322,10 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     public static T? FindPageIn<T>(IEnumerable<NavItemViewModel> nodes) where T : NavItemViewModel
     {
-        var all = nodes.SelectMany(n => n.Children).Concat(nodes).ToList();
+        // Окна действий живут в окнах выбора, вне дерева (07.10.2026) – ищем и там.
+        var all = nodes.SelectMany(n => n.Children)
+            .SelectMany(c => c is ActionHostViewModel host ? host.ExecutionActions.Prepend(c) : new[] { c })
+            .Concat(nodes).ToList();
         return all.OfType<T>().FirstOrDefault(p => p.GetType() == typeof(T)) ?? all.OfType<T>().FirstOrDefault();
     }
 
@@ -217,6 +354,7 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     partial void OnSelectedContentChanged(NavItemViewModel? value)
     {
+        OnPropertyChanged(nameof(CanGoBack));   // у страницы со своим «Назад» (IBackStep) возврат есть всегда
         var home = ReferenceEquals(value, HelpHome);
         HelpHome.IsSelected = home;
         if (home)
@@ -283,6 +421,8 @@ public partial class MainViewModel : ObservableObject
     {
         if (memory is null)
         {
+            foreach (var branch in Nodes.Where(node => node.Children.Count > 0))
+                branch.IsExpanded = true;
             return;
         }
 
@@ -336,6 +476,18 @@ public partial class MainViewModel : ObservableObject
         // пишет (_goingBack), иначе «назад» ходило бы между двумя последними страницами.
         if (!_goingBack && oldValue is not null)
         {
+            // Открытые на странице окна, не блокирующие меню (уход по меню их закрывает), – запомнить для возврата.
+            var windows = Shell.IsMenuBlocked ? Array.Empty<object>()
+                : Shell.Overlays.TakeWhile(w => w is IReturnableWindow).ToArray();
+            if (windows.Length > 0)
+            {
+                _historyWindows[oldValue] = windows;
+            }
+            else
+            {
+                _historyWindows.Remove(oldValue);
+            }
+
             _history.Add(oldValue);
             if (_history.Count > HistoryLimit)
             {
@@ -347,11 +499,14 @@ public partial class MainViewModel : ObservableObject
 
         switch (oldValue)
         {
+            case BalanceReportSetupViewModel reportSetup:
+                reportSetup.DiscardUnsavedChanges();
+                break;
             case ReferenceNavViewModel nav:
                 nav.PromptSaveIfDirty();
                 break;
-            case PhaseStructureViewModel phase:
-                phase.PromptSaveIfDirty();
+            case PropertiesViewModel properties:
+                properties.PromptSaveIfDirty();
                 break;
             case DefaultsViewModel defaults:
                 defaults.PromptSaveIfDirty();
@@ -378,7 +533,7 @@ public partial class MainViewModel : ObservableObject
     /// Есть ли куда вернуться. ОКНО СЧИТАЕТСЯ ПЕРВЫМ: пока поверх страницы открыто встроенное
     /// окно, «назад» закрывает его, а не уводит со страницы.
     /// </summary>
-    public bool CanGoBack => Shell.IsModalActive || _history.Count > 0;
+    public bool CanGoBack => Shell.IsModalActive || SelectedContent is IBackStep || _history.Count > 0;
 
     /// <summary>
     /// ВЕРНУТЬСЯ В ПРЕДЫДУЩЕЕ ОКНО. Открыто встроенное окно — закрываем его (под ним и есть то,
@@ -390,7 +545,31 @@ public partial class MainViewModel : ObservableObject
     {
         if (Shell.IsModalActive)
         {
-            Shell.CloseModal(false);
+            // Окно со своим «Назад» (IBackStep) – тот же шаг, иначе окно закрывается.
+            var top = Shell.OverlayContent;
+            var correspondence = top as CorrespondenceViewModel
+                ?? (top as System.Windows.FrameworkElement)?.DataContext as CorrespondenceViewModel;
+            if (correspondence?.ReturnToPreviousPageOnBack == true)
+            {
+                correspondence.PreviousPageReturnRequested = true;
+            }
+
+            if ((top as IBackStep ?? (top as System.Windows.FrameworkElement)?.DataContext as IBackStep) is { } window)
+            {
+                window.StepBack();
+            }
+            else
+            {
+                Shell.CloseModal(false);
+            }
+
+            return;
+        }
+
+        // Страница с окнами внутри (настройка «Остатков и оборотов») – её «Назад», а не история меню.
+        if (SelectedContent is IBackStep page)
+        {
+            page.StepBack();
             return;
         }
 
@@ -401,6 +580,8 @@ public partial class MainViewModel : ObservableObject
 
         var node = _history[_history.Count - 1];
         _history.RemoveAt(_history.Count - 1);
+        var windows = _historyWindows.TryGetValue(node, out var kept) ? kept : null;
+        _historyWindows.Remove(node);
 
         _goingBack = true;
         try
@@ -413,14 +594,49 @@ public partial class MainViewModel : ObservableObject
             _goingBack = false;
             OnPropertyChanged(nameof(CanGoBack));
         }
+
+        // ОКНА, ОТКРЫТЫЕ НА СТРАНИЦЕ ПРИ УХОДЕ (20.10.2026) – снова поверх неё, тем же экземпляром и на том же месте.
+        if (windows is { Count: > 0 } && ReferenceEquals(SelectedContent, node))
+        {
+            ReopenWindows(windows, 0);
+        }
     }
 
     /// <summary>
-    /// ПОСМОТРЕТЬ ЦЕНУ ОБЪЕКТА: перейти в «Настройка → Справочник объектов» и встать на строку с
+    /// Открыть окна по очереди снизу вверх: каждое следующее – изнутри предыдущего (показ окна ждёт его закрытия), отложенно, когда
+    /// страница выбрана. Приоритет Send восстанавливает всю стопку до отрисовки нижнего окна.
+    /// </summary>
+    private void ReopenWindows(IReadOnlyList<object> windows, int index)
+    {
+        if (index >= windows.Count)
+        {
+            return;
+        }
+
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (index > 0 && !ReferenceEquals(Shell.OverlayContent, windows[index - 1]))
+            {
+                return;   // нижнее окно уже закрыли – верхние не открываем
+            }
+
+            ReopenWindows(windows, index + 1);
+            Shell.ShowModal(windows[index], blocksMenu: false);
+        }), System.Windows.Threading.DispatcherPriority.Send);
+    }
+
+    /// <summary>
+    /// Встроенные окна, открытые на странице при уходе с неё по меню (снизу вверх, до первого без признака IReturnableWindow): возврат на
+    /// страницу открывает их снова (замечание пользователя, 20.10.2026).
+    /// </summary>
+    private readonly Dictionary<NavItemViewModel, IReadOnlyList<object>> _historyWindows = new();
+
+    /// <summary>
+    /// ПОСМОТРЕТЬ ЦЕНУ ОБЪЕКТА: перейти в «Настройка → Цены и коэффициенты» и встать на строку с
     /// этим названием. МЕНЮ ПЕРЕКЛЮЧАЕТСЯ (решение пользователя, 13.09.2026): прежде таблица
     /// открывалась окном поверх страницы операции, а в меню оставался подсвечен её пункт — ты в
     /// справочнике, а подсвечено «9. Изменить». Приём тот же, что у перехода в «Справочник
-    /// субъектов» (см. OpenSubjectSelection): страница и пункт меню, затем таблица окном с «Назад».
+    /// субъектов» (см. OpenSubjectSelection): страница и пункт меню.
     /// </summary>
     public void OpenObjectPrice(string? name, bool edit = false)
     {
@@ -429,21 +645,15 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var nav = _settings.ObjectsNav;
-        _settings.IsExpanded = true;    // раскрыть «Настройка»
-        ProgrammaticSelection = nav;
-        Navigate(nav);
-        nav.IsSelected = true;
-
-        nav.OpenRoot(name, edit);
+        // ЦЕНА – В «ЦЕНАХ И КОЭФФИЦИЕНТАХ» (решение пользователя, 06.10.2026): свой пункт меню «Настройки»; с 07.10.2026
+        // пункт – сама таблица (дерева нет), запись открывается в ней, а не встроенным окном.
+        GoToPriceRecord(name, edit, AL.Data.PriceCatalog.Price);
     }
 
     /// <summary>
-    /// ПОСМОТРЕТЬ (или поправить) ВАЛЮТУ ОБЪЕКТА: переход в допсправочник валют прямо на эту
-    /// запись. Валюта живёт допсправочником ключевого поля справочника объектов, и ходят за
-    /// ней так же, как за ценой, — значком из списка объектов. МЕНЮ ПЕРЕКЛЮЧАЕТСЯ на «Справочник
-    /// объектов» — это переход в другой пункт меню, как и «Посмотреть цену» (решение пользователя,
-    /// 13.09.2026).
+    /// ПОСМОТРЕТЬ (или поправить) ВАЛЮТУ ОБЪЕКТА: «Валюта» – столбец справочника объектов, показанный в «Ценах и
+    /// коэффициентах», – переход туда же, что и за ценой, на запись этого названия. МЕНЮ ПЕРЕКЛЮЧАЕТСЯ (решение
+    /// пользователя, 13.09.2026); вернуться – «Назад» главного окна.
     /// </summary>
     public void OpenObjectCurrency(string? name, bool edit = false)
     {
@@ -452,13 +662,52 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        var nav = _settings.ObjectsNav;
-        _settings.IsExpanded = true;    // раскрыть «Настройка»
-        ProgrammaticSelection = nav;
-        Navigate(nav);
-        nav.IsSelected = true;
+        GoToPriceRecord(name, edit, AL.Data.PriceCatalog.Currency);
+    }
 
-        nav.OpenCurrency(name, edit);
+    /// <summary>
+    /// Перейти на пункт «Настройка → Цены и коэффициенты» и встать на запись названия; <paramref name="edit"/> – сразу
+    /// правка записи (в форме – поле <paramref name="field"/>). Фокус и правку ставит окно таблицы при показе.
+    /// </summary>
+    private void GoToPriceRecord(string name, bool edit, string field)
+    {
+        var table = _settings.PriceObjects;
+
+        // Пришли «за конкретной записью» – отбор прошлого захода снимаем: под ним нужной записи могло не оказаться.
+        table.SearchText = string.Empty;
+        GoToPricePage();   // переход перечитывает таблицу – встаём на запись после него
+
+        table.SelectByUnique(name);
+        table.FocusSelectedOnShow = table.SelectedRow is not null;
+        table.EditSelectedOnShow = edit && table.SelectedRow is not null;
+        table.EditFieldOnShow = edit ? field : null;
+    }
+
+    /// <summary>Перейти на пункт «Настройка → 1. Свойства» (уже на нём – ничего не перечитываем).</summary>
+    private void GoToProperties()
+    {
+        var page = _settings.Properties;
+        if (ReferenceEquals(SelectedContent, page))
+        {
+            return;
+        }
+
+        _settings.IsExpanded = true;    // раскрыть «Настройка»
+        ProgrammaticSelection = page;
+        Navigate(page);
+        if (ReferenceEquals(SelectedContent, page)) page.IsSelected = true;
+    }
+
+    /// <summary>Перейти в «Коэффициенты» (с 28.10.2026 – окно под «Настройка → 1. Свойства», своего пункта нет).</summary>
+    private void GoToPricePage() => GoToSettingsPage(_settings.PriceObjects);
+
+    /// <summary>Перейти на окно «Настройки» – пункт либо окно без своего пункта (MenuOwner).</summary>
+    private void GoToSettingsPage(NavItemViewModel page)
+    {
+        _settings.IsExpanded = true;    // раскрыть «Настройка»
+        ProgrammaticSelection = page;
+        Navigate(page);
+        if (ReferenceEquals(SelectedContent, page)) page.IsSelected = true;
     }
 
     /// <summary>Показать помощь (щелчок по названию программы в левом верхнем углу).</summary>
@@ -473,14 +722,7 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        // Встроенное окно, не блокирующее меню, закрываем: помощь — обычная страница, и меню
-        // при ней не блокируется.
-        if (Shell.IsModalActive)
-        {
-            Shell.CloseModal(false);
-        }
-
-        SelectedContent = HelpHome;
+        Navigate(HelpHome);
     }
 
     /// <summary>Идёт переход по меню — защита от РЕ-ВХОДА (см. Navigate).</summary>
@@ -514,10 +756,63 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
+        // ОКНО ВЫБОРА И ЕГО ДЕЙСТВИЯ (решение пользователя, 07.10.2026): пункт меню – окно выбора, показывается
+        // выбранное в нём окно действия; переход прямо на окно действия (правое меню, перетаскивание, код)
+        // показывает его же, а подсвечивает окно выбора.
+        var menuNode = node;
+        if (node is ActionHostViewModel chooser)
+        {
+            node = chooser.Active.IsDimmed
+                ? chooser.Actions.FirstOrDefault(a => !a.IsDimmed) ?? chooser.Active
+                : chooser.Active;
+        }
+
+        // ЗАМЕР ПЕРЕХОДА (07.10.2026, см. NavTiming): правая панель строит окно заново, если сменился тип показанного
+        // (окно действия показывается своим окном выбора – PageContentConverter).
+        var shownBefore = SelectedContent?.Host ?? SelectedContent;
+        var shownAfter = node.Host ?? node;
+        NavTiming.Begin($"переход: {node.Title}"
+            + (node.Host is { } via ? $" в «{via.Title}»" : string.Empty)
+            + (ReferenceEquals(shownBefore, shownAfter) ? ", разметка прежняя"
+                : shownAfter is { KeepsView: true, ViewBuilt: true } ? ", разметка запомнена"
+                : shownBefore?.GetType() == shownAfter.GetType() && !shownAfter.KeepsView && shownBefore is not { KeepsView: true }
+                    ? ", разметка прежняя" : ", разметка новая"));
+
+        if (node.MenuOwner is { } owner)
+        {
+            menuNode = owner;
+        }
+
         _inNavigate = true;
         try
         {
-            NavigateCore(node);
+            // Проверить сохранение до изменения окна назначения и подсветки меню.
+            if (!PromptSaveReportsBeforeLeave(node))
+            {
+                if (SelectedContent is { } current)
+                {
+                    var selected = current.Host ?? current.MenuOwner ?? current;
+                    Deselect(Nodes);
+                    ProgrammaticSelection = selected;
+                    ExpandPathTo(Nodes, selected);
+                    selected.IsSelected = true;
+                }
+                return;
+            }
+
+            if (node.Host is { } host)
+            {
+                menuNode = host;
+                using (NavTiming.Scope("перенос в окно выбора"))
+                {
+                    host.Arrive(node, SelectedContent);
+                }
+            }
+
+            using (NavTiming.Scope("смена страницы"))
+            {
+                NavigateCore(node);
+            }
 
             // ВЕРНУТЬ ПОДСВЕТКУ на нужный пункт — но только если она и вправду ушла, и ОБЯЗАТЕЛЬНО
             // с пометкой «выделили программой». Без пометки получалась незатухающая качка: переход
@@ -532,16 +827,22 @@ public partial class MainViewModel : ObservableObject
             // лишь потому, что ветвь раскрывает задержка курсора над ней; правое меню окон объектов
             // и переходы из кода («Посмотреть операцию») – нет. Безусловно: пометку ставят и до
             // перехода, а у видимого пункта предки и так раскрыты.
-            ExpandPathTo(Nodes, node);
+            ExpandPathTo(Nodes, menuNode);
 
-            if (!node.IsSelected)
+            if (!menuNode.IsSelected)
             {
-                ProgrammaticSelection = node;
-                node.IsSelected = true;
+                ProgrammaticSelection = menuNode;
+                menuNode.IsSelected = true;
+            }
+
+            using (NavTiming.Scope("модель в разметку окна выбора"))
+            {
+                (node.Host)?.Shown();
             }
         }
         finally
         {
+            NavTiming.SyncDone();
             _inNavigate = false;
         }
     }
@@ -566,10 +867,24 @@ public partial class MainViewModel : ObservableObject
         return false;
     }
 
+    private bool PromptSaveReportsBeforeLeave(NavItemViewModel node)
+    {
+        if (SelectedContent is BalanceReportSetupViewModel balance && !ReferenceEquals(balance, node)
+            && !balance.PromptSaveBeforeLeave()) return false;
+        // История хранит экземпляры окон: обработать правки до закрытия по меню.
+        foreach (var window in Shell.Overlays.Reverse().ToArray())
+        {
+            if (window is TraceSetupViewModel { RunMode: false } setup && !setup.PromptSaveBeforeLeave()) return false;
+            if (window is TraceCompositeViewModel composite && !composite.PromptSaveBeforeLeave()) return false;
+        }
+        return true;
+    }
+
     private void NavigateCore(NavItemViewModel node)
     {
         // Переход по меню — в журнал: по нему в разборе сбоя видно, куда пользователь шёл.
         DebugLog.Write($"переход: {node.Title}");
+        AL.Data.DbCounter.ReportWhenIdle($"переход: {node.Title}");
 
         // Щелчок по УЖЕ ОТКРЫТОМУ пункту закрывает встроенные окна и возвращает в ПЕРВОЕ окно
         // пункта. Прежде такой щелчок не делал ничего: страница уже текущая, а окно поверх неё
@@ -601,6 +916,14 @@ public partial class MainViewModel : ObservableObject
             leaving.ChosenIds.Clear();
         }
 
+        // ВЫБОРКА ПО ЗАПРОСУ (решение пользователя, 09.10.2026): уход на другой пункт очищает таблицу; смена действия в том же
+        // окне выбора – не уход (таблица прежняя, «ничего не происходит»).
+        if (OnDemandLoad && SelectedContent is { SupportsOnDemand: true } left and IOnDemandPage leftPage
+            && !ReferenceEquals(left, node) && !(left.Host is { } leftHost && ReferenceEquals(leftHost, node.Host)))
+        {
+            leftPage.ClearForDemand();
+        }
+
         // Встроенный экран, не блокирующий меню (шаг обмена, дерево связанных таблиц),
         // при уходе по меню просто закрывается — иначе он остался бы поверх новой страницы.
         // Закрываем ВСЮ стопку: из дерева можно «Перейти» в таблицу — тогда поверх дерева
@@ -610,12 +933,11 @@ public partial class MainViewModel : ObservableObject
             Shell.CloseAllModals();
         }
 
-        // «Справочник фаз» — страница с двумя деревьями (приход/расход): перечитываем обе
-        // стороны из базы и показываем страницей (как прочие деревья-первым-экраном).
-        if (node is PhaseStructureViewModel phaseTree)
+        // «1. Свойства» — одно дерево всех разделов (07.10.2026): перечитываем разделы из базы и показываем страницей.
+        if (node is PropertiesViewModel properties)
         {
-            phaseTree.Load();
-            SelectedContent = phaseTree;
+            properties.Load();
+            SelectedContent = properties;
             return;
         }
 
@@ -629,9 +951,26 @@ public partial class MainViewModel : ObservableObject
 
         // «Умолчания» строятся из справочников свойств: их могли только что поправить,
         // и число строк должно быть свежим.
+        // «Единицы измерения» – окно одно (09.10.2026): при заходе единицы перечитываются в нём же.
+        if (node is MeasureUnitsViewModel units)
+        {
+            units.Refresh();
+        }
+
         if (node is DefaultsViewModel defaults)
         {
-            defaults.Load();
+            // СТРОКИ УЖЕ ЕСТЬ – ПЕРЕЧИТАТЬ ПОСЛЕ ПОКАЗА (09.10.2026): окно встаёт сразу с прежними строками, а сверка с базой
+            // (~60 мс) – следом; изменилось – строки заменятся (DefaultsViewModel.ReplaceIfChanged), нет – таблица не тронута.
+            if (defaults.UserRows.Count > 0)
+            {
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(() => { if (ReferenceEquals(SelectedContent, defaults) && !defaults.HasChanges) defaults.Load(); }));   // начатую правку не трогаем
+            }
+            else
+            {
+                defaults.Load();
+            }
         }
 
         // «ПРИНЯТЬ РЕШЕНИЕ»: ПОВТОРНЫЙ ЩЕЛЧОК ПО ОТКРЫТОМУ ПУНКТУ ПЕРЕЧИТЫВАЕТ СПИСОК и
@@ -683,9 +1022,17 @@ public partial class MainViewModel : ObservableObject
         // Отчёт «Остатки и обороты» всегда открывается с 1-й страницы. Сбрасываем СИНХРОННО (до
         // показа): иначе первый кадр рисует 2-ю страницу, оставшуюся с прошлого раза, и лишь
         // отложенный OnOpened переводит на 1-ю — заметное мигание.
+        // Возврат «Назад» – на ту же страницу, где ушли (замечание пользователя, 20.10.2026).
         if (node is BalanceReportSetupViewModel report)
         {
-            report.Page = 1;
+            if (_goingBack)
+            {
+                report.KeepPageOnOpen = true;
+            }
+            else
+            {
+                report.Page = 1;
+            }
         }
 
         // «Параметры системы»: словарь валют читается при входе на страницу (при старте
@@ -701,66 +1048,35 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Переключить «Показывать служебные операции (в таблицах)» — то же, что галочка
-    /// в «Настройка → Параметры системы», но с любого экрана (Ctrl+Shift+S). Открытая
-    /// таблица операций сразу перечитывается, иначе изменение было бы не видно.
-    /// Деревья («История объекта», «Вложенность») от этой настройки не зависят.
+    /// ПОСЛЕ ЗАПИСИ ОКНОМ Ctrl+Insert / Ctrl+Delete (окно поверх текущего экрана, см. MainWindow.OpenManualDeparture). Показано окно
+    /// «1. Объекты» – как после всякого действия, на «Текущие объекты» (ошибка пользователя, 21.10.2026: после Ctrl+Insert на
+    /// «Передать/Получить» окно выбора оставалось на действии); показанный список объектов перечитывается (с извещениями и
+    /// напоминаниями о цене и валюте). Список операций обновляется при обычной выборке:
+    /// автоматический момент следует за «сейчас», ручные отборы сохраняются.
     /// </summary>
-    public void ToggleServiceRecords()
+    public void AfterManualEntry(CurrentObjectsViewModel action)
     {
-        AppState.ShowServiceRecords = !AppState.ShowServiceRecords;
-
-        if (SelectedContent is CurrentOperationsViewModel operations)
+        if (SelectedContent is CurrentObjectsViewModel { Host: ObjectChooserViewModel chooser })
         {
-            operations.Load();
+            chooser.ReturnToFirst();
+        }
+
+        if (SelectedContent is CurrentObjectsViewModel shown)
+        {
+            shown.RefreshAfterOperation();
+        }
+        else
+        {
+            action.RefreshAfterOperation(reload: false);
+            if (SelectedContent is CurrentOperationsViewModel operations && !ReportViewModelBase.LoadOnDemandMode)
+            {
+                operations.Activate();
+            }
         }
     }
 
-    /// <summary>
-    /// Переключить «Показывать в таблицах поле Рабочего времени» — то же, что галочка
-    /// в «Настройка → Параметры системы», но с любого экрана (Ctrl+Shift+W). Настройка
-    /// решает два вопроса разом: выводить ли столбец «Рв» и можно ли править это поле, —
-    /// а на неё смотрит едва ли не каждое окно, и ходить за ней в параметры всякий раз
-    /// накладно (по образцу Ctrl+Shift+S для служебных операций).
-    ///
-    /// СТОЛБЦЫ ТАБЛИЦ следят за настройкой привязкой и меняются сами; открытая таблица
-    /// объектов всё же перечитывается — от настройки зависит и правка поля. Деревьям и
-    /// формам («История объекта», «Вложенность») настройка приходит вестью
-    /// UserSettings.WorkTimeShownChanged: у них столбец прячется шириной, а строки формы
-    /// собираются при чтении.
-    /// </summary>
-    public void ToggleWorkTime()
-    {
-        AppState.ShowWorkTime = !AppState.ShowWorkTime;
-
-        if (SelectedContent is ReportViewModelBase table)
-        {
-            table.Load();
-        }
-
-        // СМОТРОВЫЕ ОКНА («История объекта», «Составные части», расшифровка) слушают весть о
-        // переключении сами — см. UserSettings.WorkTimeShownChanged и подписки в их разметке.
-        //
-        // ОКНА ОПЕРАЦИЙ ПРОСИМ ОТСЮДА. У них столбец «Рв» живой, а СТРОКИ (доля «Рв» в форме
-        // объекта и «Работа выполнена» в нижней таблице) собираются при открытии, и клавиша
-        // по ним прежде не работала вовсе (замечено пользователем). Пересобирать окно не
-        // нужно: набранное остаётся на месте, меняется лишь состав показанных строк — см.
-        // IWorkTimeAware.
-        //
-        // Просим ТОЛЬКО ВЕРХНЕЕ окно: оно и на экране. Открытое под ним (если окна вложены)
-        // соберётся заново, когда до него дойдёт очередь.
-        // Встроенным окном бывает и модель, и готовый вид (форма «Добавить» — вид): спрашиваем
-        // сперва само содержимое, затем его модель.
-        if (Shell.OverlayContent is IWorkTimeAware aware)
-        {
-            aware.RefreshWorkTime();
-        }
-        else if (Shell.OverlayContent is System.Windows.FrameworkElement view
-                 && view.DataContext is IWorkTimeAware byModel)
-        {
-            byModel.RefreshWorkTime();
-        }
-    }
+    /// <summary>Прежнее переключение отключено: трудовое время показывается всегда.</summary>
+    public void ToggleWorkTime() { }
 
     /// <summary>
     /// Переход к «Настройка → Справочник субъектов» из блока текущего субъекта (низ левой
@@ -786,9 +1102,9 @@ public partial class MainViewModel : ObservableObject
         // приём, что при программном переходе в других местах: Navigate, затем IsSelected).
         // Установка IsSelected синхронно поднимает SelectedItemChanged → Navigate(nav); всё
         // это происходит ДО открытия модального окна, поэтому оно ничего не закрывает.
-        ProgrammaticSelection = nav;
-        Navigate(nav);
-        nav.IsSelected = true;
+        // Страница – общее дерево «1. Свойства» (07.10.2026), выбран корень «Субъектов».
+        GoToProperties();
+        _settings.Properties.Reveal(nav);
 
         // Поверх страницы — та же корневая таблица окном с «Назад», в режиме выбора. Вызов
         // блокирующий: возвращается по нажатию «Назад».

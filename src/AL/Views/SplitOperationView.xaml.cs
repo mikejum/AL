@@ -1,7 +1,7 @@
-﻿using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
+using AL.Data;
 using AL.ViewModels;
 using AL.Services;
 
@@ -17,6 +17,7 @@ public partial class SplitOperationView : UserControl
     public SplitOperationView() => InitializeComponent();
 
     private bool _propColumnsBuilt;
+    private FormFieldFocus? _partFormFocus;
 
     /// <summary>
     /// Достроить в таблице частей столбцы пользовательских свойств справочника (общий приём)
@@ -35,6 +36,9 @@ public partial class SplitOperationView : UserControl
         // второго показа одно мигание шло бы дважды.
         vm.Recalculated -= OnPartsRecalculated;
         vm.Recalculated += OnPartsRecalculated;
+        vm.PartCurrentChanging -= OnPartCurrentChanging;
+        vm.PartCurrentChanging += OnPartCurrentChanging;
+        _partFormFocus ??= new FormFieldFocus(PartsFormGrid);
         Unloaded -= OnSplitUnloaded;
         Unloaded += OnSplitUnloaded;
 
@@ -56,7 +60,39 @@ public partial class SplitOperationView : UserControl
         if (DataContext is SplitOperationViewModel vm)
         {
             vm.Recalculated -= OnPartsRecalculated;
+            vm.PartCurrentChanging -= OnPartCurrentChanging;
         }
+    }
+
+    private void OnPartCurrentChanging()
+    {
+        if (DataContext is not SplitOperationViewModel { PartsIsFormMode: true } vm
+            || PartsFormGrid.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var focus = _partFormFocus?.Capture();
+        PartsFormGrid.CommitEdit(DataGridEditingUnit.Row, true);
+        Dispatcher.BeginInvoke(new Action(() => RestorePartNavigationFocus(vm, focus)),
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private void RestorePartNavigationFocus(SplitOperationViewModel vm, FormFieldFocusKey? focus)
+    {
+        if (!vm.PartsIsFormMode || PartsFormGrid.Visibility != Visibility.Visible
+            || vm.PartCurrent is not { } current || PartsFormGrid.Items.Count == 0)
+        {
+            return;
+        }
+
+        var target = FormFieldFocusKey.Resolve(focus, current.FormFields);
+        if (target is null)
+        {
+            return;
+        }
+
+        FormGridEditorFocus.Focus(PartsFormGrid, target);
     }
 
     /// <summary>
@@ -85,12 +121,11 @@ public partial class SplitOperationView : UserControl
             }
 
             var part = vm.Parts[index];
-            var entry = field switch
-            {
-                "QtyField" => part.QtyField,
-                "MassField" => part.MassField,
-                _ => part.SumField
-            };
+            // Имя поля — по перечню измерителей (этап 3, 27.09.2026): «QtyField», «VolumeField» и т. д.
+            // Новый интерфейс величин (05.10.2026): пересчитано «Число» части.
+            var entry = field == nameof(SplitPartRowViewModel.UnitNumberField) && part.UnitNumberField is { } number
+                ? number
+                : part.FieldOf(SplitPartRowViewModel.MeasureOfFieldName(field) ?? Measures.Sum);
 
             // ФОРМА: на экране одна часть. Пересчитали не её — мигать нечем (человек увидит
             // число, когда до этой части долистает); её саму мигаем строкой формы.
@@ -196,7 +231,7 @@ public partial class SplitOperationView : UserControl
         {
             var column = new DataGridTextColumn
             {
-                Header = columns[i],
+                Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(columns[i])),
                 Binding = new Binding($"{bindingRoot}[{i}].Value")
                 {
                     Mode = BindingMode.TwoWay,
@@ -208,35 +243,6 @@ public partial class SplitOperationView : UserControl
             };
 
             PartsGrid.Columns.Insert(at + i, column);
-        }
-    }
-
-    /// <summary>Часть: столбец «только чтение» (последняя часть/отсутствующая свойство) не правится.</summary>
-    private void OnPartBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
-    {
-        if (e.Row?.Item is SplitPartRowViewModel row)
-        {
-            var f = Lang.Ru(e.Column?.Header as string) switch
-            {
-                "Название" => row.NameField,
-                "Количество" => row.QtyField,
-                "Масса" => row.MassField,
-                "Номинал" => row.SumField,
-                _ => null
-            };
-            if (f is { IsReadOnly: true })
-            {
-                e.Cancel = true;
-            }
-        }
-    }
-
-    /// <summary>Свойства: поля только для просмотра не правятся.</summary>
-    private void OnFieldBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
-    {
-        if (e.Row?.Item is FieldEntry { IsReadOnly: true })
-        {
-            e.Cancel = true;
         }
     }
 
@@ -265,6 +271,11 @@ public partial class SplitOperationView : UserControl
         if (vm.AddPartCommand.CanExecute(null))
         {
             vm.AddPartCommand.Execute(null);
+            // Счётчик частей мигает (решение пользователя, 09.10.2026; образец – счётчик записей «Добавить»).
+            if (TryFindResource("ObjectCountBlink") is System.Windows.Media.Animation.Storyboard blink)
+            {
+                blink.Begin(PartCountBorder);
+            }
         }
 
         // Разметка перестраивается после добавления — фокус ставим следующим тактом.
@@ -364,7 +375,12 @@ public partial class SplitOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -372,6 +388,7 @@ public partial class SplitOperationView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
         }
         else

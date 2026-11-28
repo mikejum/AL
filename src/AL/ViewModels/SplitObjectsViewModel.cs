@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 
@@ -14,6 +11,9 @@ namespace AL.ViewModels;
 /// </summary>
 public class SplitObjectsViewModel : CurrentObjectsViewModel
 {
+    /// <summary>Абстрактный объект не разрезают (решение пользователя, 04.10.2026); «Разделить» – разрешает.</summary>
+    protected override bool AllowsAbstract => false;
+
     private readonly IShellHost _shell;
 
     public SplitObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
@@ -30,10 +30,7 @@ public class SplitObjectsViewModel : CurrentObjectsViewModel
     // которым есть ОБЯЗАТЕЛЬСТВО, и после исполнения обещания затирается.
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
-    public override string MenuTitle => "3. Разрезать на части";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
+    public override string MenuTitle => "2. Разрезать на части";
 
     // «Разрезать» РАЗРЕШЕНО денежным объектам: у них делится номинал (пропорционально, как
     // масса) — по смыслу это то же разрезание. Деньги показываются в списке и принимаются
@@ -41,12 +38,13 @@ public class SplitObjectsViewModel : CurrentObjectsViewModel
     // по количеству) деньгам, наоборот, запрещён.
 
     /// <summary>
-    /// Денежный ли объект: есть номинал и нет количества/массы. Номинал сверяем с нулём НА
+    /// Денежный ли объект: есть номинал и нет ни одного натурального показателя (по всему перечню –
+    /// этап 6 «новых измерителей», 02.10.2026; см. ObjectNumericRule.IsMoneyAmounts). Номинал сверяем с нулём НА
     /// НЕРАВЕНСТВО: у обязательства (планового выбытия) он отрицательный, и проверка «&gt; 0»
     /// не считала такой объект денежным — он проваливался в отбор по количеству.
     /// </summary>
     protected static bool IsMoneyInfo(MergeObjectInfo info)
-        => (info.Sum ?? 0m) != 0m && (info.Quantity ?? 0) == 0 && Math.Abs(info.Mass ?? 0d) < 1e-9;
+        => ObjectNumericRule.IsMoneyAmounts(info.Amounts);
 
     /// <summary>Сообщение, когда денежный объект операции НЕ подходит (используется при AllowsMoney=false).</summary>
     protected virtual string MoneyRejectMessage => "денежный объект здесь не делится.";
@@ -180,11 +178,8 @@ public class SplitObjectsViewModel : CurrentObjectsViewModel
         // номиналу), режим деления по количеству к деньгам неприменим.
         var qtyCell = rows[0].Row.Table.Columns.Contains("Количество") ? rows[0]["Количество"] : null;
         var quantity = qtyCell is null or DBNull ? 1 : Convert.ToInt32(qtyCell);
-        var sumCell = rows[0].Row.Table.Columns.Contains("Сумма") ? rows[0]["Сумма"] : null;
-        var massCell = rows[0].Row.Table.Columns.Contains("Масса") ? rows[0]["Масса"] : null;
-        var nominal = sumCell is null or DBNull ? 0m : Convert.ToDecimal(sumCell);
-        var massVal = massCell is null or DBNull ? 0d : Convert.ToDouble(massCell);
-        var isMoney = nominal != 0m && quantity == 0 && Math.Abs(massVal) < 1e-9;
+        // Денежный – по всем измерителям (этап 6 «новых измерителей», 02.10.2026).
+        var isMoney = ObjectNumericRule.IsMoneyAmounts(Amounts.Read(rows[0].Row));
 
         // Проверка количества: для НЕденежных — «Разрезать» 1 шт., «Разделить» > 1.
         // Денежный проверку количества не проходит (у него количество 0) — ему она не нужна.
@@ -200,7 +195,7 @@ public class SplitObjectsViewModel : CurrentObjectsViewModel
         // окна: после записи возвращать нечего.
         //
         // «Разделить по количеству» (DivideByCount) сюда не входит: там делится КУЧА, и каждая
-        // штука остаётся тем же объектом со своим составом (см. SplitKeepsComposition).
+        // штука остаётся тем же объектом со своим составом (классификатор связей: «доля»).
         if (!DivideByCount && IsComposite(ids[0])
             && !Dialog.Confirm("Вы выбрали составной объект. Если его разрезать, он навсегда "
                 + "утеряет внутреннюю (составную и вещественную) структуру. Продолжить?"))
@@ -208,10 +203,15 @@ public class SplitObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new SplitOperationViewModel(Repo, AppState, Dialog, _shell, ids[0], DivideByCount && !isMoney);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        SplitOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new SplitOperationViewModel(Repo, AppState, Dialog, _shell, ids[0], DivideByCount && !isMoney);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         var ok = _shell.ShowModal(editor);

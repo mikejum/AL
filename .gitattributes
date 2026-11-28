@@ -15,4 +15,9 @@
 # НЕ ДЛЯ ПУБЛИКАЦИИ (решение пользователя, 29.09.2026): git archive – и выгрузка исходников для GitHub,
 # и сборка готовой версии – эти файлы пропускает; в рабочем хранилище они остаются.
 CLAUDE.md export-ignore
+AGENTS.md export-ignore
+/artifacts export-ignore
+/.artifacts export-ignore
+/TestResults export-ignore
+/Подборка* export-ignore
 /Вторая?копия.bat export-ignore

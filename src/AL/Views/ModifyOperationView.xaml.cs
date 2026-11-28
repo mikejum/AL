@@ -1,8 +1,6 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Media.Animation;
 using AL.Services;
 using AL.ViewModels;
 
@@ -16,29 +14,23 @@ namespace AL.Views;
 /// </summary>
 public partial class ModifyOperationView : UserControl
 {
+    private readonly FormFieldFocus _beforeFormFocus;
+    private readonly FormFieldFocus _afterFormFocus;
+    private int _rowNavigationTab;
+
     public ModifyOperationView()
     {
         InitializeComponent();
+        _beforeFormFocus = new FormFieldFocus(BeforeFormGrid);
+        _afterFormFocus = new FormFieldFocus(AfterFormGrid);
 
-        // Заголовок мигает при переключении «Изменить» ↔ «Создать плановые объекты
-        // по образцу»: смена одного слова в длинной строке иначе проходит мимо взгляда.
-        DataContextChanged += (_, e) =>
-        {
-            if (e.NewValue is ModifyOperationViewModel vm)
-            {
-                vm.HeaderChanged += BlinkHeader;
-            }
-        };
-
-        // ПРОСЬБА МОДЕЛИ ВЕРНУТЬ КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ. Подписка по Loaded/Unloaded, а
-        // не по DataContext: окно операции создаётся заново на каждый показ, а отписка по
-        // смене контекста не случилась бы никогда (тот же приём, что в «Рабочем времени»).
+        // Сохранение активной ячейки формы перед сменой записи.
         Loaded += (_, _) =>
         {
             if (DataContext is ModifyOperationViewModel vm)
             {
-                vm.FocusInvalidRequested -= OnFocusInvalidRequested;
-                vm.FocusInvalidRequested += OnFocusInvalidRequested;
+                vm.CurrentRowChanging -= OnCurrentRowChanging;
+                vm.CurrentRowChanging += OnCurrentRowChanging;
             }
         };
 
@@ -46,28 +38,54 @@ public partial class ModifyOperationView : UserControl
         {
             if (DataContext is ModifyOperationViewModel vm)
             {
-                vm.FocusInvalidRequested -= OnFocusInvalidRequested;
+                vm.CurrentRowChanging -= OnCurrentRowChanging;
             }
         };
     }
 
-    /// <summary>
-    /// Встать на помеченное ошибочным поле и выделить значение: ошибку показали в одном месте,
-    /// и править её надо там же.
-    /// </summary>
-    private void OnFocusInvalidRequested() => EditFlow.FocusInvalid(this);
-
-    private void BlinkHeader()
+    /// <summary>Сохранить активную ячейку формы перед переходом к следующему объекту.</summary>
+    private void OnCurrentRowChanging()
     {
-        HeaderBlock?.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation
+        if (DataContext is not ModifyOperationViewModel { RowsIsFormMode: true } vm)
         {
-            From = 0.15,
-            To = 1,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(180)),
-            AutoReverse = true,
-            RepeatBehavior = new RepeatBehavior(2),
-            FillBehavior = FillBehavior.Stop
-        });
+            return;
+        }
+
+        _rowNavigationTab = vm.ActiveTab == 0 ? 0 : 1;
+        var grid = _rowNavigationTab == 0 ? BeforeFormGrid : AfterFormGrid;
+        if (grid.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var focus = (_rowNavigationTab == 0 ? _beforeFormFocus : _afterFormFocus).Capture();
+        grid.CommitEdit(DataGridEditingUnit.Row, true);
+
+        Dispatcher.BeginInvoke(new Action(() => RestoreRowNavigationFocus(vm, focus)),
+            System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+    }
+
+    private void RestoreRowNavigationFocus(ModifyOperationViewModel vm, FormFieldFocusKey? focus)
+    {
+        if (!vm.RowsIsFormMode)
+        {
+            return;
+        }
+
+        var grid = _rowNavigationTab == 0 ? BeforeFormGrid : AfterFormGrid;
+        var fields = _rowNavigationTab == 0 ? vm.BeforeCurrent?.FormFields : vm.AfterCurrent?.FormFields;
+        if (grid.Visibility != Visibility.Visible || fields is null || grid.Items.Count == 0)
+        {
+            return;
+        }
+
+        var target = FormFieldFocusKey.Resolve(focus, fields);
+        if (target is null)
+        {
+            return;
+        }
+
+        FormGridEditorFocus.Focus(grid, target);
     }
 
     private bool _propColumnsBuilt;
@@ -94,27 +112,6 @@ public partial class ModifyOperationView : UserControl
             AddPropColumns(AfterGrid, columns, readOnly: false);
         }
 
-        // Столбец «КОНТРАГЕНТ» — только в «Изменить» И ТОЛЬКО КОГДА СРЕДИ ОБЪЕКТОВ ЕСТЬ
-        // ОБЯЗАТЕЛЬСТВО. Разметка окна общая: её делят «Изменить», «Разобрать» и «Расплавить»;
-        // а у фактических объектов и плановых без контрагента поле пустое и запертое —
-        // показывать такой столбец незачем.
-        if (DataContext is not ModifyOperationViewModel { HasObligation: true })
-        {
-            HideCounterpartyColumn(BeforeGrid);
-            HideCounterpartyColumn(AfterGrid);
-        }
-    }
-
-    private static void HideCounterpartyColumn(DataGrid grid)
-    {
-        foreach (var c in grid.Columns)
-        {
-            if (Lang.Ru(c.Header as string) == "Контрагент")
-            {
-                c.Visibility = Visibility.Collapsed;
-                return;
-            }
-        }
     }
 
     /// <summary>Вставить столбцы свойств после «Названия». Привязка — по индексу свойства в строке.</summary>
@@ -135,6 +132,25 @@ public partial class ModifyOperationView : UserControl
 
         for (var i = 0; i < columns.Count; i++)
         {
+            // Ссылка принадлежит объекту: тот же редактор, что в режиме формы,
+            // со списком субъектов и кнопкой открытия окна выбора.
+            if (!readOnly && grid.Items.OfType<SplitPartRowViewModel>().FirstOrDefault()
+                    ?.CatalogProps.ElementAtOrDefault(i)?.IsLinkChoice == true)
+            {
+                var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+                presenter.SetBinding(ContentPresenter.ContentProperty, new Binding($"CatalogProps[{i}]"));
+                presenter.SetValue(ContentPresenter.ContentTemplateProperty,
+                    (DataTemplate)FindResource("FormIcon_LinkChoice"));
+                var template = new DataTemplate { VisualTree = presenter };
+                grid.Columns.Insert(at + i, new DataGridTemplateColumn
+                {
+                    Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(columns[i])),
+                    CellTemplate = template,
+                    CellEditingTemplate = template
+                });
+                continue;
+            }
+
             var binding = new Binding($"CatalogProps[{i}].Value")
             {
                 Mode = readOnly ? BindingMode.OneWay : BindingMode.TwoWay,
@@ -143,7 +159,7 @@ public partial class ModifyOperationView : UserControl
 
             var column = new DataGridTextColumn
             {
-                Header = columns[i],
+                Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(columns[i])),
                 Binding = binding,
                 IsReadOnly = readOnly,
                 // ШИРИНУ ЗДЕСЬ НЕ ЗАДАЁМ: её поставит общее правило таблиц
@@ -180,7 +196,12 @@ public partial class ModifyOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -188,6 +209,7 @@ public partial class ModifyOperationView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
         }
         else

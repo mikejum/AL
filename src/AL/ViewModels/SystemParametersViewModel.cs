@@ -1,6 +1,3 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.Input;
@@ -15,38 +12,47 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
 {
     private readonly IReferenceRepository _repo;
     private readonly IDialogService _dialog;
+    private readonly Action<string> _restartAfterImport;
+    private readonly Action<string> _restartAfterClear;
 
-    public SystemParametersViewModel(IAppState appState, IReferenceRepository repo, IDialogService dialog)
+    public SystemParametersViewModel(IAppState appState, IReferenceRepository repo, IDialogService dialog,
+        Action<string>? restartAfterImport = null, Action<string>? restartAfterClear = null)
     {
         AppState = appState;
         _repo = repo;
         _dialog = dialog;
+        _restartAfterImport = restartAfterImport ?? (message =>
+        {
+            if (System.Windows.Application.Current is App app)
+                app.Restart(importMessage: message);
+            else
+                _dialog.ShowMessage(message);
+        });
+
+        _restartAfterClear = restartAfterClear ?? (message =>
+        {
+            if (System.Windows.Application.Current is App app)
+                app.Restart(databaseCleared: true, importMessage: message);
+            else
+                _dialog.ShowMessage(message);
+        });
 
         _mainCurrency = UserSettings.Current.MainCurrency ?? string.Empty;
+        DatabaseSections = CreateDatabaseSections();
     }
-
 
     /// <summary>
-    /// НЕСУЩЕСТВУЮЩУЮ ПАПКУ НЕ ПРИНИМАЕМ И НЕ ЗАВОДИМ. Опечатку в пути программа молча
-    /// превратила бы в новую папку где-нибудь в стороне, и файлы искались бы потом долго.
-    /// Возврат через ПОЛЕ, а не через свойство: присваивание свойству позвало бы обработчик
-    /// по второму кругу (тот же приём, что у цены рабочего времени).
+    /// ОСНОВНУЮ ВАЛЮТУ ПЕРЕИМЕНОВАЛИ В СЛОВАРЕ (решение пользователя, 06.10.2026): база уже переименована
+    /// (RenameCurrency), параметр и поле «Основная валюта» идут следом – без вопросов о пересчёте: это то же название.
     /// </summary>
-    private bool AcceptFolder(string? value, out string text)
+    public void AdoptRenamedMainCurrency(string name)
     {
-        text = (value ?? string.Empty).Trim();
-        if (Services.DownloadFolder.IsValid(text))
-        {
-            return true;
-        }
-
-        _dialog.ShowMessage($"Папки «{text}» не существует. Укажите существующую папку.");
-        return false;
+        UserSettings.Current.MainCurrency = name;
+        UserSettings.Current.Save();
+        _mainCurrency = name;
+        OnPropertyChanged(nameof(MainCurrency));
+        OnOpened();
     }
-
-    // «ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ» ПЕРЕЕХАЛА в первое окно «Остатков и оборотов» (решение
-    // пользователя, 16.09.2026): см. BalanceReportSetupViewModel.WorkTimePrice. Хранится там же
-    // (UserSettings.WorkTimePrice), очистка базы по-прежнему её сбрасывает.
 
     /// <summary>
     /// Вход на страницу. Здесь — и только здесь — читается словарь валют: модель живёт от
@@ -66,6 +72,13 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
     /// </summary>
     public void OnOpened()
     {
+        // Пустая основная валюта – «Рубли» (06.10.2026): поле только выбирает из словаря, стёртое вернуть нечем.
+        if (UserSettings.Current.EnsureMainCurrency())
+        {
+            _mainCurrency = UserSettings.Current.MainCurrency;
+            OnPropertyChanged(nameof(MainCurrency));
+        }
+
         var list = LoadCurrencies();
         var main = TextNorm.Normalize(UserSettings.Current.MainCurrency);
         if (main.Length > 0
@@ -80,6 +93,12 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
             {
                 // словарь недоступен — значение всё равно сохранено в параметрах
             }
+        }
+
+        // Список тот же – поле не трогаем (окно запоминается, 09.10.2026: смена списка перестраивала бы поле выбора).
+        if (_currencies is not null && _currencies.SequenceEqual(list, StringComparer.CurrentCulture))
+        {
+            return;
         }
 
         _currencies = list;
@@ -98,6 +117,24 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
     /// </summary>
     [CommunityToolkit.Mvvm.ComponentModel.ObservableProperty]
     private string _mainCurrency = string.Empty;
+
+    /// <summary>
+    /// ЭЛЕМЕНТ СПИСКА, ПОКАЗАННЫЙ В ПОЛЕ «ОСНОВНАЯ ВАЛЮТА» (решение пользователя, 07.10.2026: поле – в «Параметрах системы»,
+    /// только выбор из словаря). Поле показывает выбранный элемент, а не текст, – поэтому отдаём элемент словаря, равный
+    /// основной валюте (без учёта регистра); выбор пользователя приходит в <see cref="MainCurrency"/> из разметки.
+    /// </summary>
+    public string? MainCurrencyItem => Currencies.FirstOrDefault(c => string.Equals(
+        TextNorm.Normalize(c), TextNorm.Normalize(MainCurrency), StringComparison.CurrentCultureIgnoreCase));
+
+    /// <summary>Сменились основная валюта или словарь – и показанный элемент.</summary>
+    protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.PropertyName is nameof(MainCurrency) or nameof(Currencies))
+        {
+            base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(MainCurrencyItem)));
+        }
+    }
 
     partial void OnMainCurrencyChanged(string value)
     {
@@ -180,9 +217,10 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
     ///    есть в базе: это цена денежного объекта новой валюты (доллар стои́т 90 рублей —
     ///    вот и курс). Своего окна для ввода не заводим: число, взятое из головы, разошлось бы
     ///    с записанной ценой того же доллара, и Система стала бы противоречить сама себе;
-    ///  • курса нет или он НЕОДНОЗНАЧЕН (у объектов одной валюты разные цены) — СМЕНУ
-    ///    ЗАПРЕЩАЕМ и говорим, чего не хватает. Пересчёт по выдуманному курсу испортил бы все
-    ///    цены разом, а вернуть их было бы уже нечем;
+    ///  • курса нет или он НЕОДНОЗНАЧЕН (у объектов одной валюты разные цены) — ПЕРЕСЧЁТА
+    ///    НЕТ: говорим, чего не хватает, и спрашиваем «Изменить основную валюту?» (решение пользователя,
+    ///    06.10.2026; прежде смена запрещалась) – «Да» меняет валюту без пересчёта цен. Пересчёт по
+    ///    выдуманному курсу испортил бы все цены разом;
     ///  • курс есть — спрашиваем и пересчитываем ОБЕ таблицы одной транзакцией. Отказ —
     ///    валюта остаётся прежней: менять её, зная, что цены после этого лгут, Система не
     ///    вправе.
@@ -258,7 +296,7 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
                 }
                 catch (Exception ex)
                 {
-                    _dialog.ShowError($"Не удалось переименовать валюту.\n{ex.Message}");
+                    _dialog.ShowError($"Не удалось переименовать валюту. {ex.Message}");
                     return false;
                 }
             }
@@ -266,33 +304,35 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
             return false;   // переименовывать отказался — и сменить валюту нельзя (нет курса)
         }
 
+        // ПЕРЕСЧИТАТЬ НЕЛЬЗЯ – РЕШАЕТ ПОЛЬЗОВАТЕЛЬ (решение пользователя, 06.10.2026; прежде смена запрещалась сообщением
+        // с одной кнопкой): вопрос «Изменить основную валюту?», «Да» – валюта меняется БЕЗ пересчёта (прежние числа цен
+        // читаются в новой валюте – это сказано в тексте), «Нет» – остаётся прежней.
         if (priced.Count == 0)
         {
-            _dialog.ShowMessage(
-                $"Сменить основную валюту на «{newCurrency}» нельзя: неизвестен курс. "
-                + $"Все цены в базе записаны в «{oldCurrency}», и, чтобы выразить их в "
-                + $"«{newCurrency}», нужна цена денежного объекта этой валюты. "
-                + $"Заведите денежный объект с валютой «{newCurrency}», задайте ему цену "
-                + $"(сколько «{oldCurrency}» за единицу) и повторите.");
-            return false;
+            return _dialog.Confirm(
+                $"Курс «{newCurrency}» неизвестен: все цены в базе записаны в «{oldCurrency}», и, чтобы выразить их в "
+                + $"«{newCurrency}», нужна цена денежного объекта этой валюты (сколько «{oldCurrency}» за единицу). "
+                + $"Без курса цены не пересчитаются – прежние числа будут считаться в «{newCurrency}». "
+                + $"Чтобы пересчитать, ответьте «Нет», заведите денежный объект с валютой «{newCurrency}», задайте ему "
+                + "цену и повторите. Изменить основную валюту?");
         }
 
         var rates = priced.Select(x => x.Price).Distinct().ToList();
         if (rates.Count > 1)
         {
-            _dialog.ShowMessage(
-                $"Сменить основную валюту на «{newCurrency}» нельзя: курс неоднозначен. "
-                + $"У денежных объектов этой валюты разные цены – "
+            return _dialog.Confirm(
+                $"Курс «{newCurrency}» неоднозначен: у денежных объектов этой валюты разные цены – "
                 + string.Join(", ", priced.Select(x => $"«{x.Name}» – {x.Price:0.####}"))
-                + ". Оставьте цену только у одного из них или сделайте цены равными: "
-                + "курс пересчёта должен быть единственным.");
-            return false;
+                + $". Без единственного курса цены не пересчитаются – прежние числа будут считаться в «{newCurrency}». "
+                + "Чтобы пересчитать, ответьте «Нет», оставьте цену только у одного из этих объектов или сделайте цены "
+                + "равными и повторите. Изменить основную валюту?");
         }
 
         var rate = rates[0];
+
         if (!_dialog.Confirm(
                 $"Для смены валюты необходимо пересчитать «{oldCurrency}» в «{newCurrency}» "
-                + "в Справочнике объектов и Архиве цен. Пересчитать? "
+                + "в «Свойствах объектов», «Архиве цен» (в том числе цены часа своих и работников) и суммы «Выполненной работы» и «Амортизации». Пересчитать? "
                 + "«Нет» – основная валюта останется прежней."))
         {
             return false;
@@ -312,7 +352,7 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
 
         _dialog.ShowMessage(
             $"Цены пересчитаны из «{oldCurrency}» в «{newCurrency}» по курсу {rate:0.####} – "
-            + "и в справочнике объектов, и в архиве цен. Курсы прошлых лет в базе не хранятся, "
+            + "в «Свойствах объектов», в «Архиве цен» и суммы «Выполненной работы» и «Амортизации». Курсы прошлых лет в базе не хранятся, "
             + "поэтому вся история пересчитана по одному, сегодняшнему соотношению.");
         return true;
     }
@@ -360,13 +400,16 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
 
     /// <summary>
     /// Папка проекта (рядом с AL.sln) — куда окно сохранения смотрит по умолчанию.
-    /// null — программа запущена не из проекта, тогда предложим «Загрузки».
+    /// null — программа запущена не из проекта.
     /// </summary>
     public string? ProjectFolder => _repo.ProjectFolder;
 
+    /// <summary>Начальная папка импорта — рядом с рабочей базой, в том числе в готовой версии.</summary>
+    public string DatabaseFolder => System.IO.Path.GetDirectoryName(_repo.ResolvedDbPath)!;
+
     /// <summary>
     /// Выгрузить рабочую базу в выбранный пользователем файл. Рабочая база лежит в
-    /// %LOCALAPPDATA%\AL и пересборкой не затрагивается; выгрузка — способ и просто забрать
+    /// собственной папке программы; выгрузка — способ и просто забрать
     /// её копию, и положить поверх исходной базы проекта (base.accdb рядом с AL.sln), с
     /// которой программа начинает на чистом месте: очистить базу — выгрузить поверх
     /// base.accdb — получить эталон с актуальной схемой и без данных.
@@ -376,6 +419,13 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
     /// </summary>
     public void ExportDatabaseTo(string path)
     {
+        var selected = DatabaseSections.Where(row => row.Export).Select(row => row.Key).ToHashSet();
+        if (selected.Count == 0)
+        {
+            _dialog.ShowMessage("Выберите разделы для экспорта.");
+            return;
+        }
+
         try
         {
             // КУРСОР ОЖИДАНИЯ: копируется вся база целиком — на заполненной это секунды.
@@ -383,7 +433,7 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
             string saved;
             using (AL.Services.UiBusy.Scope())
             {
-                saved = _repo.ExportDatabase(path);
+                saved = _repo.ExportDatabase(path, CaptureExportSections(selected), selected.Contains(Objects));
             }
 
             _dialog.ShowMessage("База выгружена в файл:\n" + saved);
@@ -405,22 +455,29 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
     /// </summary>
     public void ImportDatabaseFrom(string path)
     {
+        var selected = DatabaseSections.Where(row => row.Import).Select(row => row.Key).ToHashSet();
+        if (selected.Count == 0)
+        {
+            _dialog.ShowMessage("Выберите разделы для импорта.");
+            return;
+        }
+
         if (!_dialog.Confirm(
-                "Заменить рабочую базу базой из файла «" + System.IO.Path.GetFileName(path) + "»? "
-                    + "Прежняя база будет переименована и сохранена в той же папке. "
-                    + "Программа будет перезапущена.",
+                "Импортировать выбранные разделы из файла «" + System.IO.Path.GetFileName(path) + "»? "
+                    + "Резервная копия рабочей базы будет сохранена в той же папке, а программа перезапущена.",
                 "Импорт базы"))
         {
             return;
         }
 
+        // После подтверждения часы держатся до применения всех разделов и перезапуска.
+        using var importBusy = AL.Services.UiBusy.Scope();
         string backup;
+        Action<string>? applySections = null;
         try
         {
-            using (AL.Services.UiBusy.Scope())
-            {
-                backup = _repo.ImportDatabase(path);
-            }
+            backup = _repo.ImportDatabase(path, selected.Contains(Objects),
+                data => applySections = PrepareImportSections(selected, data));
         }
         catch (Exception ex)
         {
@@ -430,138 +487,143 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
 
         AL.Services.DebugLog.Write($"база импортирована из «{path}», прежняя сохранена как «{backup}»");
 
-        _dialog.ShowMessage("База импортирована из файла:\n" + path
-            + "\n\nПрежняя база сохранена как:\n" + backup
-            + "\n\nПрограмма будет перезапущена.");
+        try
+        {
+            applySections!(backup);
+        }
+        catch (Exception ex)
+        {
+            _dialog.ShowError("Не удалось применить все выбранные разделы.\n" + ex.Message
+                + "\n\nРезервная копия базы:\n" + backup + "\n\nПрограмма будет перезапущена.");
+            (System.Windows.Application.Current as App)?.Restart();
+            return;
+        }
 
-        (System.Windows.Application.Current as App)?.Restart();
+        _restartAfterImport($"База импортирована из файла: {path}. "
+            + $"Прежняя база сохранена в папке: {System.IO.Path.GetDirectoryName(backup)}.");
     }
 
-    /// <summary>Вернуть параметры этой страницы к значениям новой базы (см. ClearDatabase).</summary>
-    private void ResetSystemParameters()
+    public static void ForgetUserReportsOnClear()
     {
-        var d = new UserSettings();
-        AppState.IncludeFutureInReports = d.IncludeFutureInReports;
-        AppState.ShowServiceRecords = d.ShowServiceRecords;
-        AppState.AutoPrice = d.AutoPrice;
-        // Коэффициенты перевода (19.09.2026) – в IAppState не вынесены, как и резерв.
-        if (AppState is AL.Services.AppState state)
+        var settings = UserSettings.Current;
+        if (settings.ClearDeletesBalanceReports)
+            ClearSection(Balance);
+        if (settings.ClearDeletesTraceReports)
+            ClearSection(Trace);
+        if (settings.ClearDeletesForms)
+            ClearSection(Forms);
+        if (settings.ClearDeletesPictures)
+            ClearSection(Pictures);
+        else
+            DefaultPictures.Restore(DefaultPictures.FindFolder());
+    }
+
+    private static void ClearSection(string section)
+    {
+        var settings = UserSettings.Current;
+        switch (section)
         {
-            state.AutoFactors = d.AutoFactors;
-            state.UseFactors = d.UseFactors;
-            state.FactorAtPeriodEnd = d.FactorAtPeriodEnd;
+            case Balance:
+                settings.SavedReports.Clear();
+                settings.LastReportSetup = null;
+                break;
+            case Trace:
+                TraceReportStore.DeleteAll();
+                break;
+            case Forms:
+                FormStore.DeleteAll();
+                break;
+            case Pictures:
+                ObjectPictures.DeleteAll();
+                settings.PicturesDeclined.Clear();
+                DefaultPictures.Restore(DefaultPictures.FindFolder());
+                break;
+            case SystemParameters:
+                SystemSection.Capture(new UserSettings()).Apply(settings);
+                break;
+            case Defaults:
+                UserSettings.ForgetDataBoundDefaults();
+                OperationDefaults.RestoreUserComments();
+                break;
         }
-        AppState.ShowWorkTime = d.ShowWorkTime;
-        AppState.ShowElementaryIcon = d.ShowElementaryIcon;
-        AppState.ShowSimpleIcon = d.ShowSimpleIcon;
-        AppState.ShowNonPlannedIcon = d.ShowNonPlannedIcon;
-        AppState.ShowUserTypeIcon = d.ShowUserTypeIcon;
-        AppState.TreeDepth = d.TreeDepth;
-        AppState.UseSystemTime = d.UseSystemTime;
-        AppState.RenameConflictingObjects = d.RenameConflictingObjects;
-        AppState.CreatePacketFields = d.CreatePacketFields;
-        AppState.SyncWithCounterparties = d.SyncWithCounterparties;
-        AppState.AutoLoadMail = d.AutoLoadMail;
-        AppState.WriteOffMethod = d.WriteOffMethod;
-
-        UserSettings.Current.WorkTimePrice = d.WorkTimePrice;
-
-        UserSettings.Current.MainCurrency = d.MainCurrency;
-        _mainCurrency = d.MainCurrency ?? string.Empty;
-        OnPropertyChanged(nameof(MainCurrency));
     }
 
     /// <summary>
-    /// Очистить все пользовательские данные (объекты, операции, справочник объектов),
-    /// оставив только самого пользователя — первую запись справочника субъектов; ей
-    /// возвращается начальное имя «Я сам». Действие необратимо; спрашивает подтверждение.
+    /// «ВОССТАНОВИТЬ ОТЧЕТЫ ПО УМОЛЧАНИЮ» (решение пользователя, 21.10.2026): отчёты, поставляемые с программой, – в исходный вид
+    /// (тот же файл, что заводит их при первом запуске); прочие отчёты пользователя не трогаются.
     /// </summary>
     [RelayCommand]
-    private void ClearDatabase()
+    private void RestoreDefaultReports()
     {
-        if (!_dialog.Confirm(
-                "Удалить все данные и настройки? Останется только субъект «Я сам» (это вы, под "
-                    + "начальным именем) и служебные поля. Действие необратимо.",
-                "Очистка базы"))
+        if (!_dialog.Confirm("Вернуть отчеты по умолчанию в исходный вид? Их изменения будут потеряны, прочие отчеты не изменятся.",
+                "Отчеты по умолчанию"))
         {
             return;
         }
 
+        var restored = AL.Services.DefaultReports.Restore(AL.Services.DefaultReports.FindFile());
+        _dialog.ShowMessage(restored < 0
+            ? "Файл отчетов по умолчанию не найден."
+            : AL.Services.Lang.F("Отчеты по умолчанию восстановлены: {0}.", restored));
+    }
+
+    [RelayCommand]
+    private void ClearDatabase()
+    {
+        var selected = DatabaseSections.Where(row => row.CanClear && row.Clear).ToList();
+        if (selected.Count == 0)
+        {
+            _dialog.ShowMessage("Выберите разделы для очистки.");
+            return;
+        }
+
+        if (!_dialog.Confirm("Очистить выбранные разделы? Действие необратимо, программа после очистки будет перезагружена.", "Очистка базы"))
+            return;
+
         try
         {
-            // КУРСОР ОЖИДАНИЯ: чистятся все таблицы данных разом, и на заполненной базе это
-            // самая долгая операция во всей программе.
-            using (AL.Services.UiBusy.Scope())
+            using (UiBusy.Scope())
             {
-                _repo.ClearAllData();
+                if (selected.Any(row => row.Key == Objects))
+                    ClearObjects();
+                foreach (var row in selected)
+                    ClearSection(row.Key);
+                if (!UserSettings.Current.Save())
+                    throw new System.IO.IOException("Не удалось сохранить настройки очищенных разделов.");
             }
 
-            // МЕНЮ – В НАЧАЛЬНОЕ ПОЛОЖЕНИЕ: пункты, кроме «Добавить», «Удалить» и «Настройки», снова
-            // притушены до первого объекта (решение пользователя, 26.09.2026).
-            AL.Services.DataEvents.RaiseDatabaseCleared();
-
-            // Часть пользовательских настроек привязана к данным: сохранённые отчёты и
-            // настройка «Остатков-оборотов» ссылаются на субъекты и объекты по ID,
-            // которых после очистки уже нет. Их сбрасываем, иначе останутся битые
-            // ссылки. Собственно предпочтения (размеры окна, ширины столбцов, режимы
-            // формы, глубина дерева, галочки, произвольное время) не трогаем — они от
-            // данных не зависят.
-            //
-            // УМОЛЧАНИЯ: свойства фаз и операций при очистке исчезают, а с ними теряют
-            // смысл и умолчания по ним. Остаются пользовательские по «Комментарию» — это
-            // свойство есть у любой операции. СЛУЖЕБНЫЕ ВОЗВРАЩАЮТСЯ К ПЕРВОНАЧАЛЬНЫМ:
-            // их правка пользователя очистку не переживает (см. ForgetDataBoundDefaults) —
-            // очищенная база должна выглядеть как только что заведённая.
-            UserSettings.Current.SavedReports.Clear();
-            UserSettings.Current.LastReportSetup = null;
-            UserSettings.ForgetDataBoundDefaults();
-
-            // А ЗАТЕМ — ЗАВОДСКИЕ УМОЛЧАНИЯ «КОММЕНТАРИЯ» ЗАНОВО. Очистка стирает тексты
-            // вместе с данными (они могли ссылаться на то, чего больше нет), но комментарий
-            // есть у КАЖДОЙ операции, и без него всякая запись выходила безымянной, пока
-            // пользователь не проставит семнадцать строк вручную.
-            OperationDefaults.RestoreUserComments();
-
-            // ПАРАМЕТРЫ СИСТЕМЫ — К ЗАВОДСКИМ (решение пользователя, 08.09.2026): очищенная база
-            // должна выглядеть как только что заведённая, а не помнить чужие галочки. Ставим
-            // через состояние программы — так обновляются и окно, и сохранённые настройки.
-            ResetSystemParameters();
-            UserSettings.Current.Save();
-
-            // ОСНОВНАЯ ВАЛЮТА — СНОВА В СЛОВАРЕ «ВАЛЮТЫ» (решение пользователя, Помощь: после
-            // очистки остаётся «значение «рубли» в словаре допсправочника Валюта»). Очистка снесла
-            // словари полей, а параметр вернулся к «Рубли» — без этой записи валюта пропала бы из
-            // списков до первого захода на эту страницу (см. OnOpened).
-            _repo.AddCurrencyToDictionary(UserSettings.Current.MainCurrency);
-            _currencies = null;
-            OnPropertyChanged(nameof(Currencies));
-
-            // ЗАПОМНЕННЫЙ КОНТРАГЕНТ УДАЛЁН ВМЕСТЕ С ДАННЫМИ: окна «Передать/Получить», «Обменять»
-            // и «Одолжить» подставляют его сами и пошли бы к несуществующему субъекту (найдено
-            // пользователем: удалённый считался «своим», и обмен требовал выбрать его объекты).
-            AppState.LastCounterpartyId = null;
-            AppState.LastCounterpartyName = string.Empty;
-
-            // ТЕКУЩИЙ СУБЪЕКТ мог быть контрагентом — его очистка удалила, и указывать на него
-            // дальше нельзя: окна отбирали бы объекты несуществующего субъекта, а записи ушли бы
-            // с несуществующей ссылкой. Возвращаемся к самому пользователю (первой записи).
-            if (_repo.GetSelfSubject() is { } self)
-            {
-                AppState.CurrentSubjectId = self.Id;
-                if (self.Name.Length > 0)
-                {
-                    AppState.CurrentSubjectName = self.Name;
-                }
-            }
-
-            _dialog.ShowMessage("База очищена.");
-
-            // Зелёная вспышка на кнопке — ПОСЛЕ сообщения: модальное окно закрыло бы её собой.
-            AL.Views.UiFlash.Ok();
+            _restartAfterClear("База очищена.");
         }
         catch (Exception ex)
         {
             _dialog.ShowError("Не удалось очистить базу.\n" + ex.Message);
         }
+    }
+
+    private void ClearObjects()
+    {
+        _repo.ClearAllData();
+        Operators.CurrentId = null;
+        Operators.CurrentLogin = string.Empty;
+        UserSettings.Current.LastOperatorLogin = string.Empty;
+
+        try { _repo.EnsureSelfSubjectObject(); }
+        catch (Exception ex) { DebugLog.Write($"«Я сам» объектом не заведён: {ex.Message}"); }
+
+        DbGuard.ClearJournal(_repo.ResolvedDbPath);
+        _repo.AddCurrencyToDictionary(UserSettings.Current.MainCurrency);
+        _currencies = null;
+        OnPropertyChanged(nameof(Currencies));
+
+        AppState.LastCounterpartyId = null;
+        AppState.LastCounterpartyName = string.Empty;
+        if (_repo.GetSelfSubject() is { } self)
+        {
+            AppState.CurrentSubjectId = self.Id;
+            if (self.Name.Length > 0)
+                AppState.CurrentSubjectName = self.Name;
+        }
+
+        DataEvents.RaiseDatabaseCleared();
     }
 }

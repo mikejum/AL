@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace AL.Services;
 
@@ -40,7 +37,7 @@ public static class DownloadFolder
     {
         get
         {
-            var root = Path.Combine(AppContext.BaseDirectory, "Корреспонденция");
+            var root = Path.Combine(UserSettings.SettingsDirectory, "Корреспонденция");
 
             // ДРУГАЯ БАЗА — ДРУГАЯ ПАПКА, подписанная её именем. Обе копии программы лежат в
             // одном каталоге, и субъекты у них могут зваться одинаково: без этого разделения
@@ -83,10 +80,6 @@ public static class DownloadFolder
     /// </summary>
     public static string OutgoingFor(string? counterpartyName)
         => Own(counterpartyName, incoming: false) ?? Outgoing;
-
-    /// <summary>Папка входящих ОТ ЭТОГО контрагента: его собственная либо общая.</summary>
-    public static string IncomingFor(string? counterpartyName)
-        => Own(counterpartyName, incoming: true) ?? Incoming;
 
     /// <summary>
     /// ГДЕ ИСКАТЬ КОРРЕСПОНДЕНЦИЮ: общая папка И ВСЕ индивидуальные (решение пользователя).
@@ -152,9 +145,9 @@ public static class DownloadFolder
         }
     }
 
-    /// <summary>Обычное место «Загрузок» — запасной вариант прежних настроек.</summary>
+    /// <summary>Запасная папка внутри программы; внешние «Загрузки» автоматически не используются.</summary>
     public static string Default
-        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        => UserSettings.SettingsDirectory;
 
     /// <summary>
     /// Папка ИСХОДЯЩЕЙ корреспонденции: туда программа кладёт наши накладные и ответы.
@@ -207,8 +200,7 @@ public static class DownloadFolder
         }
         catch (Exception ex)
         {
-            // Программа в папке только для чтения (Program Files без прав) — отступаем в
-            // «Загрузки»: выгрузке нужно куда-то писать.
+            // Если подпапка недоступна, возвращаем собственную папку программы.
             DebugLog.Exception($"создание папки корреспонденции «{mine}»", ex);
             return Default;
         }

@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
-using System.Linq;
+﻿using System.Data;
 using System.Windows;
 using System.Windows.Controls;
 using AL.ViewModels;
@@ -11,8 +8,6 @@ namespace AL.Views;
 
 public partial class ReferenceTableView : UserControl
 {
-    /// <summary>Ширина столбца по умолчанию.</summary>
-    private const double DefaultColumnWidth = 133;
 
     /// <summary>Содержимое слева в нижней панели (например, кнопка операции).</summary>
     public static readonly DependencyProperty BottomBarContentProperty =
@@ -70,12 +65,20 @@ public partial class ReferenceTableView : UserControl
     {
         InitializeComponent();
 
+        // «Значение» формы – ширину ведём сами (11.10.2026; см. ReferenceTableView.FormWidth).
+        AttachFormValueFit();
+
         // Таблица и форма показывают одну запись: при возврате в таблицу она ставится
         // заново из модели (см. GridSelectionSync).
         GridSelectionSync.Attach(Grid, () => (DataContext as ReferenceTableViewModel)?.SelectedRow);
 
         // Нижняя таблица выбора «мигает» при добавлении/удалении записей.
         _chosen.Changed += () => FlashEffects.PulseBorder(ChosenFlash);
+
+        // КЛАВИШИ ВЕДЕНИЯ ЗАПИСЕЙ (решение пользователя, 04.10.2026): Insert – добавить, F4 – изменить,
+        // Delete – удалить; там же и тогда же, где видны и доступны три значка.
+        // И ОБРАБОТАННЫЕ: таблица сама помечает Delete своей командой удаления строк (у нас она выключена).
+        AddHandler(KeyDownEvent, new System.Windows.Input.KeyEventHandler(OnRecordKeys), handledEventsToo: true);
 
         // ПРАВОЕ МЕНЮ СТРОК – ДУБЛЬ ПЕРЕТАСКИВАНИЯ (решение пользователя, 25.09.2026): там, где
         // строки тащатся на пункты меню («Справочник объектов», окно выбора «Добавить»), – и меню
@@ -88,6 +91,29 @@ public partial class ReferenceTableView : UserControl
         RowDropMenu.Attach(FormGrid, () => IsPickerMode && (DataContext as ReferenceTableViewModel)?.SelectedRow is { } current
             ? RowsData(new List<DataRowView> { current })
             : null);
+        // Иконки окна выбора (07.10.2026) – меню по всем выделенным, правый щелчок по невыделенной выделяет её одну.
+        IconList.PreviewMouseRightButtonDown += (_, e) =>
+        {
+            if (ItemsControl.ContainerFromElement(IconList, e.OriginalSource as DependencyObject) is ListBoxItem { IsSelected: false } item)
+            {
+                IconList.SelectedItem = item.DataContext;
+            }
+        };
+        RowDropMenu.Attach(IconList, () => CanDragRows
+            ? RowsData(IconList.SelectedItems.OfType<DataRowView>().ToList())
+            : null);
+        IconList.AllowDrop = true;
+        IconList.DragOver += OnIconDragOver;
+        IconList.Drop += OnIconDrop;
+        // Картинки сменились – круги плитки перечитываются (слабая подписка: окон много, модель одна).
+        _picturesListener = () =>
+        {
+            if (IconArea.IsVisible)
+            {
+                IconList.Items.Refresh();
+            }
+        };
+        AL.Services.ObjectPictures.Listen(_picturesListener);
 
         // Окно показано заново — выделение из прошлого раза не в счёт: пользователь его
         // сейчас не видит, а «Выбрать» иначе отправит запись, которую он не выбирал.
@@ -129,8 +155,14 @@ public partial class ReferenceTableView : UserControl
                 && FormGrid.ItemsSource is not System.ComponentModel.ICollectionView)
             {
                 var fields = new System.Windows.Data.CollectionViewSource { Source = objects.CurrentFields }.View;
-                fields.Filter = o => o is not FieldEntry f || !AL.Data.PriceCatalog.IsService(f.Name);
+                fields.Filter = o => o is not FieldEntry f || !AL.Data.PriceCatalog.IsHiddenInOperations(f.Name);
                 FormGrid.ItemsSource = fields;
+            }
+
+            // Режим «Иконки» окна выбора – как оставлен в прошлый раз (07.10.2026).
+            if (IsPickerMode)
+            {
+                RestorePickerMode();
             }
 
             // «Добавить»: краткое проявление верхней таблицы после перетаскивания —
@@ -248,9 +280,13 @@ public partial class ReferenceTableView : UserControl
         }
     }
 
-    /// <summary>Значок «Перейти к операции» (только «Архив цен»).</summary>
+    /// <summary>Значок «Посмотреть операцию» (только «Архив цен»).</summary>
     private void OnOpenOperations(object sender, RoutedEventArgs e)
         => (DataContext as PriceArchiveViewModel)?.OpenOperations();
+
+    /// <summary>«Посмотреть операцию» на ярлыке журнала пар (13.10.2026).</summary>
+    private void OnPairOpenOperation(object sender, RoutedEventArgs e)
+        => (DataContext as ReferenceTableViewModel)?.SelectedPairTab?.OpenOperation();
 
     /// <summary>
     /// Поставить фокус В ЯЧЕЙКУ выбранной строки: только тогда выделение синее (активное).
@@ -294,33 +330,6 @@ public partial class ReferenceTableView : UserControl
     public IReadOnlyList<System.Data.DataRowView> ChosenRows() => _chosen.Rows();
 
     /// <summary>
-    /// Отобранные строки: нижняя таблица «выбор», а если она пуста — выделение в
-    /// верхней. Положить объекты вниз и нажать кнопку либо выделить и нажать —
-    /// равноправные способы отбора.
-    /// </summary>
-    /// <summary>
-    /// Что берётся при нажатии «Выбрать»: содержимое нижней таблицы, а если она пуста —
-    /// строка под курсором, НО ТОЛЬКО ЕСЛИ её выделил пользователь.
-    ///
-    /// Оговорка важна: при переходе в режим формы строка выделяется программно, и без
-    /// проверки в добавление попадал объект, которого пользователь не выбирал.
-    /// </summary>
-    public IReadOnlyList<System.Data.DataRowView> ChosenOrSelectedRows()
-    {
-        var chosen = _chosen.Rows();
-        if (chosen.Count > 0)
-        {
-            return chosen;
-        }
-
-        // Признак живёт в модели: он сбрасывается и при смене режима, и при
-        // перечитывании — там выделение ставится программой и на экране не видно.
-        return DataContext is ReferenceTableViewModel { SelectionMadeByUser: true }
-            ? Grid.SelectedItems.OfType<DataRowView>().ToList()
-            : new List<DataRowView>();
-    }
-
-    /// <summary>
     /// Клавиши, которыми ДВИГАЮТ выделение. Прочие (набор в поиске, переключение режима)
     /// выделением не считаются — иначе «Выбрать» отправит запись, которую пользователь не
     /// выбирал.
@@ -338,19 +347,6 @@ public partial class ReferenceTableView : UserControl
         }
     }
 
-    /// <summary>
-    /// Забыть, что выделение делал пользователь. Вызывается, когда окно выбора отработало
-    /// (вернулись из формы добавления — хоть по «Назад», хоть после записи): выделение на
-    /// экране уже не то, что человек видел, а «Выбрать» иначе отправит его снова.
-    /// </summary>
-    public void ResetUserSelection()
-    {
-        if (DataContext is ReferenceTableViewModel vm)
-        {
-            vm.SelectionMadeByUser = false;
-        }
-    }
-
     /// <summary>Убрать из выбора всё разом — кнопка с корзиной.</summary>
     private void OnClearChosen(object sender, RoutedEventArgs e)
     {
@@ -358,29 +354,8 @@ public partial class ReferenceTableView : UserControl
         UpdateChosenCount();
     }
 
-    /// <summary>Очистить выбор (после успешного добавления).</summary>
-    public void ClearChosen()
-    {
-        _chosen.Clear();
-
-        // Отбор мог быть сделан выделением — снимаем и его, иначе кнопка повторит
-        // добавление тех же объектов.
-        Grid.UnselectAll();
-        UpdateChosenCount();
-
-        // В режиме ФОРМЫ снятие выделения обнуляет текущую запись (SelectedItem→SelectedRow),
-        // и форма после добавления оставалась ПУСТОЙ (позиция «0 / N»). Таблица к этому
-        // моменту уже перечитана — показываем первую запись снова, чтобы форма
-        // перерисовалась. Выбором пользователя это не считается (SelectionMadeByUser уже
-        // сброшен), поэтому повторного добавления не будет.
-        if (DataContext is ReferenceTableViewModel { IsFormMode: true } vm &&
-            vm.View is { Count: > 0 } view)
-        {
-            vm.SelectedRow = view[0];
-        }
-    }
-
-    private void OnSave(object sender, RoutedEventArgs e) => CurrentObjectsView.SaveReport(DataContext);
+    private void OnSave(object sender, RoutedEventArgs e)
+        => CurrentObjectsView.SaveReport((DataContext as ReferenceTableViewModel)?.SelectedPairTab ?? DataContext);   // открытая таблица (13.10.2026)
 
     /// <summary>
     /// Первый текстовый (нечисловой) столбец растягиваем на «*», чтобы таблица
@@ -426,6 +401,7 @@ public partial class ReferenceTableView : UserControl
         // считаются ПО ВСЕМ объектам названия, включая выбывшие: объект, добавленный и тут же
         // израсходованный сборкой, из текущих исчезает, но название своих свойств не теряет.
         // У названия, под которым объектов не заводили, во всех трёх столбцах знак вопроса.
+        // «Цены и коэффициенты» – те же значки, только для вида (решение пользователя, 07.10.2026): правятся они в «Свойствах объектов».
         if (DataContext is ObjectsRefViewModel)
         {
             InsertCatalogTraitColumns(grid);
@@ -503,9 +479,6 @@ public partial class ReferenceTableView : UserControl
         {
             return;
         }
-
-        // Запрет правки ширины — здесь, а не в разметке: GridColumns.Apply его включает.
-        ChosenGrid.CanUserResizeColumns = false;
 
         var actual = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(
             DataGridColumn.ActualWidthProperty, typeof(DataGridColumn));
@@ -775,10 +748,17 @@ public partial class ReferenceTableView : UserControl
     {
         var traits = new (string Header, string Key, string Tip)[]
         {
-            ("Фт", "CatalogTypeIconCell", "Формат: штучный, весовой, денежный"),
+            ("Фт", "CatalogTypeIconCell", "Формат: " + AL.Data.ObjectTraits.FormatWordsList),
             ("Сч", "CatalogCompositeIconCell", "Составные части: элементарный, составной"),
             ("Вщ", "CatalogComplexIconCell", "Вещественный состав: простой, сложный"),
         };
+
+        // «Ст» – статья названия (решение пользователя, 17.10.2026): только в «Свойствах объектов» – там она и выбирается (форма, окно
+        // записи); в «Коэффициентах» и окне выбора «Добавить» её нет.
+        if (DataContext is ObjectsRefViewModel { PriceView: false } && !IsPickerMode)
+        {
+            traits = traits.Append((AL.Data.ObjectArticle.ShortName, "CatalogArticleIconCell", "Статья баланса")).ToArray();
+        }
 
         // В СПИСКЕ — ТОЛЬКО ЗНАЧКИ (замечание пользователя, 11.09.2026). Неизвестное свойство задаётся
         // выпадающим словарём в форме записи и в окне добавления/правки записи (ObjectsRefViewModel).
@@ -829,7 +809,7 @@ public partial class ReferenceTableView : UserControl
         // показываются: операция ими не распоряжается. Гасим столбец и в верхней таблице, и в
         // нижней («выбор») — обе строят столбцы этим же обработчиком.
         if (IsPickerMode && DataContext is ObjectsRefViewModel
-            && AL.Data.PriceCatalog.IsService(e.PropertyName))
+            && AL.Data.PriceCatalog.IsHiddenInOperations(e.PropertyName))
         {
             e.Cancel = true;
             return;
@@ -839,6 +819,30 @@ public partial class ReferenceTableView : UserControl
         // пользователем оставляем как есть (см. Lang.Field). В ДЕРЕВЕ СТРУКТУРЫ те же имена
         // не переводятся вовсе: там они не надписи, а данные, которые пользователь правит.
         e.Column.Header = Lang.Field(e.PropertyName);
+
+        // ЧИСЛОВОЕ ПОЛЕ – СО ЗВЁЗДОЧКОЙ (решение пользователя, 05.10.2026): «Калории*», под таблицей –
+        // пояснение (см. NumericField).
+        if (DataContext is ReferenceTableViewModel numericOwner && numericOwner.IsNumericField(e.PropertyName))
+        {
+            e.Column.Header = Lang.Field(e.PropertyName) + AL.Data.NumericField.Mark;
+        }
+
+        // ССЫЛКА НА СУБЪЕКТА – С ДВУМЯ ЗВЁЗДОЧКАМИ, в ячейке – имя субъекта, а не ключ (решение пользователя, 10.10.2026).
+        if (DataContext is ReferenceTableViewModel linkOwner && linkOwner.IsLinkField(e.PropertyName))
+        {
+            e.Column = new DataGridTextColumn
+            {
+                Header = Lang.Field(e.PropertyName) + AL.Data.SubjectLink.Mark,
+                Width = DataGridLength.Auto,
+                MinWidth = 60,
+                SortMemberPath = e.PropertyName,
+                Binding = new System.Windows.Data.Binding(e.PropertyName)
+                {
+                    Converter = new LinkCellConverter(linkOwner)
+                }
+            };
+            return;
+        }
 
         // Ширина = максимум из ширины заголовка и содержимого ячеек.
         e.Column.Width = DataGridLength.Auto;
@@ -897,8 +901,8 @@ public partial class ReferenceTableView : UserControl
                 factor.Setters.Add(new Setter(TextBlock.PaddingProperty, new Thickness(8, 0, 8, 0)));
                 typed.ElementStyle = factor;
 
-                // НЕВОЗМОЖНЫЙ КОЭФФИЦИЕНТ – КРЕСТИК (решение пользователя, 25.09.2026): у штучного
-                // «М→К», у весового «К→М» не бывает, и пустая ячейка выглядела бы как «не задан».
+                // НЕВОЗМОЖНЫЙ КОЭФФИЦИЕНТ – КРЕСТИК (решение пользователя, 25.09.2026): пары без своего
+                // измерителя у названия не бывает (у денежного – никакой), и пустая ячейка выглядела бы как «не задан».
                 // Вторая привязка – к измерителю названия, чтобы ячейка менялась вместе с ним.
                 if (DataContext is ObjectsRefViewModel or PriceArchiveViewModel && AL.Data.PriceCatalog.IsFactor(e.PropertyName))
                 {
@@ -915,7 +919,10 @@ public partial class ReferenceTableView : UserControl
             }
             else if (e.PropertyType == typeof(decimal) || e.PropertyType == typeof(decimal?))
             {
-                tb.StringFormat = "0.00";
+                // «ЦЕНА» В «СВОЙСТВАХ ОБЪЕКТОВ» И «АРХИВЕ ЦЕН» – С РАЗДЕЛИТЕЛЕМ ТЫСЯЧ, как числа в прочих
+                // таблицах (решение пользователя, 03.10.2026): таблица только для чтения, цену правят
+                // форма и окно записи – их поля ввода разделителя не получают.
+                tb.StringFormat = DataContext is ObjectsRefViewModel or PriceArchiveViewModel ? "#,##0.00" : "0.00";
                 tb.ConverterCulture = System.Globalization.CultureInfo.CurrentCulture;
 
                 // ДЕНЬГИ — ПО ПРАВОМУ КРАЮ, как все числа в программе: так разряды стоят под
@@ -928,6 +935,25 @@ public partial class ReferenceTableView : UserControl
                 money.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right));
                 money.Setters.Add(new Setter(TextBlock.PaddingProperty, new Thickness(8, 0, 8, 0)));
                 typed.ElementStyle = money;
+            }
+            // ПОЛЬЗОВАТЕЛЬСКОЕ СВОЙСТВО ОБЪЕКТА-СУБЪЕКТА – КРЕСТИК (решение пользователя, 09.10.2026): у людей свойств объекта
+            // нет, пустая ячейка читалась бы как «не задано». Вторая привязка – к формату названия, как у коэффициентов.
+            else if (DataContext is ObjectsRefViewModel or PriceArchiveViewModel && AL.Data.PriceCatalog.IsCurrency(e.PropertyName))
+            {
+                var cell = new System.Windows.Data.MultiBinding { Converter = new FactorCellConverter(), ConverterParameter = e.PropertyName };
+                cell.Bindings.Add(new System.Windows.Data.Binding { Path = tb.Path });
+                cell.Bindings.Add(new System.Windows.Data.Binding(ObjectsRefViewModel.TraitType));
+                typed.Binding = cell;
+                typed.SortMemberPath = e.PropertyName;
+            }
+            else if (e.PropertyType == typeof(string) && DataContext is ObjectsRefViewModel
+                     && ObjectsRefViewModel.IsUserPropertyColumn(e.PropertyName))
+            {
+                var cell = new System.Windows.Data.MultiBinding { Converter = new SubjectPropertyCellConverter() };
+                cell.Bindings.Add(new System.Windows.Data.Binding { Path = tb.Path });
+                cell.Bindings.Add(new System.Windows.Data.Binding(ObjectsRefViewModel.TraitType));
+                typed.Binding = cell;
+                typed.SortMemberPath = e.PropertyName;
             }
         }
 
@@ -944,10 +970,9 @@ public partial class ReferenceTableView : UserControl
         headerStyle.Setters.Add(new Setter(FrameworkElement.ToolTipProperty,
             string.Equals(e.PropertyName, AL.Data.PriceCatalog.Price, StringComparison.OrdinalIgnoreCase)
                 ? "Служебное свойство: цена в основной валюте"
-                : string.Equals(e.PropertyName, AL.Data.PriceCatalog.ToMass, StringComparison.OrdinalIgnoreCase)
-                    ? "Служебное свойство: масса = собственный измеритель объекта × коэффициент"
-                    : string.Equals(e.PropertyName, AL.Data.PriceCatalog.ToQty, StringComparison.OrdinalIgnoreCase)
-                        ? "Служебное свойство: количество = собственный измеритель объекта × коэффициент"
+                // Коэффициент перевода: значение – от собственного измерителя названия (см. Factor).
+                : AL.Data.Factors.ByColumn(e.PropertyName) is { } headerFactor
+                    ? AL.Services.Lang.F("Служебное свойство: коэффициент перевода «{0}» – сколько единиц другого измерителя пары приходится на единицу собственного измерителя объекта", TraitTooltipConverter.FactorTitle(headerFactor))
                 : e.PropertyName is "Название" or "Имя"
                     || string.Equals(e.PropertyName, AL.Data.PriceCatalog.Moment, StringComparison.OrdinalIgnoreCase)
                     ? "Служебное свойство"
@@ -961,6 +986,12 @@ public partial class ReferenceTableView : UserControl
     /// </summary>
     private void OnEditRecord(object sender, RoutedEventArgs e)
     {
+        if ((DataContext as ReferenceTableViewModel)?.SelectedPairTab is { } pairs)
+        {
+            pairs.EditSelected();   // ярлык пары (13.10.2026)
+            return;
+        }
+
         if (DataContext is not ReferenceTableViewModel vm)
         {
             return;
@@ -1078,6 +1109,102 @@ public partial class ReferenceTableView : UserControl
         // его изнутри закрывающегося окна значило бы показать дерево поверх модального окна
         // (заблокированное меню, нет заголовка, отбирается фокус ввода).
         panel.RunPendingNavigation();
+    }
+
+    /// <summary>
+    /// Insert / F4 / Delete – значки «Добавить/Изменить/Удалить запись». В поле ввода (правка ячейки, строка поиска)
+    /// клавиши остаются полю; страница без значков правки (окно выбора) их не принимает.
+    /// </summary>
+    internal void OnRecordKeys(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (!ShowEditButtons
+            || DataContext is not ReferenceTableViewModel { CanEditRecords: true }
+            || System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None
+            || e.OriginalSource is System.Windows.Controls.Primitives.TextBoxBase
+                or System.Windows.Controls.ComboBox or System.Windows.Controls.PasswordBox)
+        {
+            return;
+        }
+
+        // Ячейка в правке (флажок, словарь) – клавиши ей.
+        if (e.OriginalSource is DependencyObject source
+            && FindAncestor<DataGridCell>(source) is { IsEditing: true })
+        {
+            return;
+        }
+
+        // Клавиша – своему справочнику: вложенный справочник (если есть) решает сам.
+        if (e.OriginalSource is DependencyObject origin && !ReferenceEquals(FindAncestor<ReferenceTableView>(origin), this))
+        {
+            return;
+        }
+
+        // Insert ловит главное окно (TryAddRecordByKey): добавлению строка не нужна, и фокус может быть вне таблицы.
+        switch (e.Key)
+        {
+            case System.Windows.Input.Key.F4:
+                e.Handled = true;
+                OnEditRecord(this, new RoutedEventArgs());
+                break;
+            case System.Windows.Input.Key.Delete:
+                if (DataContext is ReferenceTableViewModel { CanDeleteShown: false })
+                {
+                    break;
+                }
+
+                e.Handled = true;
+                OnDeleteRecords(this, new RoutedEventArgs());
+                break;
+        }
+    }
+
+    /// <summary>Insert из главного окна: «Добавить запись», если значки правки здесь видны и доступны.</summary>
+    public bool TryAddRecordByKey()
+    {
+        if (!ShowEditButtons || DataContext is not ReferenceTableViewModel { CanAddShown: true })
+        {
+            return false;
+        }
+
+        OnAddRecord(this, new RoutedEventArgs());
+        return true;
+    }
+
+    /// <summary>Первый видимый справочник внутри <paramref name="root"/> (встроенное окно либо страница).</summary>
+    public static ReferenceTableView? FindShown(DependencyObject root)
+    {
+        for (var i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is UIElement { IsVisible: false })
+            {
+                continue;
+            }
+
+            if (child is ReferenceTableView view)
+            {
+                return view;
+            }
+
+            if (FindShown(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static T? FindAncestor<T>(DependencyObject? node) where T : DependencyObject
+    {
+        while (node is not null and not T)
+        {
+            node = node is System.Windows.Media.Visual or System.Windows.Media.Media3D.Visual3D
+                ? System.Windows.Media.VisualTreeHelper.GetParent(node)
+                : LogicalTreeHelper.GetParent(node);
+        }
+
+        return node as T;
     }
 
     /// <summary>
@@ -1205,7 +1332,7 @@ public partial class ReferenceTableView : UserControl
     /// </summary>
     private void OnFormVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (IsPickerMode && FormGrid.IsVisible)
+        if ((IsPickerMode || DataContext is ObjectsRefViewModel { PriceView: true }) && FormGrid.IsVisible)
         {
             PickerNavigation.FocusCurrentCell(FormGrid, selectFirstIfNone: true);
         }
@@ -1216,7 +1343,7 @@ public partial class ReferenceTableView : UserControl
     /// При старте выделения нет — его не навязываем.</summary>
     private void OnTableVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (IsPickerMode && Grid.IsVisible)
+        if ((IsPickerMode || DataContext is ObjectsRefViewModel { PriceView: true }) && Grid.IsVisible)
         {
             PickerNavigation.FocusCurrentCell(Grid, selectFirstIfNone: false);
         }
@@ -1295,7 +1422,13 @@ public partial class ReferenceTableView : UserControl
     /// <summary>Удалить выбранные записи (одну или несколько).</summary>
     private void OnDeleteRecords(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not ReferenceTableViewModel vm)
+        if ((DataContext as ReferenceTableViewModel)?.SelectedPairTab is { } pairs)
+        {
+            pairs.DeleteSelected();   // ярлык пары (13.10.2026; у журнала пар – ничего)
+            return;
+        }
+
+        if (DataContext is not ReferenceTableViewModel vm || !vm.CanDeleteRecords)
         {
             return;
         }
@@ -1309,6 +1442,32 @@ public partial class ReferenceTableView : UserControl
         vm.DeleteRows(rows);
     }
 
+    /// <summary>
+    /// ПЕРЕОЦЕНИТЬ выделенные («Свойства объектов», 30.09.2026): в таблице – выделенные строки, в
+    /// форме – показанная запись. Процент не годится – курсор в поле процента, набранное выделено.
+    /// </summary>
+    private void OnRevalue(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not AL.ViewModels.ObjectsRefViewModel vm)
+        {
+            return;
+        }
+
+        var rows = vm.IsFormMode
+            ? (vm.SelectedRow is { } one ? new List<DataRowView> { one } : new List<DataRowView>())
+            : Grid.SelectedItems.OfType<DataRowView>().ToList();
+
+        if (vm.Revalue(rows) == AL.ViewModels.ObjectsRefViewModel.RevalueOutcome.BadPercent)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                RevalueBox.Focus();
+                System.Windows.Input.Keyboard.Focus(RevalueBox);
+                RevalueBox.SelectAll();
+            }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+    }
+
     /// <summary>Прокрутить таблицу к выбранной строке (в т.ч. при навигации по записям).</summary>
     private void OnGridSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -1316,12 +1475,449 @@ public partial class ReferenceTableView : UserControl
         {
             Grid.ScrollIntoView(Grid.SelectedItem);
         }
+
+        // Выделение таблицы – зеркалом в поле иконок (выбор кнопками окна, переходы).
+        SyncIconsFromGrid();
+    }
+
+    // ==================== Режим «Иконки» окна выбора «Добавить» (решение пользователя, 07.10.2026) ====================
+    // Режим – самого окна, а не модели: модель «Свойств объектов» общая со страницей «Настройки», где иконок нет.
+    // Все действия окна (двойной щелчок, Enter, «Выбрать», «Скопировать в окно выбора») берут выделение ТАБЛИЦЫ –
+    // поле иконок держит его зеркалом в обе стороны, как в списках объектов.
+
+    /// <summary>Ключ памяти режима окна выбора «Добавить» (4 – иконки, 0 – таблица или форма модели).</summary>
+    public const string PickerViewKey = "add:picker:view";
+
+    private readonly Action _picturesListener;
+    private bool _pickerIcons;
+    private bool _syncingMode;
+    private bool _syncingIcons;
+    private DataRowView? _pendingIcon;
+
+    /// <summary>Показаны ли иконки (для проверок).</summary>
+    public bool IsIconMode => _pickerIcons;
+
+    private void RestorePickerMode()
+    {
+        var vm = DataContext as ReferenceTableViewModel;
+        var mode = UserSettings.Current.GetViewMode(PickerViewKey, 0) == 4 ? 4 : vm?.IsFormMode == true ? 1 : 0;
+        RestorePickerIconSize();
+        ApplyPickerMode(mode, save: false);
+    }
+
+    // ==================== Вид иконок «Добавить» (решение пользователя, 07.10.2026; как в списках объектов) ====================
+
+    /// <summary>Ключ памяти вида иконок окна выбора «Добавить» (0 – крупные, 1 – мелкие, 2 – список).</summary>
+    public const string PickerIconSizeKey = "add:picker:icons";
+
+    private void RestorePickerIconSize()
+    {
+        _syncingMode = true;
+        try
+        {
+            PickerIconSize.ItemsSource ??= AL.ViewModels.CurrentObjectsViewModel.IconSizeNames;
+            PickerIconSize.SelectedIndex = Math.Clamp(UserSettings.Current.GetViewMode(PickerIconSizeKey, 0), 0, 2);
+        }
+        finally
+        {
+            _syncingMode = false;
+        }
+
+        ApplyPickerIconSize(PickerIconSize.SelectedIndex);
+    }
+
+    private void OnPickerIconSizeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingMode || PickerIconSize.SelectedIndex < 0)
+        {
+            return;
+        }
+
+        ApplyPickerIconSize(PickerIconSize.SelectedIndex);
+        UserSettings.Current.SetViewMode(PickerIconSizeKey, PickerIconSize.SelectedIndex);
+        UserSettings.Current.Save();
+    }
+
+    /// <summary>
+    /// Вид иконок, как в Проводнике: крупные – круг, название под ним, строками; мелкие – кружок, название справа, строками;
+    /// список – то же столбцами сверху вниз, прокрутка вбок.
+    /// </summary>
+    private void ApplyPickerIconSize(int size)
+    {
+        var small = size != 0;
+        IconList.ItemTemplate = (DataTemplate)FindResource(small ? "RefIconItemSmall" : "RefIconItemLarge");
+        IconList.Tag = small ? "small" : null;   // строки ниже – по нему стиль строки списка
+        var panel = new FrameworkElementFactory(typeof(IconWrapPanel));   // виртуализированная (09.10.2026)
+        if (size == 2)
+        {
+            panel.SetValue(IconWrapPanel.OrientationProperty, Orientation.Vertical);
+        }
+
+        IconList.ItemsPanel = new ItemsPanelTemplate(panel);
+        ScrollViewer.SetHorizontalScrollBarVisibility(IconList, size == 2 ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(IconList, size == 2 ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto);
+    }
+
+    private void OnPickerModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingMode)
+        {
+            ApplyPickerMode(PickerModeBox.Mode, save: true);
+        }
+    }
+
+    /// <summary>Плитка иконок привязана к списку (см. AttachIcons).</summary>
+    private bool _iconsAttached;
+
+    /// <summary>
+    /// ПЛИТКА ИКОНОК ПРИВЯЗАНА К СПИСКУ ТОЛЬКО В РЕЖИМЕ «ИКОНКИ» (замер 09.10.2026, тест 181; как в списках объектов –
+    /// CurrentObjectsView.AttachIcons): плитка не виртуализирована и строила элемент на каждую запись и скрытой – в каждой
+    /// таблице справочников, где иконок не бывает вовсе. Признак снимается ДО отвязки: отвязка снимает выделение плитки, и
+    /// перенос выделения в таблицу (OnIconSelectionChanged) стёр бы его и там.
+    /// </summary>
+    private void AttachIcons(bool on)
+    {
+        if (on == _iconsAttached)
+        {
+            return;
+        }
+
+        _iconsAttached = on;
+        if (on)
+        {
+            IconList.SetBinding(ItemsControl.ItemsSourceProperty, new System.Windows.Data.Binding("View"));
+            IconList.SetBinding(System.Windows.Controls.Primitives.Selector.SelectedItemProperty,
+                new System.Windows.Data.Binding("SelectedRow") { Mode = System.Windows.Data.BindingMode.TwoWay });
+        }
+        else
+        {
+            System.Windows.Data.BindingOperations.ClearBinding(IconList, System.Windows.Controls.Primitives.Selector.SelectedItemProperty);
+            System.Windows.Data.BindingOperations.ClearBinding(IconList, ItemsControl.ItemsSourceProperty);
+        }
+    }
+
+    /// <summary>Режим окна выбора: 0 – таблица, 1 – форма (они у модели), 4 – иконки (у окна).</summary>
+    public void ApplyPickerMode(int mode, bool save)
+    {
+        _pickerIcons = mode == 4;
+        _syncingMode = true;
+        try
+        {
+            PickerModeBox.Mode = mode;
+        }
+        finally
+        {
+            _syncingMode = false;
+        }
+
+        AttachIcons(_pickerIcons);
+        DataArea.Visibility = _pickerIcons ? Visibility.Collapsed : Visibility.Visible;
+        IconArea.Visibility = _pickerIcons ? Visibility.Visible : Visibility.Collapsed;
+        PickerPictures.Visibility = _pickerIcons ? Visibility.Visible : Visibility.Collapsed;
+        PickerIconSize.Visibility = PickerPictures.Visibility;
+        if (DataContext is ReferenceTableViewModel vm)
+        {
+            if (!_pickerIcons)
+            {
+                vm.IsFormMode = mode == 1;
+            }
+            else if (vm.SelectedRow is null && vm.View is { Count: > 0 } view)
+            {
+                vm.SelectedRow = view[0]; // строке состояния нужно название
+            }
+        }
+
+        if (save)
+        {
+            UserSettings.Current.SetViewMode(PickerViewKey, _pickerIcons ? 4 : 0);
+            UserSettings.Current.Save();
+        }
+
+        if (_pickerIcons)
+        {
+            SyncIconsFromGrid();
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (IconList.SelectedItem is { } selected)
+                {
+                    IconList.ScrollIntoView(selected);
+                    IconList.UpdateLayout();   // плитка виртуализирована: иконка строится раскладкой после прокрутки
+                    (IconList.ItemContainerGenerator.ContainerFromItem(selected) as ListBoxItem)?.Focus();
+                }
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>Привести выделение <paramref name="target"/> к <paramref name="source"/> разницей (без мгновенной пустоты).</summary>
+    private static void Mirror(System.Collections.IList source, System.Collections.IList target)
+    {
+        var want = source.OfType<DataRowView>().ToList();
+        foreach (var row in want.Where(r => !target.Contains(r)).ToList())
+        {
+            target.Add(row);
+        }
+
+        foreach (var row in target.OfType<DataRowView>().Where(r => !want.Contains(r)).ToList())
+        {
+            target.Remove(row);
+        }
+    }
+
+    private void SyncIconsFromGrid()
+    {
+        if (_syncingIcons || !_pickerIcons)
+        {
+            return;
+        }
+
+        _syncingIcons = true;
+        try
+        {
+            Mirror(Grid.SelectedItems, IconList.SelectedItems);
+        }
+        finally
+        {
+            _syncingIcons = false;
+        }
+    }
+
+    private void OnIconSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        e.Handled = true; // не путать с выбором таблиц окна
+        if (_syncingIcons || !_iconsAttached)
+        {
+            return;
+        }
+
+        _syncingIcons = true;
+        try
+        {
+            Mirror(IconList.SelectedItems, Grid.SelectedItems);
+        }
+        finally
+        {
+            _syncingIcons = false;
+        }
+    }
+
+    private void OnIconMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        _dragStart = e.GetPosition(null);
+        _pendingIcon = null;
+        if (ItemsControl.ContainerFromElement(IconList, e.OriginalSource as DependencyObject) is not ListBoxItem item)
+        {
+            return;
+        }
+
+        // Выделил пользователь – «Выбрать» возьмёт выделенное (как щелчок по строке таблицы).
+        if (DataContext is ReferenceTableViewModel vm)
+        {
+            vm.SelectionMadeByUser = true;
+        }
+
+        // Нажатие в выделенной пачке без Ctrl/Shift пачку не сбрасывает – её можно тащить; не потащили – при
+        // отпускании остаётся она одна (как в таблице, OnTopGridMouseDown).
+        if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.None
+            && item.IsSelected && IconList.SelectedItems.Count > 1 && item.DataContext is DataRowView row)
+        {
+            _pendingIcon = row;
+            item.Focus();
+            e.Handled = true;
+        }
+    }
+
+    private void OnIconMouseUp(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (_pendingIcon is { } row)
+        {
+            _pendingIcon = null;
+            foreach (var other in IconList.SelectedItems.Cast<object>().Where(item => !ReferenceEquals(item, row)).ToArray())
+                IconList.SelectedItems.Remove(other);
+            IconList.SelectedItem = row;
+        }
+    }
+
+    private void OnIconMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        if (_isDragging || !CanDragRows || e.LeftButton != System.Windows.Input.MouseButtonState.Pressed
+            || ItemsControl.ContainerFromElement(IconList, e.OriginalSource as DependencyObject) is not ListBoxItem)
+        {
+            return;
+        }
+
+        var pos = e.GetPosition(null);
+        if (Math.Abs(pos.X - _dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(pos.Y - _dragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var rows = IconList.SelectedItems.OfType<DataRowView>().ToList();
+        if (rows.Count == 0)
+        {
+            return;
+        }
+
+        _pendingIcon = null;
+        _isDragging = true;
+        try
+        {
+            DragDrop.DoDragDrop(IconList, new DataObject(ChosenTableController.DragFormat, rows), DragDropEffects.Copy);
+        }
+        finally
+        {
+            _isDragging = false;
+        }
+    }
+
+    /// <summary>Двойной щелчок по иконке – как по строке: выделенное уходит в нижнюю таблицу выбора.</summary>
+    private void OnIconDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(IconList, e.OriginalSource as DependencyObject) is ListBoxItem)
+        {
+            OnRowDoubleClick(sender, e);
+        }
+    }
+
+    private void OnIconKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            e.Handled = true;
+            OnRowDoubleClick(sender, e);
+            return;
+        }
+
+        // Ctrl+C / Ctrl+V – копировать и вставить картинку, как в списках объектов.
+        if (System.Windows.Input.Keyboard.Modifiers == System.Windows.Input.ModifierKeys.Control)
+        {
+            if (e.Key == System.Windows.Input.Key.C)
+            {
+                e.Handled = true;
+                CopyPicture();
+            }
+            else if (e.Key == System.Windows.Input.Key.V)
+            {
+                e.Handled = true;
+                PastePicture();
+            }
+        }
+    }
+
+    // ---- Значки картинки (шаблон RefPictureButtons; логика – ObjectPictureCommands, общая со списками объектов) ----
+
+    private string? PickedName => (DataContext as ObjectsRefViewModel)?.SelectedObjectName;
+
+    /// <summary>
+    /// Действие с картинкой – ОТЛОЖЕННО: окно масштаба и фокуса останавливает работу (встроенное окно), а звать его
+    /// посреди броска из Проводника нельзя – Проводник ждал бы конца броска.
+    /// </summary>
+    private void LaterPicture(Action<string?, IShellHost, IDialogService> action)
+    {
+        if (DataContext is ReferenceTableViewModel vm)
+        {
+            var name = PickedName;
+            Dispatcher.BeginInvoke(new Action(() => action(name, vm.Shell, vm.Dialogs)),
+                System.Windows.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    private void OnPictureChoose(object sender, RoutedEventArgs e)
+    {
+        if (PickedName is null)
+        {
+            return;
+        }
+
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = PictureClipboard.ImageFilter(), Title = Lang.T("Картинка объекта") };
+        if (dialog.ShowDialog(Window.GetWindow(this)) == true)
+        {
+            var file = dialog.FileName;
+            LaterPicture((name, shell, d) => ObjectPictureCommands.EditFromFile(name, file, shell, d));
+        }
+    }
+
+    private void OnPictureCopy(object sender, RoutedEventArgs e) => CopyPicture();
+
+    private void OnPicturePaste(object sender, RoutedEventArgs e) => PastePicture();
+
+    private void OnPictureClear(object sender, RoutedEventArgs e)
+        => LaterPicture((name, _, d) => ObjectPictureCommands.Clear(name, d));
+
+    private void CopyPicture() => PictureClipboard.Copy(PickedName);
+
+    private void PastePicture()
+    {
+        if (PickedName is null)
+        {
+            return;
+        }
+
+        var content = PictureClipboard.Read();
+        if (content.From is { } from)
+        {
+            LaterPicture((name, _, d) => ObjectPictureCommands.Duplicate(from, name, d));
+        }
+        else if (content.File is { } file)
+        {
+            LaterPicture((name, shell, d) => ObjectPictureCommands.EditFromFile(name, file, shell, d));
+        }
+        else
+        {
+            LaterPicture((name, shell, d) => ObjectPictureCommands.EditFromClipboard(name, content.Image, shell, d));
+        }
+    }
+
+    /// <summary>Файл картинки из Проводника, брошенный на иконку; прочее – как у таблицы (возврат из нижней таблицы).</summary>
+    private void OnIconDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            OnTopDragOver(sender, e);
+            return;
+        }
+
+        e.Effects = DroppedPicture(e, out _) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnIconDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            OnTopDrop(sender, e);
+            return;
+        }
+
+        if (DroppedPicture(e, out var item) is not { } file || item is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        IconList.SelectedItem = item.DataContext; // картинка – для этого названия, выделено оно одно
+        LaterPicture((name, shell, d) => ObjectPictureCommands.EditFromFile(name, file, shell, d));
+    }
+
+    private string? DroppedPicture(DragEventArgs e, out ListBoxItem? item)
+    {
+        item = ItemsControl.ContainerFromElement(IconList, e.OriginalSource as DependencyObject) as ListBoxItem;
+        return item is not null && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: 1 } files
+               && ObjectPictures.IsImageFile(files[0])
+            ? files[0]
+            : null;
     }
 
     /// <summary>Добавить записи через встроенную форму с ярлыками (несколько за раз).</summary>
     private void OnAddRecord(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not ReferenceTableViewModel vm)
+        if ((DataContext as ReferenceTableViewModel)?.SelectedPairTab is { } pairs)
+        {
+            pairs.Add();   // ярлык пары (13.10.2026)
+            return;
+        }
+
+        if (DataContext is not ReferenceTableViewModel vm || !vm.CanAddRecords)
         {
             return;
         }
@@ -1333,6 +1929,7 @@ public partial class ReferenceTableView : UserControl
         }
 
         var tabs = new List<ObjectTab> { new(initial, null, "Запись № 1") };
+        IReadOnlySet<string>? addedSubjects = null;
 
         var panel = new TabbedAddPanel(
             vm.Shell,
@@ -1342,7 +1939,15 @@ public partial class ReferenceTableView : UserControl
             () => vm.BuildFields(null),
             vm.UniqueColumn,
             operationFields: null,
-            commit: (data, _) => vm.SaveRecords(data.Select(d => d.Fields).ToList()),
+            commit: (data, _) =>
+            {
+                var records = data.Select(d => d.Fields).ToList();
+                if (!vm.SaveRecords(records))
+                    return false;
+                if (vm is SubjectsViewModel)
+                    addedSubjects = GridSelectionSync.RecordNames(records, vm.UniqueColumn);
+                return true;
+            },
             hideTabs: true,
             fieldColumnHeader: "Свойства",
             okText: "Сохранить",
@@ -1358,26 +1963,20 @@ public partial class ReferenceTableView : UserControl
         }
 
         vm.Shell.ShowModal(panel);
+        if (addedSubjects is { } names)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (ReferenceEquals(DataContext, vm))
+                    GridSelectionSync.SelectByNames(Grid, vm.UniqueColumn, names);
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
 
         // ОТЛОЖЕННЫЙ ПЕРЕХОД В ДЕРЕВО — только теперь, когда окно уже развернулось: открыть
         // его изнутри закрывающегося окна значило бы показать дерево поверх модального окна
         // (заблокированное меню, нет заголовка, отбирается фокус ввода).
         panel.RunPendingNavigation();
     }
-
-    /// <summary>
-    /// Двойной клик по строке. В режиме выбора — копирует строку в «выбор». В справочнике
-    /// субъектов — устанавливает текущего субъекта. В остальных справочниках правка
-    /// выполняется прямо в ячейках таблицы (отдельное окно не открывается).
-    /// </summary>
-    /// <summary>
-    /// Просьба перейти к следующему окну. СЕЙЧАС не используется: двойной щелчок и Enter
-    /// лишь кладут записи в нижнюю таблицу выбора (см. ниже), а переход выполняет только
-    /// кнопка «Выбрать». Событие оставлено на случай, если окну-хозяину снова понадобится
-    /// переход по записи.
-    /// </summary>
-#pragma warning disable CS0067 // оставлено на будущее (переход по записи) — см. комментарий выше
-    public event EventHandler? PickRequested;
 #pragma warning restore CS0067
 
     private void OnRowDoubleClick(object sender, RoutedEventArgs e)
@@ -1401,7 +2000,10 @@ public partial class ReferenceTableView : UserControl
             return;
         }
 
-        if (DataContext is SubjectsViewModel subjects)
+        // ДВОЙНОЙ ЩЕЛЧОК ДЕЛАЕТ ТЕКУЩИМ ТОЛЬКО НА «СВОИХ» (решение пользователя, 30.09.2026): на
+        // «Чужих» и «Работниках» он ничего не делает – текущим их не сделать, а сообщение об этом
+        // на каждый двойной щелчок лишь мешало.
+        if (DataContext is SubjectsViewModel { SelectedSideTab: AL.Data.SubjectSide.OwnTab } subjects)
         {
             subjects.SetAsCurrentSubject();
         }
@@ -1447,7 +2049,12 @@ public partial class ReferenceTableView : UserControl
         // Правку открываем СЛЕДУЮЩИМ тактом: строка могла быть только что прокручена в
         // видимую часть, и её ячейки к этому мигу ещё не построены (виртуализация) —
         // BeginEdit тогда открылся бы «на строке», а не в ячейке.
-        Dispatcher.BeginInvoke(new Action(() => Grid.BeginEdit()),
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            Grid.BeginEdit();
+            if (Grid.ItemContainerGenerator.ContainerFromItem(rowView) is DataGridRow row)
+                UiFlash.Flash(row, error: true);
+        }),
             System.Windows.Threading.DispatcherPriority.Background);
     }
 
@@ -1511,11 +2118,46 @@ public partial class ReferenceTableView : UserControl
         }
     }
 
+    /// <summary>
+    /// «ПОСМОТРЕТЬ ЦЕНУ» В ДОПСПРАВОЧНИКЕ ВАЛЮТ (решение пользователя, 01.10.2026): как в окнах объектов –
+    /// «Свойства объектов» на названии записи; с Ctrl – сразу правка цены.
+    /// </summary>
+    private void OnCurrencyPrice(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not ReferenceTableViewModel vm || vm.SelectedRow is not System.Data.DataRowView row
+            || !row.Row.Table.Columns.Contains(vm.UniqueColumn)
+            || row[vm.UniqueColumn]?.ToString()?.Trim() is not { Length: > 0 } name)
+        {
+            return;
+        }
+
+        (Application.Current?.MainWindow?.DataContext as MainViewModel)
+            ?.OpenObjectPrice(name, edit: (System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0);
+    }
+
+    private void OnCurrencyPriceTipOpening(object sender, ToolTipEventArgs e)
+    {
+        if (sender is FrameworkElement el)
+        {
+            el.ToolTip = AL.Services.Lang.T((System.Windows.Input.Keyboard.Modifiers & System.Windows.Input.ModifierKeys.Control) != 0
+                ? "Изменить цену" : "Посмотреть цену");
+        }
+    }
+
     private void OnPriceArchive(object sender, RoutedEventArgs e)
     {
         if (DataContext is ReferenceTableViewModel vm)
         {
             vm.OpenPriceArchive();
+        }
+    }
+
+    /// <summary>Кнопка «Коэффициенты» таблицы «Свойства объектов» (28.10.2026).</summary>
+    private void OnFactors(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is ObjectsRefViewModel { OpenFactors: { } open })
+        {
+            open();
         }
     }
 

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -13,6 +10,7 @@ namespace AL.Tests;
 /// ЗАПОМИНАНИЕ ОКОН (тест пользователя № 33, 15.09.2026). В Системе у окон несколько режимов
 /// просмотра: таблица, форма, дерево, сеть. В каждый зашли и вышли. Должно быть:
 /// а) окно открывается на том режиме, с которого пользователь последний раз вышел.
+/// Исключение с 27.11.2026: один объект на стороне выполнения открывается формой.
 ///
 /// По каждому окну и каждому его режиму: окно открыто, режим переключён, окно закрыто — и открытое
 /// заново окно стоит на том же режиме. Режимы запоминаются в настройках программы; тест возвращает
@@ -88,10 +86,6 @@ public sealed class ViewModeMemoryTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -146,36 +140,16 @@ public sealed class ViewModeMemoryTests : IDisposable
                 return new(() => new CurrentOperationsViewModel(_db.Repo, NewState(), _dialog, _shell), "IsFormMode", TableForm);
             case "Все объекты":
                 Add("Болт", qty: 5);
-                return new(() => new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell), "IsFormMode", TableForm);
+                return new(() => ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell), "IsFormMode", TableForm);
             case "Справочник объектов":
                 return new(() => new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, _dialog, _shell),
                     "IsFormMode", TableForm);
             case "Умолчания":
                 return new(() => new DefaultsViewModel(_db.Repo, _dialog), "IsFormMode", TableForm);
-            case "Составные части":
-            {
-                var kit = Merge("Узел", false, Add("Болт", qty: 1), Add("Гайка", qty: 1));
-                return new(() => new ComplectViewModel(_db.Repo, NewState(), _dialog, _shell, kit), "ViewMode", new object[] { 0, 1, 2 });
-            }
             case "Разобрать (выбор частей)":
             {
                 var kit = Merge("Узел", false, Add("Болт", qty: 1), Add("Гайка", qty: 1));
                 return new(() => new DisassemblePartsViewModel(_db.Repo, NewState(), _dialog, _shell, kit), "ViewMode", new object[] { 0, 1, 2 });
-            }
-            case "Вещественный состав":
-            {
-                var alloy = Merge("Смесь", true, Add("Песок", mass: 10d), Add("Глина", mass: 5d));
-                return new(() => new MaterialCompositionViewModel(_db.Repo, NewState(), _dialog, _shell, alloy, "Смесь"), "ViewMode", new object[] { 0, 1, 2 });
-            }
-            case "История объекта":
-            {
-                var bolt = Add("Болт", qty: 5);
-                return new(() => new ObjectHistoryTreeViewModel(_db.Repo, NewState(), _dialog, _shell, bolt, "Болт"), "ViewMode", new object[] { 3 }); // только «Сеть» (решение пользователя, 29.09.2026)
-            }
-            case "Поставщики":
-            {
-                var bolt = Add("Болт", qty: 5);
-                return new(() => new ObjectSuppliersViewModel(_db.Repo, _dialog, _shell, bolt, "Болт"), "ViewMode", new object[] { 0, 1 });
             }
             case "Собрать":
             {
@@ -190,7 +164,7 @@ public sealed class ViewModeMemoryTests : IDisposable
             case "Разобрать":
             {
                 var kit = Merge("Узел", false, Add("Болт", qty: 1), Add("Гайка", qty: 1));
-                var root = _db.Repo.GetObjectHistory(kit, false, 10, new[] { 3, 4, 6, 7, 8 })!;
+                var root = _db.Repo.GetComposition(kit, 10)!;
                 return new(() => new DisassembleOperationViewModel(_db.Repo, _dialog, _shell, root,
                         new List<(ComplectRow, IReadOnlyList<int>)> { (new ComplectRow(root.Children[0]), new[] { 0 }) }),
                     "RowsIsFormMode", TableForm);
@@ -235,11 +209,6 @@ public sealed class ViewModeMemoryTests : IDisposable
                 var bolt = Add("Болт", qty: 5);
                 return new(() => new DeleteOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { bolt }), "BeforeIsFormMode", TableForm);
             }
-            case "Рабочее время":
-            {
-                var bolt = Add("Болт", qty: 5);
-                return new(() => new WorkTimeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { bolt }), "RowsIsFormMode", TableForm);
-            }
             case "Обменять (Было)":
             case "Обменять (Станет)":
             {
@@ -260,10 +229,10 @@ public sealed class ViewModeMemoryTests : IDisposable
     public static IEnumerable<object[]> Windows => new[]
     {
         "Текущие объекты", "Текущие операции", "Все объекты", "Справочник объектов", "Умолчания",
-        "Составные части", "Разобрать (выбор частей)", "Вещественный состав", "История объекта", "Поставщики",
+        "Разобрать (выбор частей)",
         // «Расплавить» не входит: обе стороны у него всегда форма, переключатель скрыт (см. окно).
         "Собрать", "Разрезать", "Разобрать", "Разложить (выбор веществ)", "Разложить", "Изменить",
-        "Актуализировать", "Актуализировать плановое удаление", "Удалить", "Рабочее время",
+        "Актуализировать", "Актуализировать плановое удаление", "Удалить",
         "Обменять (Было)", "Обменять (Станет)"
     }.Select(w => new object[] { w });
 
@@ -298,8 +267,22 @@ public sealed class ViewModeMemoryTests : IDisposable
             // Открыли заново.
             var second = Loaded(c.Open());
             var shown = second.GetType().GetProperty(c.Property)!.GetValue(second);
+            var single = second switch
+            {
+                ModifyOperationViewModel v => v.BeforeRows.Count == 1,
+                DeleteOperationViewModel v => v.BeforeRows.Count == 1,
+                MergeOperationViewModel v => v.BeforeRows.Count == 1,
+                ExchangeOperationViewModel v => (c.Property == "BeforeIsFormMode" ? v.BeforeRows.Count : v.AfterRows.Count) == 1,
+                ActualizeOperationViewModel v => !v.HasManyObjects,
+                ActualizeDeleteViewModel => true,
+                DisassembleOperationViewModel v => v.AfterRows.Count == 1,
+                DecomposeOperationViewModel v => v.Parts.Count == 1,
+                SplitOperationViewModel v => v.Parts.Count == 1,
+                _ => false
+            };
+            var expected = single ? true : mode;
             _out.WriteLine($"«{window}»: вышли с {c.Property} = {mode}, открылось на {shown}");
-            if (!Equals(shown, mode))
+            if (!Equals(shown, expected))
             {
                 failures.Add($"вышли с {mode}, открылось на {shown}");
             }

@@ -1,0 +1,139 @@
+<UserControl x:Class="AL.Views.ReportChartView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views">
+    <!-- ДИАГРАММА ОТЧЁТА (решения пользователя, 23.10.2026): рядом с таблицей «Остатков и оборотов» и итога «Трассировки». Сверху –
+         ветвь, столбец и вид; ниже – сама диаграмма (OxyPlot, рисует код) и пояснение, что в неё не вошло. -->
+    <UserControl.Resources>
+        <!-- Светлый список – копия LightCombo настройки отчёта; текст слева (подписи ветвей длинные). -->
+        <Style x:Key="ChartCombo" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="Black" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="White" BorderBrush="#B0B0B0"
+                                                BorderThickness="1" CornerRadius="2">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="26" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="1" Background="#E6E6E6"
+                                                        BorderBrush="#B0B0B0" BorderThickness="1,0,0,0"
+                                                        CornerRadius="0,2,2,0">
+                                                    <Path HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          Fill="#333333" Data="M0,0 L9,0 L4.5,6 Z" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#7A7A7A" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <ContentPresenter Margin="8,0,32,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                              Content="{TemplateBinding SelectionBoxItem}" IsHitTestVisible="False" />
+
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                <Border Background="White" BorderBrush="#B0B0B0" BorderThickness="1"
+                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+                                    <ScrollViewer MaxHeight="360">
+                                        <ItemsPresenter />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Foreground" Value="Black" />
+                        <Setter Property="Padding" Value="8,3" />
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ChartLabel" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Foreground" Value="#333333" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+        </Style>
+    </UserControl.Resources>
+
+    <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+        <DockPanel>
+            <!-- Ветвь, столбец, вид – полоса, как строка пути отчёта; в узком окне переносится. -->
+            <Border DockPanel.Dock="Top" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="0,0,0,1" Padding="8,4">
+                <WrapPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Margin="0,2,14,2">
+                        <TextBlock Style="{StaticResource ChartLabel}" Text="{views:Loc Ветвь:}" />
+                        <Grid>
+                            <ComboBox x:Name="BranchBox" Style="{StaticResource ChartCombo}"
+                                      ItemsSource="{Binding Branches}" SelectedItem="{Binding Branch}"
+                                      ToolTip="{Binding Branch.Path}">
+                                <ComboBox.ItemContainerStyle>
+                                    <Style TargetType="ComboBoxItem">
+                                        <Setter Property="Foreground" Value="Black" />
+                                        <Setter Property="Padding" Value="{Binding Indent}" />
+                                    </Style>
+                                </ComboBox.ItemContainerStyle>
+                            </ComboBox>
+                            <!-- Ветвь сменилась вслед за строкой – зелёная рамка мигает, как у поля «Субъект:» (решение пользователя, 25.10.2026). -->
+                            <Border x:Name="BranchFlash" IsHitTestVisible="False" Margin="-4"
+                                    BorderBrush="#3FB950" BorderThickness="2" Opacity="0" />
+                        </Grid>
+                    </StackPanel>
+                    <!-- Числовое поле в отчёте одно – списка «Столбец» нет (решение пользователя, 25.10.2026). -->
+                    <StackPanel x:Name="ColumnPanel" Orientation="Horizontal" Margin="0,2,14,2">
+                        <TextBlock Style="{StaticResource ChartLabel}" Text="{views:Loc Столбец:}" />
+                        <ComboBox x:Name="ColumnBox" Style="{StaticResource ChartCombo}"
+                                  ItemsSource="{Binding Columns}" SelectedItem="{Binding Column}"
+                                  ToolTip="{Binding Column.Caption}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,2">
+                        <TextBlock Style="{StaticResource ChartLabel}" Text="{views:Loc Вид:}" />
+                        <ComboBox x:Name="KindBox" Style="{StaticResource ChartCombo}"
+                                  ItemsSource="{Binding Kinds}" SelectedIndex="{Binding KindIndex}">
+                            <!-- Невозможный вид – притушен и не выбирается (решение пользователя, 23.10.2026). -->
+                            <ComboBox.ItemContainerStyle>
+                                <Style TargetType="ComboBoxItem">
+                                    <Setter Property="Foreground" Value="Black" />
+                                    <Setter Property="Padding" Value="8,3" />
+                                    <Setter Property="IsEnabled" Value="{Binding IsEnabled}" />
+                                    <Style.Triggers>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter Property="Foreground" Value="#A8A8A8" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ComboBox.ItemContainerStyle>
+                        </ComboBox>
+                    </StackPanel>
+                </WrapPanel>
+            </Border>
+            <!-- Что в диаграмму не вошло («?», «×», «Прочие»). -->
+            <TextBlock x:Name="NoteText" DockPanel.Dock="Bottom" Margin="10,0,10,8" FontSize="13" Foreground="#666666"
+                       TextWrapping="Wrap" />
+            <Grid>
+                <ContentControl x:Name="PlotHost" Margin="6" Focusable="False" />
+                <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="14"
+                           Foreground="#888888" Visibility="Collapsed" Text="{views:Loc Нет данных для диаграммы.}" />
+            </Grid>
+        </DockPanel>
+    </Border>
+</UserControl>

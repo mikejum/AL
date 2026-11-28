@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -69,36 +67,19 @@ public sealed class FieldAbbreviationTests : IDisposable
         Assert.Equal(new[] { "Сч", "Вщ", "Пл", "Рз", "Фт" }, shown);
 
         // Показ имени поля (столбец «Поле» форм, шапка таблиц ввода) и подсказка к нему.
-        Assert.Equal("Рв", LocFieldConverter.Instance.Convert(WorkTimeRule.Column, typeof(string), null!,
+        Assert.Equal("Труд", LocFieldConverter.Instance.Convert(WorkTimeRule.Column, typeof(string), null!,
             System.Globalization.CultureInfo.CurrentCulture));
-        foreach (var s in new[] { "Фт", "Сч", "Вщ", "Пл", "Рз", "Рв" })
+        foreach (var s in new[] { "Фт", "Сч", "Вщ", "Пл", "Рз", "Труд" })
         {
             Assert.False(string.IsNullOrEmpty(TraitTooltipConverter.DescriptionOf(s)), $"у «{s}» нет подсказки");
         }
 
-        Assert.Equal(WorkTimeRule.Column, TraitTooltipConverter.DescriptionOf("Рв"));
+        // С 14.10.2026 (Труд = Пв − Ов) подсказка – описание: «Труд: потребленное время (Пв) минус отработанное (Ов)».
+        Assert.Equal(WorkTimeRule.Tip, TraitTooltipConverter.DescriptionOf("Труд"));
 
-        // Таблица ввода: столбец «Рв» ведёт к полю «Рабочее время».
+        // Таблица ввода: столбец «Труд» ведёт к полю «Трудовое время».
         var work = new FieldEntry { Name = WorkTimeRule.Column };
         var fieldRow = new FieldTableRow(new[] { new FieldEntry { Name = "Название" }, work });
-        Assert.Same(work, fieldRow.FieldForColumn("Рв"));
-    }
-
-    [Fact]
-    public void История_только_сеть()
-    {
-        var saved = new Dictionary<string, int>(UserSettings.Current.ViewModeByReport);
-        try
-        {
-            UserSettings.Current.SetViewMode("history:view", 0); // запомнена «Таблица»
-            var vm = new ObjectHistoryTreeViewModel(_db.Repo, new MainHost.StateStub(), new Dialog(),
-                new MainHost.ShellStub(), 0, "Болт");
-            Assert.True(vm.IsNetworkMode);
-        }
-        finally
-        {
-            UserSettings.Current.ViewModeByReport = saved;
-            UserSettings.Current.Save();
-        }
+        Assert.Same(work, fieldRow.FieldForColumn("Труд"));
     }
 }

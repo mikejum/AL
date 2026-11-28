@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -34,12 +32,22 @@ public partial class ComplectView : UserControl
             RestoreTreeWidths();
             AL.Services.UserSettings.WorkTimeShownChanged -= OnWorkTimeShownChanged;
             AL.Services.UserSettings.WorkTimeShownChanged += OnWorkTimeShownChanged;
+            if (Vm is { } vm)
+            {
+                // Показ О, Д, П известен после чтения состава (этап 6 «новых измерителей»).
+                vm.Shown.PropertyChanged -= OnShownMeasuresChanged;
+                vm.Shown.PropertyChanged += OnShownMeasuresChanged;
+            }
         };
 
         Unloaded += (_, _) =>
         {
             SaveTreeWidths();
             AL.Services.UserSettings.WorkTimeShownChanged -= OnWorkTimeShownChanged;
+            if (Vm is { } vm)
+            {
+                vm.Shown.PropertyChanged -= OnShownMeasuresChanged;
+            }
         };
     }
 
@@ -96,24 +104,102 @@ public partial class ComplectView : UserControl
         ("Вщ", ColVsh),
         ("Пл", ColPl),
         ("Иерархия", ColTree),
+        // «Число» и «Ед.» – новый интерфейс величин (10.10.2026).
+        ("Число", ColNum),
+        ("Ед.", ColUnit),
         ("Кол-во", ColQty),
         ("Масса", ColMass),
         ("Номинал", ColSum),
-        ("Рв", ColWork),
+        // О, Д, П (этап 6 «новых измерителей», 02.10.2026).
+        ("Объём", ColVol),
+        ("Длина", ColLen),
+        ("Площадь", ColArea),
+        ("Труд", ColWork),
         ("Субъект", ColSubj),
     };
+
+    /// <summary>Столбцы шапки дерева для О, Д, П (этап 6 «новых измерителей», 02.10.2026).</summary>
+    private (AL.Data.Measure M, ColumnDefinition Column)[] MeasureColumns => new[]
+    {
+        (AL.Data.Measures.Volume, ColVol),
+        (AL.Data.Measures.Length, ColLen),
+        (AL.Data.Measures.Area, ColArea),
+    };
+
+    /// <summary>Показывается ли измеритель: по правилу окна, а без модели – по флажку показа.</summary>
+    private bool MeasureShown(AL.Data.Measure m) => Vm?.Shown.Has(m) ?? AL.Services.MeasureDisplay.IsOn(m);
+
+    /// <summary>Спрятан ли столбец сейчас: «Рв» без показа либо О, Д, П без величин и флажка.</summary>
+    private bool IsHiddenColumn(ColumnDefinition column)
+        => (ReferenceEquals(column, ColWork) && !AL.Services.UserSettings.Current.ShowWorkTime)
+           || MeasureColumns.Any(x => ReferenceEquals(x.Column, column) && !MeasureShown(x.M))
+           || IsUnitModeHidden(column);
+
+    /// <summary>
+    /// О, Д, П ПРЯЧУТСЯ НУЛЕВОЙ ШИРИНОЙ – тем же порядком, что «Рв» (см. ApplyWorkColumn): у столбца
+    /// сетки видимости нет, а строки дерева берут ширину из этой же шапки.
+    /// </summary>
+    private void ApplyMeasureColumns()
+    {
+        foreach (var (m, column) in MeasureColumns)
+        {
+            var shown = MeasureShown(m);
+            column.MinWidth = shown ? 40 : 0;
+            column.Width = new GridLength(shown ? 80 : 0);
+        }
+
+        ApplyUnitColumns();
+    }
+
+    /// <summary>
+    /// НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (ошибка пользователя, 10.10.2026): в нём вместо К, М, Н, О, Д, П – «Число» и «Ед.» (список
+    /// единиц), как в таблицах; в прежнем – наоборот. Лишние столбцы – нулевой шириной, их заголовки, черты и ручки – прочь.
+    /// </summary>
+    private bool IsUnitModeHidden(ColumnDefinition column)
+        => AL.ViewModels.NumberUnitPreview.Enabled
+            ? ReferenceEquals(column, ColQty) || ReferenceEquals(column, ColMass) || ReferenceEquals(column, ColSum)
+              || MeasureColumns.Any(x => ReferenceEquals(x.Column, column))
+            : ReferenceEquals(column, ColNum) || ReferenceEquals(column, ColUnit);
+
+    private void ApplyUnitColumns()
+    {
+        if (ColTree.Parent is not System.Windows.Controls.Grid header)
+        {
+            return;
+        }
+
+        foreach (var column in header.ColumnDefinitions.Where(IsUnitModeHidden))
+        {
+            column.MinWidth = 0;
+            column.Width = new GridLength(0);
+        }
+
+        foreach (UIElement child in header.Children)
+        {
+            var index = System.Windows.Controls.Grid.GetColumn(child);
+            if (index < header.ColumnDefinitions.Count && IsUnitModeHidden(header.ColumnDefinitions[index]))
+            {
+                child.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+
+    /// <summary>Набор показываемых измерителей сменился (окно прочитало объекты) – ширины заново.</summary>
+    private void OnShownMeasuresChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        => RestoreTreeWidths();
 
     /// <summary>Вернуть ширины, запомненные в прошлых сеансах.</summary>
     private void RestoreTreeWidths()
     {
         ApplyWorkColumn();
+        ApplyMeasureColumns();
 
         foreach (var (key, column) in SizedColumns)
         {
             // СПРЯТАННЫЙ СТОЛБЕЦ ШИРИНЫ НЕ БЕРЁТ: запомненные точки вернули бы ему место, и в
             // шапке зияла бы пустая полоса без заголовка (заголовок, черта и ручка спрятаны
             // видимостью). Так же устроена «История объекта».
-            if (ReferenceEquals(column, ColWork) && !AL.Services.UserSettings.Current.ShowWorkTime)
+            if (IsHiddenColumn(column))
             {
                 continue;
             }
@@ -154,7 +240,7 @@ public partial class ComplectView : UserControl
         {
             // СПРЯТАННЫЙ «Рв» СВОЮ ШИРИНУ НЕ ПЕРЕЗАПИСЫВАЕТ: сейчас она нулевая, и запись
             // затёрла бы ту, что пользователь выставил при включённом показе.
-            if (ReferenceEquals(column, ColWork) && !AL.Services.UserSettings.Current.ShowWorkTime)
+            if (IsHiddenColumn(column))
             {
                 continue;
             }
@@ -633,8 +719,7 @@ public partial class ComplectView : UserControl
 
         if (Picker is null)
         {
-            DragTreeNodeToMenu(sender);
-            return;
+            return;   // в отчёте дерево тащили только на пункты меню – это снято (решение пользователя, 09.10.2026)
         }
 
         var items = MarkedItems();
@@ -652,38 +737,14 @@ public partial class ComplectView : UserControl
             data.SetData(ItemFormat, items[0]);
             data.SetData(DraggedObject.DragFormat, items
                 .Select(i => new DraggedObject(i.ObjectId, i.Composite, i.Complex, i.Planned,
-                    (i.Quantity ?? 0) < 0 || (i.Mass ?? 0d) < 0d || (i.Sum ?? 0m) < 0m,
+                    i.Amounts.AnyNegative,
                     // ОБЯЗАТЕЛЬСТВО несём с собой: операции, которым обещанное запрещено,
                     // проверяют признак ещё при наведении — иначе пункт зеленел бы, а бросок
                     // заканчивался отказом.
-                    i.Obligation))
+                    i.Obligation, Name: i.Name, Money: ToolPickViewModel.IsMoney(i.Amounts)))
                 .ToList());
 
             DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Move | DragDropEffects.Copy);
-        }
-        finally
-        {
-            _dragging = false;
-        }
-    }
-
-    /// <summary>
-    /// ВЫДЕЛЕННЫЙ УЗЕЛ ДЕРЕВА – НА ПУНКТ ЛЕВОГО МЕНЮ (быстрый переход: «Вещественный состав»,
-    /// «История объекта», «Поставщики объекта» и операции), в точности как из дерева «Истории
-    /// объекта» (ObjectHistoryTreeView.OnTreeMouseMove). Переносится сам объект, а не строка списка:
-    /// у дерева её нет. Строка вопросов («состав не установить») – не объект, её не тащим.
-    /// </summary>
-    private void DragTreeNodeToMenu(object sender)
-    {
-        if (TreeNodeData() is not { } data)
-        {
-            return;
-        }
-
-        _dragging = true;
-        try
-        {
-            DragDrop.DoDragDrop((DependencyObject)sender, data, DragDropEffects.Copy);
         }
         finally
         {
@@ -697,7 +758,7 @@ public partial class ComplectView : UserControl
     /// </summary>
     private IDataObject? TreeNodeData()
         => Picker is null && Vm?.SelectedTreeNode is { } node && !node.IsUnknownRow && node.Id > 0
-            ? ObjectHistoryTreeView.DragData(node)
+            ? HistoryTree.DragData(node)
             : null;
 
     /// <summary>Объекты для перетаскивания из дерева: помеченные Ctrl+щелчком либо один выбранный.</summary>
@@ -730,19 +791,6 @@ public partial class ComplectView : UserControl
         }
 
         return result;
-    }
-
-    private void StartDrag(DependencyObject source, ComplectRow row)
-    {
-        _dragging = true;
-        try
-        {
-            DragDrop.DoDragDrop(source, new DataObject(RowFormat, row), DragDropEffects.Move);
-        }
-        finally
-        {
-            _dragging = false;
-        }
     }
 
     /// <summary>Строка из перетаскиваемых данных, если она оттуда, откуда ждём.</summary>
@@ -866,5 +914,14 @@ public partial class ComplectView : UserControl
 
         Picker.Remove(row);
         e.Handled = true;
+    }
+
+    /// <summary>Список кнопки «Разделить» новой кнопки «1. Объекты» (27.10.2026).</summary>
+    private void OnDivideList(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is IDivideWindow window)
+        {
+            DivideMenu.Open(DividePick, DivideArrow, window);
+        }
     }
 }

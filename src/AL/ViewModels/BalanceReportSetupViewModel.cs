@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Data;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -23,6 +20,39 @@ public sealed class SubjectChoice
     public int Id { get; }
 
     public string Name { get; }
+}
+
+/// <summary>
+/// ПОЛЬЗОВАТЕЛЬСКИЙ ИЗМЕРИТЕЛЬ (решение пользователя, 05.10.2026): числовое поле объектов (категория-путь
+/// и имя) с галочкой – строка списка «Пользовательские измерители» вкладки «Числовые измерители».
+/// </summary>
+public sealed partial class UserMeasureChoice : ObservableObject
+{
+    public UserMeasureChoice(string category, string name)
+    {
+        Category = category;
+        Name = name;
+    }
+
+    public string Category { get; }
+
+    public string Name { get; }
+
+    /// <summary>Подпись: имя поля и (мельче) путь – у одноимённых полей разных ветвей.</summary>
+    public string Caption => Name + AL.Data.NumericField.Mark;
+
+    public string Path => Category;
+
+    /// <summary>Единица, в которой строится столбец (решение пользователя, 09.10.2026; ярлык поля «Единиц измерения»).</summary>
+    public ReportUnitPick? Unit { get; init; }
+
+    [ObservableProperty]
+    private bool _isChecked;
+
+    /// <summary>Галочку переставили – настройка отчёта изменилась.</summary>
+    public event Action? Changed;
+
+    partial void OnIsCheckedChanged(bool value) => Changed?.Invoke();
 }
 
 /// <summary>
@@ -84,7 +114,7 @@ public sealed partial class CharacteristicItem : ObservableObject
             // Переводится ОДИН особый знак — «текущий субъект»: он не значение словаря,
             // а наша метка, и слова в ней наши.
             var shown = FilterValues.Select(ShownFilterValue);
-            return baseName + " = " + string.Join(", ", shown);
+            return baseName + (FilterNegated ? " ≠ " : " = ") + string.Join(", ", shown);
         }
     }
 
@@ -122,6 +152,10 @@ public sealed partial class CharacteristicItem : ObservableObject
     /// Дополнительный критерий фильтрации на этом уровне иерархии: выбранные в словаре значения
     /// поля. Пусто — фильтра нет. Показывается в правом окне как «[Поле] = знач1, знач2».
     /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayName))]
+    private bool _filterNegated;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayName))]
     private System.Collections.Generic.IReadOnlyList<string> _filterValues = System.Array.Empty<string>();
@@ -176,8 +210,28 @@ public sealed class ReportTreeTab : ObservableObject
     public ReportTreeTab(string header, ReferenceNavViewModel nav)
     {
         Header = header;
-        Nav = nav;
+        _nav = nav;
+        if (header is "Коэффициенты" or "Служебные" or "Периоды") nav.RootCaption = header;
     }
+
+    /// <summary>Вкладка общего дерева разделов («Свойства», 07.10.2026): окно дерева – модель раздела выбранной ветви.</summary>
+    public ReportTreeTab(string header, PropertiesViewModel combined)
+    {
+        Header = header;
+        Combined = combined;
+        combined.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PropertiesViewModel.Active))
+            {
+                OnPropertyChanged(nameof(Nav));
+            }
+        };
+    }
+
+    private readonly ReferenceNavViewModel? _nav;
+
+    /// <summary>Общее дерево разделов (null – вкладка одного справочника).</summary>
+    public PropertiesViewModel? Combined { get; }
 
     public string Header { get; }
 
@@ -189,10 +243,10 @@ public sealed class ReportTreeTab : ObservableObject
     public void RefreshTexts() => OnPropertyChanged(nameof(Header));
 
     /// <summary>Дерево структуры справочника — здесь используется только для ВЫБОРА ветви (+ словарь).</summary>
-    public ReferenceNavViewModel Nav { get; }
+    public ReferenceNavViewModel Nav => Combined?.Active ?? _nav!;
 }
 
-public sealed partial class BalanceReportSetupViewModel : PageViewModel
+public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackStep
 {
     private const string DateFormat = "dd-MM-yyyy HH:mm";
 
@@ -204,7 +258,36 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// переименована в «Обязательства» (решение пользователя, 17.09.2026): контрагент есть только у
     /// обязательств. Категорию вкладки код узнаёт по этой константе, а не по началу заголовка.
     /// </summary>
-    private const string CounterpartyTab = "Обязательства";
+    private const string CounterpartyTab = "Контрагенты";   // прежде «Обязательства» (07.10.2026)
+
+    /// <summary>
+    /// Разделы «Связанные (поле)» вкладки «Отношения» – по разделу на каждое ссылочное поле «Свойств объектов» (решения
+    /// пользователя, 10.10.2026; 14.10.2026 сняты и в тот же день ВОЗВРАЩЕНЫ – решение пользователя: по ним получают списки
+    /// объектов, связанных с одним субъектом). Поля читаются при загрузке деревьев (LoadTrees): при создании окна к базе не ходим.
+    /// </summary>
+    private static string LinkedTabOf(string field) => $"Связанные ({field}**)";   // «**» – ссылка на субъект, как в дереве «Свойств» (19.10.2026)
+
+    private IReadOnlyList<string> _linkFields = Array.Empty<string>();
+
+    /// <summary>Ссылочные поля, для которых построены деревья (BuildTrees).</summary>
+    private IReadOnlyList<string> _linkTreeFields = Array.Empty<string>();
+
+    /// <summary>
+    /// РАЗДЕЛЫ «ОРУДИЯ (Ов)» И «ПРЕДМЕТЫ (Пв)» вкладки «Отношения» (решения пользователя, 14.10.2026): кто начислил себе
+    /// отработанное время (орудие) и кто получил потребленное (предмет) – признак ДВИЖЕНИЯ трудового воздействия (операции с
+    /// «Временем рабочим», OperationLabor). Дерево – субъекты и ветвь «Вещи» (орудием и предметом бывает и вещь).
+    /// </summary>
+    private const string ToolsTab = "Орудия (труд)";   // прежде «Орудия (Ов)» (решение пользователя, 19.10.2026)
+
+    private const string TargetsTab = "Предметы (труд)";   // прежде «Предметы (Пв)»
+
+    /// <summary>
+    /// СЛУЖЕБНЫЕ СВОЙСТВА ОБЪЕКТА – ДВЕ ВКЛАДКИ (решение пользователя, 07.10.2026; прежде одна «Служебное»): «Цены и
+    /// коэффициенты» – «Валюта», «Цена», коэффициенты; «Служебные» – «Фт», «Сч», «Вщ», «Пл», «Рз». «Названия» на обеих нет.
+    /// </summary>
+    private const string PricesTab = "Коэффициенты";   // прежде «Цены и коэффициенты» (решение пользователя, 07.10.2026)
+
+    private const string TraitsTab = "Служебные";
 
     /// <summary>Начало периода по умолчанию — минимально возможная дата (01-01-0001 00:00): по
     /// смыслу «с самого начала». Показывается как обычная дата.</summary>
@@ -243,19 +326,26 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         _dialog = dialog;
         _shell = shell;
 
+        Chosen.CollectionChanged += (_, _) => RefreshOrderCommands();
+        ColumnChosen.CollectionChanged += (_, _) => RefreshOrderCommands();
         LoadSubjects();
         LoadCharacteristics();
         Restore();
+        EnsureDefaultHierarchy();
+        _defaultReport = BuildReport(string.Empty);
+        _savedSetup = _defaultReport;
+        _leaveSnapshot = LeaveSnapshot();
 
         // НАСТРОЙКА ПРОШЛОГО СЕАНСА. Восстанавливается поверх умолчаний — тем же путём, что и
         // сохранённый отчёт (одна дорога, одни правила). Ничего не запоминалось — остаются
         // умолчания.
         if (UserSettings.Current.LastReportSetup is { } last)
         {
-            // Имя (и путь с поиском) LoadFrom восстановит сам: у безымянной настройки имя пусто,
-            // и сверка в FillPathAndSearch отработает верно. Гасить его здесь нельзя — иначе
-            // сохранение под тем же именем обнулило бы отчёту путь провала и строку поиска.
+            // Имя (и поиск) LoadFrom восстановит сам: у безымянной настройки имя пусто,
+            // и сверка в FillSearch отработает верно. Гасить его здесь нельзя — иначе
+            // сохранение под тем же именем обнулило бы отчёту строку поиска.
             LoadFrom(last);
+            if (string.IsNullOrWhiteSpace(ReportName)) StartUnbound();
         }
 
         RefreshSavedReportNames();
@@ -267,6 +357,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // по имени. Отписки нет — модель живёт столько же, сколько программа (её держит левое
         // меню), и подписчик единственный.
         UserSettings.ReportStandardRenamed += OnStandardRenamed;
+        AL.Services.DataEvents.DatabaseCleared += OnDatabaseCleared;
     }
 
     /// <summary>
@@ -329,18 +420,64 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// <summary>Вкладки-деревья для выбора полей в иерархию: объекты, субъекты, фазы (расход/приход), операции.</summary>
     public ObservableCollection<ReportTreeTab> Trees { get; } = new();
 
-    /// <summary>Активная вкладка (её выбранная ветвь добавляется в иерархию).</summary>
+    /// <summary>
+    /// ВКЛАДКИ НА ЭКРАНЕ (решение пользователя, 07.10.2026): «Свойства» – одно дерево вместо пяти вкладок «Объекты»,
+    /// «Субъекты», «Фазы (приход)», «Фазы (расход)», «Операции» (иерархия – как в «Настройке → 1. Свойства»), затем прочие
+    /// вкладки. <see cref="Trees"/> – прежние вкладки-разделы: по ним определяется категория поля (специфика ветвей).
+    /// </summary>
+    public ObservableCollection<ReportTreeTab> ShownTrees { get; } = new();
+
+    /// <summary>
+    /// Вкладки общих деревьев («Свойства», «Отношения с...» – 07.10.2026): у каждой разделы – прежние вкладки
+    /// <see cref="Trees"/>.
+    /// </summary>
+    private readonly List<ReportTreeTab> _combinedTabs = new();
+
+    /// <summary>Общая вкладка, в которой раздел с этим деревом (null – вкладка сама по себе).</summary>
+    private ReportTreeTab? CombinedTabOf(ReferenceNavViewModel nav)
+        => _combinedTabs.FirstOrDefault(c => c.Combined!.Sections.Contains(nav));
+
+    /// <summary>Вкладка на экране (ярлык).</summary>
     [ObservableProperty]
-    private ReportTreeTab? _activeTree;
+    [NotifyPropertyChangedFor(nameof(ActiveTree))]
+    private ReportTreeTab? _shownTree;
+
+    /// <summary>
+    /// Активная вкладка-РАЗДЕЛ (её выбранная ветвь добавляется в иерархию): на ярлыке «Свойства» – раздел выбранной ветви
+    /// общего дерева, иначе – сам ярлык. Поставить раздел – показать «Свойства» и сделать его активным.
+    /// </summary>
+    public ReportTreeTab? ActiveTree
+    {
+        get => ShownTree is { Combined: { } combined } ? Trees.FirstOrDefault(t => ReferenceEquals(t.Nav, combined.Active)) : ShownTree;
+        set
+        {
+            if (value is not null && CombinedTabOf(value.Nav) is { } combinedTab)
+            {
+                ShownTree = combinedTab;
+                combinedTab.Combined!.Active = value.Nav;
+            }
+            else
+            {
+                ShownTree = value;
+            }
+
+            OnPropertyChanged();
+        }
+    }
 
     private void BuildTrees()
     {
+        _linkTreeFields = _linkFields;
         // openOwner здесь не используется (в отчёте нет «Перейти»), поэтому передаём саму
         // модель — она NavItemViewModel; PhaseSide задаёт сторону фаз.
-        ReferenceNavViewModel Tree(string ownerTable, bool? phaseSide = null)
+        ReferenceNavViewModel Tree(string ownerTable, bool? phaseSide = null, ObjectFieldsScope scope = ObjectFieldsScope.All,
+            bool keyAsRoot = false)
             => new(_repo, _dialog, _shell, "", ownerTable, () => this)
             {
                 PhaseSide = phaseSide,
+                // «Отношения с...»: ветвь раздела и есть «Имя» (решение пользователя, 07.10.2026).
+                KeyAsRoot = keyAsRoot,
+                ObjectScope = scope,
                 // Дерево для НАСТРОЙКИ ОТЧЁТА: без служебной «Цены» и без «Комментария»
                 // операции — характеристиками они быть не могут.
                 ForReport = true
@@ -350,16 +487,50 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         Trees.Add(new ReportTreeTab("Субъекты", Tree(SubjectTable)));
         // «Обязательства» (прежде «Контрагенты») — в точности копия дерева «Субъекты» (тот же справочник субъектов),
         // но выбранные из неё поля относятся к КОНТРАГЕНТУ объекта (категория «Контрагент»).
-        Trees.Add(new ReportTreeTab(CounterpartyTab, Tree(SubjectTable)));
+        // Свой контрагентом не бывает – ветви «Свои» нет (решение пользователя, 12.10.2026: между своими только передача и получение).
+        var counterparties = Tree(SubjectTable, keyAsRoot: true);
+        counterparties.WithoutOwnSide = true;
+        Trees.Add(new ReportTreeTab(CounterpartyTab, counterparties));
         // «ОТПРАВИТЕЛИ (ПРИХОД)» и «ПОЛУЧАТЕЛИ (РАСХОД)» — тоже копии дерева субъектов (решение
         // пользователя, 08.09.2026): поля относятся к стороне сделки, записанной в фазе
         // (см. DealParty), — от кого объект получен и кому передан.
-        Trees.Add(new ReportTreeTab("Отправители (приход)", Tree(SubjectTable)));
-        Trees.Add(new ReportTreeTab("Получатели (расход)", Tree(SubjectTable)));
-        Trees.Add(new ReportTreeTab("Объекты", Tree(ObjectTable)));
+        Trees.Add(new ReportTreeTab("Отправители (приход)", Tree(SubjectTable, keyAsRoot: true)));
+        Trees.Add(new ReportTreeTab("Получатели (расход)", Tree(SubjectTable, keyAsRoot: true)));
+        // «ПОТРЕБИТЕЛИ (РАСХОД)» (решение пользователя, 05.10.2026): кто потребил объект («17. Потребить»).
+        // Чужие не потребляют – их ветви в дереве нет (решение пользователя, 11.10.2026).
+        var consumers = Tree(SubjectTable, keyAsRoot: true);
+        consumers.WithoutOtherSide = true;
+        Trees.Add(new ReportTreeTab("Потребители (расход)", consumers));
+        // «СВЯЗАННЫЕ (ПОЛЕ)» (решения пользователя, 10.10.2026): субъект, связанный с объектом ссылочным полем «Свойств» (SubjectLink), –
+        // по разделу на поле.
+        foreach (var field in _linkFields)
+        {
+            Trees.Add(new ReportTreeTab(LinkedTabOf(field), Tree(SubjectTable, keyAsRoot: true)));
+        }
+        // «ОРУДИЯ (Ов)» И «ПРЕДМЕТЫ (Пв)» (решения пользователя, 14.10.2026): объект операции трудового воздействия. С 18.10.2026 – ВЕТВИ «Свои», «Работники», «Вещи» (LaborSides); прежде ОРУДИЯ – БЕЗ ВЕТВЕЙ:
+        // все орудия трактуются как объекты (решение пользователя), раздел – само «Название» орудия. Предметы – человек (ветви групп)
+        // либо вещь (ветвь «Вещи»); «Чужих» нет – предметы чужими быть не могут (решение пользователя, 14.10.2026).
+        var tools = Tree(ObjectTable, keyAsRoot: true);
+        tools.KeyOnly = true;
+        tools.LaborSides = true;   // ветви «Свои», «Работники», «Вещи» (решение пользователя, 18.10.2026)
+        Trees.Add(new ReportTreeTab(ToolsTab, tools));
+        // ПРЕДМЕТЫ – ТОЖЕ БЕЗ ВЕТВЕЙ (решение пользователя, 14.10.2026, вторые; прежде «Свои», «Работники», «Вещи»): предмет – объект,
+        // «Название»; в словаре – все объекты, и объекты-субъекты.
+        var targets = Tree(ObjectTable, keyAsRoot: true);
+        targets.KeyOnly = true;
+        targets.LaborSides = true;   // ветви «Свои», «Работники», «Вещи» (решение пользователя, 18.10.2026)
+        Trees.Add(new ReportTreeTab(TargetsTab, targets));
+        // «ОБЪЕКТЫ» – БЕЗ ВАЛЮТЫ, ЦЕНЫ, КОЭФФИЦИЕНТОВ И ПРИЗНАКОВ, они – на вкладках «ЦЕНЫ И КОЭФФИЦИЕНТЫ» и «СЛУЖЕБНЫЕ» (решения пользователя, 06.10.2026 и 07.10.2026;
+        // прежде – одна «Служебное»). Категория у них прежняя («Объект») – сохранённые отчёты не меняются.
+        Trees.Add(new ReportTreeTab("Объекты", Tree(ObjectTable, scope: ObjectFieldsScope.Regular)));
+        Trees.Add(new ReportTreeTab(PricesTab, Tree(ObjectTable, scope: ObjectFieldsScope.Prices)));
+        Trees.Add(new ReportTreeTab(TraitsTab, Tree(ObjectTable, scope: ObjectFieldsScope.Traits)));
         Trees.Add(new ReportTreeTab("Фазы (расход)", Tree("Поля фазы", phaseSide: true)));
         Trees.Add(new ReportTreeTab("Фазы (приход)", Tree("Поля фазы", phaseSide: false)));
         Trees.Add(new ReportTreeTab("Операции", Tree("Поля операции")));
+        var actions = Tree("Поля операции");
+        actions.FixedFields = new[] { new FixedBranch(OperationAction.Field, OperationAction.Values) };
+        Trees.Add(new ReportTreeTab("Блоки", actions));
 
         // ПЕРИОДЫ — дерево не из базы, а заданное намертво (см. FixedChain): такого справочника
         // нет и быть не может, промежуток вычисляется из даты движения. Ветви вложены одна в
@@ -374,16 +545,84 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // Дерево строится ЛЕНИВО, вместе с прочими (при первом показе 2-й страницы): при старте
         // программы к базе не ходим, а Project всё же читает список скрытых полей.
         Trees.Add(periods);
-        // По умолчанию открываем вкладку «Объекты» (с них начинают чаще). При нехватке — первую.
-        ActiveTree = Trees.FirstOrDefault(t => string.Equals(t.Header, "Объекты", StringComparison.Ordinal))
-                     ?? (Trees.Count > 0 ? Trees[0] : null);
+
+        // «СВОЙСТВА» – ОДНО ДЕРЕВО ВМЕСТО ПЯТИ ВКЛАДОК (решение пользователя, 07.10.2026), как «Настройка → 1. Свойства»:
+        // разделы – прежние деревья вкладок (категория поля – по разделу выбранной ветви), прочие вкладки – как были.
+        // «ОТНОШЕНИЯ С...» (прежде «Отношения с субъектами») – так же одной вкладкой (решение пользователя, 07.10.2026): контрагенты (прежде вкладка
+        // «Обязательства»), отправители, получатели, потребители – копии дерева субъектов со своими категориями.
+        ReportTreeTab Tab(string header) => Trees.Single(t => string.Equals(t.Header, header, StringComparison.Ordinal));
+        ReportTreeTab Combine(string header, params (ReportTreeTab Tab, string Caption)[] sections)
+        {
+            var combined = new PropertiesViewModel(header, sections.Select(s => (s.Tab.Nav, s.Caption)).ToArray());
+            combined.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(PropertiesViewModel.Active))
+                {
+                    OnPropertyChanged(nameof(ActiveTree));
+                }
+            };
+            var tab = new ReportTreeTab(header, combined);
+            _combinedTabs.Add(tab);
+            return tab;
+        }
+
+        _combinedTabs.Clear();
+        var properties = Combine("Свойства",
+            (Tab("Объекты"), "Объекты"), (Tab("Субъекты"), "Субъекты"), (Tab("Фазы (приход)"), "Фаза (приход)"),
+            (Tab("Фазы (расход)"), "Фаза (расход)"), (Tab("Операции"), "Операции"), (Tab("Блоки"), "Блоки"), (Tab(CounterpartyTab), CounterpartyTab));
+        // «КОНТРАГЕНТЫ» – В «СВОЙСТВАХ», В «ОБЪЕКТАХ» ПОД «СТАТЬЁЙ БАЛАНСА» (решение пользователя, 19.10.2026; прежде – раздел «Отношений»):
+        // контрагент – свойство объекта (обязательства). Категория прежняя («Контрагент»).
+        properties.Combined!.Nest(Tab(CounterpartyTab).Nav, Tab("Объекты").Nav, AL.Data.Operators.CounterpartyTreeAnchor);
+        var relations = Combine("Отношения", new[]
+            {
+                (Tab("Отправители (приход)"), "Отправители (приход)"),
+                (Tab("Получатели (расход)"), "Получатели (расход)"), (Tab("Потребители (расход)"), "Потребители (расход)")
+            }.Concat(_linkFields.Select(f => (Tab(LinkedTabOf(f)), LinkedTabOf(f))))
+            .Append((Tab(ToolsTab), ToolsTab)).Append((Tab(TargetsTab), TargetsTab)).ToArray());
+
+        // Подсказки разделов – кто этот субъект (решение пользователя, 07.10.2026).
+        Tab(CounterpartyTab).Nav.RootTip = AL.Services.Lang.T("Субъект по обязательству (остатки)");
+        Tab("Отправители (приход)").Nav.RootTip = AL.Services.Lang.T("Субъект, от которого получено (обороты)");
+        Tab("Получатели (расход)").Nav.RootTip = AL.Services.Lang.T("Субъект, которому передано (обороты)");
+        Tab("Потребители (расход)").Nav.RootTip = AL.Services.Lang.T("Субъект, который потребил (обороты)");
+        foreach (var field in _linkFields)
+        {
+            Tab(LinkedTabOf(field)).Nav.RootTip = AL.Services.Lang.T("Субъект, связанный с объектом ссылкой") + " «" + field + "»";
+        }
+
+        Tab(ToolsTab).Nav.RootTip = AL.Services.Lang.T("Орудие, которым обработан объект (акт «Начислить труд»)");
+        Tab(TargetsTab).Nav.RootTip = AL.Services.Lang.T("Предмет, обработанный объектом (акт «Начислить труд»)");
+
+        ShownTrees.Clear();
+        ShownTrees.Add(properties);
+        ShownTrees.Add(relations);
+        foreach (var t in Trees.Where(t => CombinedTabOf(t.Nav) is null))
+        {
+            ShownTrees.Add(t);
+        }
+
+        // По умолчанию – «Свойства», раздел «Объекты» (с них начинают чаще).
+        ShownTree = properties;
     }
 
     /// <summary>Перечитать деревья из базы (структура справочников могла измениться).</summary>
     private void LoadTrees()
     {
+        // Разделы «Связанные (поле)» – по нынешним ссылочным полям (их узнаёт LoadCharacteristics): деревья построены для другого
+        // набора – строятся заново (10.10.2026).
+        if (!_linkFields.SequenceEqual(_linkTreeFields, StringComparer.Ordinal))
+        {
+            BuildTrees();
+        }
+
         foreach (var t in Trees)
         {
+            // Разделы общего дерева – одним заходом (выбор останется у активного раздела, см. PropertiesViewModel.Load).
+            if (CombinedTabOf(t.Nav) is not null)
+            {
+                continue;
+            }
+
             // Дерево, заданное намертво («Периоды»), строится ОДИН раз: перечитывать его не из
             // чего — в базе его нет, и меняться ему не с чего.
             if (t.Nav.FixedChain is { Count: > 0 })
@@ -398,6 +637,11 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
             t.Nav.Load();
         }
+
+        foreach (var c in _combinedTabs)
+        {
+            c.Combined!.Load();
+        }
     }
 
     public override string Title => "Остатки и обороты";
@@ -408,7 +652,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// должно быть видно, что именно настраивается.
     /// </summary>
     public override string HeaderText => AL.Services.Lang.F(
-        IsPage1 ? "1. Общие параметры отчета ({0})" : "2. Настроить отчетную иерархию ({0})",
+        IsPage1 ? "2. Общие параметры отчета ({0})" : "3. Настроить отчетную иерархию ({0})",
         ReportNameOrNone);
 
     /// <summary>
@@ -420,9 +664,11 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     {
         get
         {
+            // Привязанная к отчёту настройка (12.10.2026) – его название и до сохранения нового.
             var current = TextNorm.Normalize(ReportName);
             return current.Length > 0
-                   && SavedReportNames.Any(n => string.Equals(n, current, StringComparison.OrdinalIgnoreCase))
+                   && (BoundToReport
+                       || SavedReportNames.Any(n => string.Equals(n, current, StringComparison.OrdinalIgnoreCase)))
                 ? current
                 : "без имени";
         }
@@ -438,7 +684,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     {
         base.RefreshTexts();
 
-        foreach (var tab in Trees)
+        foreach (var tab in Trees.Concat(ShownTrees).Distinct())
         {
             tab.RefreshTexts();
         }
@@ -453,8 +699,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
     /// <summary>Глава помощи под страницу: 1-я → «первое окно», 2-я → «второе окно».</summary>
     public override string HelpTopic => IsPage1
-        ? "Остатки и обороты (первое окно)"
-        : "Остатки и обороты (второе окно)";
+        ? "Остатки и обороты (второе окно)"
+        : "Остатки и обороты (третье окно)";
 
     // ==================== Страницы (Дальше / Назад) ====================
 
@@ -465,6 +711,9 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     [NotifyPropertyChangedFor(nameof(HeaderText))]
     [NotifyPropertyChangedFor(nameof(HelpTopic))]
     private int _page = 1;
+
+    /// <summary>Вход – возврат «Назад» (MainViewModel.GoBack): при открытии оставить показанную страницу (20.10.2026).</summary>
+    public bool KeepPageOnOpen { get; set; }
 
     public bool IsPage1 => Page == 1;
 
@@ -479,8 +728,25 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
     }
 
+    /// <summary>
+    /// «НАЗАД»: со второй страницы – на первую, с первой – в «Отчёты пользователя», первое окно пункта (12.10.2026).
+    /// </summary>
+    public void StepBack() => Back();   // значок «Вернуться в предыдущее окно» – тот же шаг (18.10.2026)
+
     [RelayCommand]
-    private void Back() => Page = 1;
+    private void Back()
+    {
+        if (Page == 2)
+        {
+            Page = 1;
+            return;
+        }
+
+        BackToList?.Invoke();
+    }
+
+    /// <summary>Вернуться в «Отчёты пользователя» (назначает MainViewModel).</summary>
+    public Action? BackToList { get; set; }
 
     // ==================== 1. Субъекты ====================
 
@@ -652,9 +918,15 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// </summary>
     public void OnOpened()
     {
-        LoadSubjects();
-        LoadCharacteristics();
-        RefreshStandards();
+        var wasUnchanged = _leaveSnapshot is not null && LeaveSnapshot() == _leaveSnapshot;
+        // ОДНА ОБЛАСТЬ ЧТЕНИЯ (09.10.2026): скрытые поля, доп. справочники и прочие реестры читаются раз, а не в каждом разделе.
+        using (_repo.ReadMemo())
+        {
+            LoadSubjects();
+            LoadCharacteristics();
+            RefreshStandards();
+            RefreshUnitPicks(keepChosen: true);   // единицы могли смениться («Единицы измерения», 11.10.2026)
+        }
 
         // Из иерархии убрать свойства, которых больше нет среди доступных.
         //
@@ -728,33 +1000,27 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // Прежде предзаполненное открывалось сразу на 2-й: рассуждение было «его послали за
         // иерархией». Пользователь поправил: настройку смотрят с начала — период и субъекты
         // не менее важны, а перескок через первую страницу выглядит как сбой перехода.
-        Page = 1;
+        // ВОЗВРАТ «НАЗАД» – НА ТУ ЖЕ СТРАНИЦУ (замечание пользователя, 20.10.2026: из окна иерархии перешли по меню, «Вернуться в
+        // предыдущее окно» вело на окно общих параметров). Вторая страница перечитывает деревья, как при обычном входе на неё.
+        // Автоматические умолчания при открытии не являются пользовательской правкой.
+        if (wasUnchanged) _leaveSnapshot = LeaveSnapshot();
+        if (KeepPageOnOpen && Page == 2)
+        {
+            _treesNeedLoad = true;
+            OnPageChanged(2);
+        }
+        else
+        {
+            Page = 1;
+        }
+
+        KeepPageOnOpen = false;
         Renumber();
 
         // И ЗАГОЛОВОК ТОЖЕ. Выше из него могли изъять поле, которого не стало в справочнике; если
         // оно было в склейке, у оставшегося напарника остался бы её номер — свойство светилось бы
         // подсвеченным и со скобкой вокруг себя одного. Перенумерация это снимает.
         RenumberColumns();
-    }
-
-    /// <summary>Открыть окно выбора субъектов (несколько, выделением в списке).</summary>
-    [RelayCommand]
-    private void PickSubjects()
-    {
-        var chosenIds = SelectedSubjects.Select(s => s.Id).ToHashSet();
-        var picker = new SubjectPickViewModel(_allSubjects, chosenIds, _shell);
-
-        if (_shell.ShowModal(picker) == true)
-        {
-            SelectedSubjects.Clear();
-            foreach (var s in picker.Result)
-            {
-                SelectedSubjects.Add(s);
-            }
-
-            OnPropertyChanged(nameof(SubjectsText));
-            SettingsChanged();
-        }
     }
 
     private void LoadSubjects()
@@ -1086,12 +1352,23 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     [ObservableProperty]
     private bool _useSum;
 
+    // Объём, длина, площадь (этап 6 «новых измерителей», 02.10.2026) – как масса.
+    [ObservableProperty]
+    private bool _useVolume;
+
+    [ObservableProperty]
+    private bool _useLength;
+
+    [ObservableProperty]
+    private bool _useArea;
+
     /// <summary>
     /// Числовое поле «Стоимость» — как прочие поля. Считается как ИЗМЕРИТЕЛЬ объекта
     /// (количество, масса или номинал — смотря чем объект задан) × ЦЕНА из «Справочника
     /// объектов»; основная валюта берётся по номиналу.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CostOptionsEnabled))]
     private bool _useCost;
 
     /// <summary>
@@ -1101,10 +1378,34 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     [ObservableProperty]
     private bool _useWorkTime;
 
+    /// <summary>Числовые поля «Потребленное время» (Пв) и «Отработанное время» (Ов) – накопители Труда (14.10.2026).</summary>
+    [ObservableProperty]
+    private bool _useConsumed;
+
+    /// <summary>См. <see cref="UseConsumed"/>.</summary>
+    [ObservableProperty]
+    private bool _useSpent;
+
+
+    /// <summary>
+    /// Числовое поле «Износ» (решение пользователя, 01.10.2026): под «Рабочим временем»; только
+    /// остатки фактических объектов, зарезервированных необязательством (см. WearRule).
+    /// </summary>
+    [ObservableProperty]
+    private bool _useWear;
+
+    /// <summary>Стоимость с учётом износа (решение пользователя, 01.10.2026; см. WearRule).</summary>
+    [ObservableProperty]
+    private bool _useCostWear;
+
+
+    /// <summary>Эталон и момент цены нужны «Стоимости».</summary>
+    public bool CostOptionsEnabled => UseCost;
+
     /// <summary>
     /// В ЧЁМ ПОКАЗЫВАТЬ «РАБОЧЕЕ ВРЕМЯ»: false — в натуральном измерителе (само время),
     /// true — в стоимостном (время × «Цена рабочего времени за единицу», см.
-    /// <see cref="WorkTimePrice"/>). Пара радиокнопок под самим полем; вторая половина пары —
+    /// «Цена рабочего времени за единицу» в «Параметрах системы»). Пара радиокнопок под самим полем; вторая половина пары —
     /// <see cref="WorkInNatural"/>. По умолчанию натуральный: так было до этой настройки.
     ///
     /// НЕ ПУТАТЬ С <see cref="UseWorkCost"/>: тот прибавляет труд К СТОЛБЦУ «Стоимость», а
@@ -1147,10 +1448,19 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
     /// <summary>
     /// На какой момент брать КОЭФФИЦИЕНТЫ ПЕРЕВОДА: false — на текущий момент Системы, true — на
-    /// конец периода отчёта. ПАРАМЕТР СИСТЕМЫ (перенесён из настройки отчёта решением
-    /// пользователя, 19.09.2026): отчёт его только читает, в сохранённый отчёт он не идёт.
+    /// конец периода отчёта. Сохраняется отдельно в каждом отчёте.
     /// </summary>
-    public static bool FactorAtPeriodEnd => UserSettings.Current.FactorAtPeriodEnd;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(FactorAtNow))]
+    private bool _factorAtPeriodEnd = UserSettings.Current.FactorAtPeriodEnd;
+
+    public bool FactorAtNow
+    {
+        get => !FactorAtPeriodEnd;
+        set { if (value) FactorAtPeriodEnd = false; }
+    }
+
+    partial void OnFactorAtPeriodEndChanged(bool value) => SettingsChanged();
 
     /// <summary>Вторая радиокнопка пары: цена на текущий момент Системы (значение по умолчанию).
     /// Отдельного поля не держит — это обратная сторона <see cref="PriceAtPeriodEnd"/>.</summary>
@@ -1170,9 +1480,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
     /// <summary>
     /// СЧИТАТЬ ЛИ КОЭФФИЦИЕНТАМИ ВООБЩЕ. Снят — «Количество» и «Масса» берутся такими, какие в
-    /// базе. ПАРАМЕТР СИСТЕМЫ (перенесён из настройки отчёта решением пользователя, 19.09.2026).
+    /// базе. Сохраняется отдельно в каждом отчёте.
     /// </summary>
-    public static bool UseFactors => UserSettings.Current.UseFactors;
+    [ObservableProperty]
+    private bool _useFactors = UserSettings.Current.UseFactors;
+
+    partial void OnUseFactorsChanged(bool value) => SettingsChanged();
 
     partial void OnUseQuantityChanged(bool value) => SettingsChanged();
 
@@ -1180,41 +1493,236 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
     partial void OnUseSumChanged(bool value) => SettingsChanged();
 
+    partial void OnUseVolumeChanged(bool value) => SettingsChanged();
+
+    // ==================== Единицы отчёта (решение пользователя, 06.10.2026) ====================
+
+    /// <summary>Выбор единицы по измерителю (кроме номинала) – лениво, при первом показе вкладки: к базе при старте не ходим.</summary>
+    private Dictionary<int, ReportUnitPick>? _unitPicks;
+
+    private Dictionary<int, ReportUnitPick> UnitPicks => _unitPicks ??= BuildUnitPicks();
+
+    /// <summary>Единицы сохранённого отчёта (ключ измерителя → ключ единицы), пока списки не построены; null – текущие.</summary>
+    private IReadOnlyDictionary<string, int>? _pendingUnitIds;
+
+    /// <summary>Поставить единицы (null – текущие): построены списки – сразу, нет – при построении.</summary>
+    private void ApplyUnitIds(IReadOnlyDictionary<string, int>? ids)
+    {
+        _pendingUnitIds = ids;
+        if (_unitPicks is null)
+        {
+            return;
+        }
+
+        foreach (var pick in _unitPicks.Values.Concat(UserMeasureChoices.Select(c => c.Unit).OfType<ReportUnitPick>()))
+        {
+            pick.SelectById(ids is not null && ids.TryGetValue(AL.Data.ReportMeasure.Key(pick.Measure), out var id) ? id : null);
+        }
+    }
+
+    private Dictionary<int, ReportUnitPick> BuildUnitPicks()
+    {
+        IReadOnlyList<AL.Data.MeasureUnit> units;
+        try { units = _repo.GetMeasureUnits(); }
+        catch { units = Array.Empty<AL.Data.MeasureUnit>(); }
+
+        var picks = new Dictionary<int, ReportUnitPick>();
+        foreach (var m in AL.Data.Measures.All.Where(m => !m.IsMoney).Append(AL.Data.Measures.Time))   // время – единица «Трудового времени» (11.10.2026)
+        {
+            var pick = new ReportUnitPick(m, units);
+            if (_pendingUnitIds is { } ids && ids.TryGetValue(AL.Data.ReportMeasure.Key(m), out var id))
+            {
+                pick.SelectById(id);
+            }
+
+            pick.PropertyChanged += (_, _) => SettingsChanged();
+            picks[m.Code] = pick;
+        }
+
+        return picks;
+    }
+
+    /// <summary>
+    /// ПЕРЕЧИТАТЬ СПИСКИ ЕДИНИЦ (11.10.2026): окно – одиночка, а единицы меняются («Единицы измерения», очистка базы).
+    /// Прежде списки строились раз за сеанс и после очистки держали удалённые единицы. keepChosen – оставить выбранные
+    /// (если они ещё есть); иначе – текущие, после очистки это основные.
+    /// </summary>
+    private void RefreshUnitPicks(bool keepChosen)
+    {
+        if (_unitPicks is null)
+        {
+            return;
+        }
+
+        var pending = _pendingUnitIds;
+        if (keepChosen)
+        {
+            _pendingUnitIds = _unitPicks.Values.Where(p => p.Selected is not null)
+                .ToDictionary(p => AL.Data.ReportMeasure.Key(p.Measure), p => p.Selected!.Unit.Id);
+        }
+
+        _unitPicks = BuildUnitPicks();
+        _pendingUnitIds = pending;
+        RefreshProfitUnit(keepChosen);
+        OnPropertyChanged(nameof(QtyUnit));
+        OnPropertyChanged(nameof(MassUnit));
+        OnPropertyChanged(nameof(VolumeUnit));
+        OnPropertyChanged(nameof(LengthUnit));
+        OnPropertyChanged(nameof(AreaUnit));
+        OnPropertyChanged(nameof(WorkUnit));
+    }
+
+    /// <summary>
+    /// БАЗА ОЧИЩЕНА: единицы заведены заново (прежние ключи ушли) – у всех измерителей, и у пользовательских полей, текущие
+    /// (основные) единицы; единицы прежней настройки забываются (её и саму очистка сбрасывает – LastReportSetup).
+    /// </summary>
+    private void OnDatabaseCleared()
+    {
+        _pendingUnitIds = null;
+        RefreshUnitPicks(keepChosen: false);
+        foreach (var pick in UserMeasureChoices.Select(c => c.Unit).OfType<ReportUnitPick>())
+        {
+            pick.Reset();
+        }
+    }
+
+    public ReportUnitPick QtyUnit => UnitPicks[AL.Data.Measures.Qty.Code];
+
+    public ReportUnitPick MassUnit => UnitPicks[AL.Data.Measures.Mass.Code];
+
+    public ReportUnitPick VolumeUnit => UnitPicks[AL.Data.Measures.Volume.Code];
+
+    public ReportUnitPick LengthUnit => UnitPicks[AL.Data.Measures.Length.Code];
+
+    public ReportUnitPick AreaUnit => UnitPicks[AL.Data.Measures.Area.Code];
+
+    /// <summary>Единица «Трудового времени» (решение пользователя, 11.10.2026) – ярлык «Время» «Единиц измерения».</summary>
+    public ReportUnitPick WorkUnit => UnitPicks[AL.Data.Measures.Time.Code];
+
+    /// <summary>Ключ единицы «Прибыли/Убытка» в сохранённом отчёте (у «Трудового времени» – «time»).</summary>
+    public const string ProfitUnitKey = "profit";
+
+    /// <summary>Ключи единиц «Отработанного времени» и «Потребленного времени» в сохранённом отчёте (14.10.2026).</summary>
+    public const string SpentUnitKey = "spent";
+
+    /// <summary>См. <see cref="SpentUnitKey"/>.</summary>
+    public const string ConsumedUnitKey = "consumed";
+
+    /// <summary>Свои списки единиц времени: «Прибыль/Убыток» (11.10.2026), Ов и Пв (14.10.2026) – по ключу.</summary>
+    private readonly Dictionary<string, ReportUnitPick> _timePicks = new();
+
+    /// <summary>Единицы сохранённого отчёта, пока списки не построены.</summary>
+    private readonly Dictionary<string, int?> _pendingTimeUnitIds = new();
+
+    private ReportUnitPick TimePick(string key)
+    {
+        if (!_timePicks.TryGetValue(key, out var pick))
+        {
+            IReadOnlyList<AL.Data.MeasureUnit> units;
+            try { units = _repo.GetMeasureUnits(); }
+            catch { units = Array.Empty<AL.Data.MeasureUnit>(); }
+
+            pick = new ReportUnitPick(AL.Data.Measures.Time, units);
+            if (_pendingTimeUnitIds.TryGetValue(key, out var id) && id is int unitId)
+            {
+                pick.SelectById(unitId);
+            }
+
+            pick.PropertyChanged += (_, _) => SettingsChanged();
+            _timePicks[key] = pick;
+        }
+
+        return pick;
+    }
+
+    /// <summary>Единица «Прибыли/Убытка» (решение пользователя, 11.10.2026) – своя, тоже единица времени.</summary>
+    public ReportUnitPick ProfitUnit => TimePick(ProfitUnitKey);
+
+    /// <summary>Единица «Отработанного времени» (решение пользователя, 14.10.2026) – своя единица времени.</summary>
+    public ReportUnitPick SpentUnit => TimePick(SpentUnitKey);
+
+    /// <summary>Единица «Потребленного времени» (решение пользователя, 14.10.2026) – своя единица времени.</summary>
+    public ReportUnitPick ConsumedUnit => TimePick(ConsumedUnitKey);
+
+    private static readonly (string Key, string Property)[] TimePickKeys =
+    {
+        (ProfitUnitKey, nameof(ProfitUnit)), (SpentUnitKey, nameof(SpentUnit)), (ConsumedUnitKey, nameof(ConsumedUnit)),
+    };
+
+    /// <summary>Поставить единицы своих списков времени (нет ключа – текущая).</summary>
+    private void ApplyProfitUnitId(IReadOnlyDictionary<string, int>? ids)
+    {
+        foreach (var (key, _) in TimePickKeys)
+        {
+            _pendingTimeUnitIds[key] = ids is not null && ids.TryGetValue(key, out var id) ? id : null;
+            if (_timePicks.TryGetValue(key, out var pick))
+            {
+                pick.SelectById(_pendingTimeUnitIds[key]);
+            }
+        }
+    }
+
+    /// <summary>Единицы перечитаны («Единицы измерения», очистка базы) – свои списки времени строятся заново.</summary>
+    private void RefreshProfitUnit(bool keepChosen)
+    {
+        foreach (var (key, property) in TimePickKeys)
+        {
+            if (!_timePicks.TryGetValue(key, out var pick))
+            {
+                continue;
+            }
+
+            _pendingTimeUnitIds[key] = keepChosen ? pick.Selected?.Unit.Id : null;
+            _timePicks.Remove(key);
+            OnPropertyChanged(property);
+        }
+    }
+
+    /// <summary>Выбранные единицы своих списков времени – для сохранения отчёта.</summary>
+    private IEnumerable<KeyValuePair<string, int>> ChosenTimeUnitIds()
+        => TimePickKeys.Select(k => (k.Key, Pick: TimePick(k.Key)))
+            .Where(k => k.Pick.Selected is not null)
+            .Select(k => new KeyValuePair<string, int>(k.Key, k.Pick.Selected!.Unit.Id));
+
+    /// <summary>«Прибыль/Убыток» (решение пользователя, 11.10.2026): прирост Труда за промежуток, только обороты.</summary>
+    [ObservableProperty]
+    private bool _useProfit;
+
+    partial void OnUseProfitChanged(bool value) => SettingsChanged();
+
+    /// <summary>Выбранные единицы по коду измерителя (для параметров отчёта).</summary>
+    public IReadOnlyDictionary<int, AL.Data.MeasureUnit> ChosenUnits()
+        => UnitPicks.Values.Where(p => p.Selected is not null).ToDictionary(p => p.Measure.Code, p => p.Selected!.Unit);
+
+    partial void OnUseLengthChanged(bool value) => SettingsChanged();
+
+    partial void OnUseAreaChanged(bool value) => SettingsChanged();
+
     partial void OnUseCostChanged(bool value) => SettingsChanged();
 
     partial void OnUseWorkTimeChanged(bool value) => SettingsChanged();
 
-    partial void OnUseWorkCostChanged(bool value) => SettingsChanged();
+    partial void OnUseConsumedChanged(bool value) => SettingsChanged();
+
+    partial void OnUseSpentChanged(bool value) => SettingsChanged();
+
+    partial void OnUseWearChanged(bool value) => SettingsChanged();
 
     /// <summary>
-    /// ЦЕНА ЕДИНИЦЫ РАБОЧЕГО ВРЕМЕНИ, в основной валюте. Перенесена сюда из «Параметров системы»
-    /// (решение пользователя, 16.09.2026): пользуется ею только этот отчёт — и «Стоимость» с
-    /// трудом, и «Рв» в стоимостном измерителе. ХРАНИТСЯ ПО-ПРЕЖНЕМУ ОДНА НА ВСЕ ОТЧЁТЫ
-    /// (UserSettings.WorkTimePrice): в сохранённый отчёт не попадает, и прежнее значение не
-    /// теряется. Пусто — цена не задана (труд в стоимость не переводится).
-    ///
-    /// Проверка — та же, что у прочих денежных значений (PriceRule): неверное значение НЕ
-    /// записывается, а поле возвращается к прежнему.
+    /// «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» (решение пользователя, 12.10.2026): одно название – один объект, независимо от прочего.
     /// </summary>
-    public string WorkTimePrice
-    {
-        get => PriceRule.Text(UserSettings.Current.WorkTimePrice);
-        set
-        {
-            var text = (value ?? string.Empty).Trim();
-            if (PriceRule.Validate(AL.Data.PriceCatalog.Price, text) is { } err)
-            {
-                _dialog.ShowMessage(err);
-                OnPropertyChanged(); // поле возвращается к записанному значению
-                return;
-            }
+    [ObservableProperty]
+    private bool _useNameCount;
 
-            UserSettings.Current.WorkTimePrice = PriceRule.ToDecimal(PriceRule.ToValue(text));
-            UserSettings.Current.Save();
-            OnPropertyChanged();
-            SettingsChanged();
-        }
-    }
+    partial void OnUseNameCountChanged(bool value) => SettingsChanged();
+
+    partial void OnUseCostWearChanged(bool value) => SettingsChanged();
+
+    partial void OnUseWorkCostChanged(bool value) => SettingsChanged();
+
+
+    // «ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ» ПЕРЕЕХАЛА в «Параметры системы» (решение пользователя,
+    // 30.09.2026; с 16.09.2026 была здесь): с 10.10.2026 общей цены нет вовсе.
 
     partial void OnWorkInMoneyChanged(bool value)
     {
@@ -1227,20 +1735,15 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// с нулевыми значениями»: там убирается ВСЯ строка, здесь — только нулевые ячейки.
     /// </summary>
     [ObservableProperty]
-    private bool _hideZeroValues;
+    private bool _hideZeroValues = true;   // по умолчанию да (решение пользователя, 21.10.2026)
 
     partial void OnHideZeroValuesChanged(bool value) => SettingsChanged();
 
-    /// <summary>
-    /// ПОКАЗЫВАТЬ ПУСТОЕ ЗНАЧЕНИЕ ПОДПИСЬЮ «(н/з)» (по умолчанию да). Снят — пустое значение
-    /// выводится пустотой. Подпись стои́т в каждой строке развёрнутого отчёта и в шапке
-    /// перекрёстного, и, когда пустых значений много, отчёт из неё одной и состоит; но пустая
-    /// клетка сама по себе не говорит, ЧЕМ она пуста, — оттого по умолчанию подпись есть.
-    /// </summary>
+    /// <summary>«Не показывать ветви с пустым значением» (решение пользователя, 12.10.2026; Shift+Пробел в окне отчёта).</summary>
     [ObservableProperty]
-    private bool _showUnset = true;
+    private bool _hideEmptyBranches = true;   // по умолчанию да (решение пользователя, 21.10.2026)
 
-    partial void OnShowUnsetChanged(bool value) => SettingsChanged();
+    partial void OnHideEmptyBranchesChanged(bool value) => SettingsChanged();
 
     partial void OnPriceAtPeriodEndChanged(bool value)
     {
@@ -1255,60 +1758,62 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     // (объекты в наличии / плановые): пусто — оба мира, «нет» — фактические, «да» — плановые.
     // Пункты списков — те же типы, что у панели операций (не дублируем записи).
 
-    private static IReadOnlyList<CurrentObjectsViewModel.IconChoice> IconChoices(int kind) =>
-        new List<CurrentObjectsViewModel.IconChoice>
-        {
-            new(null, string.Empty, kind),
-            new(true, string.Empty, kind),
-            new(false, string.Empty, kind)
-        };
+    // ПУНКТЫ – ТЕ ЖЕ, ЧТО У СПИСКОВ ОБЪЕКТОВ, С ПОДПИСЯМИ в раскрытом списке (решение пользователя,
+    // 02.10.2026: прежде подпись была только у «Пл»).
+    public IReadOnlyList<CurrentObjectsViewModel.IconChoice> CompositeChoices { get; } = CurrentObjectsViewModel.Choices(0);
 
-    public IReadOnlyList<CurrentObjectsViewModel.IconChoice> CompositeChoices { get; } = IconChoices(0);
-
-    public IReadOnlyList<CurrentObjectsViewModel.IconChoice> ComplexChoices { get; } = IconChoices(1);
+    public IReadOnlyList<CurrentObjectsViewModel.IconChoice> ComplexChoices { get; } = CurrentObjectsViewModel.Choices(1);
 
     /// <summary>
     /// Пункты отбора «Рз» — те же, что в списках объектов (решение пользователя, 12.09.2026):
     /// все, свободные, зарезервированные. Подписи здесь не нужны: отбор показан одними значками.
     /// </summary>
-    public IReadOnlyList<CurrentObjectsViewModel.IconChoice> ReserveChoices { get; } =
-        new List<CurrentObjectsViewModel.IconChoice>
-        {
-            new(null, string.Empty, 3),
-            new(false, string.Empty, 3),
-            new(true, string.Empty, 3)
-        };
+    public IReadOnlyList<CurrentObjectsViewModel.ReserveChoice> ReserveChoices { get; } =
+        CurrentObjectsViewModel.ReserveChoice.All(withText: true);
 
     /// <summary>
     /// Пункты отбора «Пл» — ТЕ ЖЕ, ЧТО В СПИСКАХ ОБЪЕКТОВ (решение пользователя): «Все»,
-    /// «Фактический», «Плановый», «Обязательство», «Не обязательство». Прежде здесь стояла
+    /// «Фактический», «Плановый», «Обязательство», «Пл. необязательство». Прежде здесь стояла
     /// двоичная тройка значков (да/нет/все), и один и тот же отбор на разных экранах выглядел
     /// и работал по-разному.
     /// </summary>
-    public IReadOnlyList<CurrentObjectsViewModel.PlannedChoice> PlannedChoices { get; } =
+    public IReadOnlyList<CurrentObjectsViewModel.PlannedChoice> PlannedChoices { get; } = PlannedList;
+
+    /// <summary>Пункты «Пл» – и для строки состояния отчёта (BalanceReportStatus, 19.10.2026).</summary>
+    public static readonly IReadOnlyList<CurrentObjectsViewModel.PlannedChoice> PlannedList =
         new List<CurrentObjectsViewModel.PlannedChoice>
         {
             new(null, "Все"),
             new(CurrentObjectsViewModel.PlannedActual, "Фактический"),
             new(CurrentObjectsViewModel.PlannedAny, "Плановый"),
             new(CurrentObjectsViewModel.PlannedObligation, "Обязательство"),
-            new(CurrentObjectsViewModel.PlannedNotObligation, "Не обязательство"),
+            new(CurrentObjectsViewModel.PlannedNotObligation, "Пл. необязательство"),
             // ПРОСРОЧЕННОЕ и НЕ ПРОСРОЧЕННОЕ (решение пользователя, 16.09.2026): «Не просроченное»
             // заменило прежнюю галочку «Считать без просроченных» — отбор один и тот же, а место
             // ему на панели отборов, рядом с остальными.
             new(CurrentObjectsViewModel.PlannedOverdue, "Просроченное"),
-            new(CurrentObjectsViewModel.PlannedNotOverdue, "Не просроченное")
+            new(CurrentObjectsViewModel.PlannedNotOverdue, "Не просроченное"),
+            // ПОЛОЖИТЕЛЬНОЕ и ОТРИЦАТЕЛЬНОЕ (решение пользователя, 03.10.2026) – как в списках объектов.
+            new(CurrentObjectsViewModel.PlannedPositive, "Положительный"),
+            new(CurrentObjectsViewModel.PlannedNegative, "Отрицательный")
         };
 
-    public IReadOnlyList<CurrentObjectsViewModel.ObjectTypeChoice> ObjectTypeChoices { get; } =
-        new List<CurrentObjectsViewModel.ObjectTypeChoice>
-        {
-            // «КРОМЕ ДЕНЕЖНЫХ» (3) НУЖЕН И В ОТЧЁТЕ (решение пользователя): пункт был только у
-            // операций, а отбирать «всё, кроме денег» в отчёте требуется не реже.
-            new(null), new(0), new(1), new(2), new(CurrentObjectsViewModel.ObjectTypeExceptMoney)
-        };
+    public IReadOnlyList<CurrentObjectsViewModel.ObjectTypeChoice> ObjectTypeChoices { get; } = ObjectTypeList;
 
-    public IReadOnlyList<CurrentObjectsViewModel.QuantityChoice> QuantityChoices { get; } =
+    public static readonly IReadOnlyList<CurrentObjectsViewModel.ObjectTypeChoice> ObjectTypeList =
+        // Измерители по перечню; «КРОМЕ ДЕНЕЖНЫХ» НУЖЕН И В ОТЧЁТЕ (решение пользователя): пункт был
+        // только у операций, а отбирать «всё, кроме денег» в отчёте требуется не реже.
+        new[] { new CurrentObjectsViewModel.ObjectTypeChoice(null, "Все") }
+            .Concat(AL.Data.Measures.All.Select(m => new CurrentObjectsViewModel.ObjectTypeChoice(m.Code,
+                ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, m.Format))))
+            .Append(new CurrentObjectsViewModel.ObjectTypeChoice(AL.Data.Measures.AbstractCode, ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, AL.Data.ObjectTraits.AbstractFormat)))   // абстрактный (04.10.2026)
+            .Append(new CurrentObjectsViewModel.ObjectTypeChoice(AL.Data.Measures.SubjectCode, ObjectTraitFields.TextOf(ObjectTraitFields.KindFormat, AL.Data.ObjectTraits.SubjectFormat)))   // субъектный (05.10.2026)
+            .Concat(CurrentObjectsViewModel.ExceptChoices())
+            .ToList();
+
+    public IReadOnlyList<CurrentObjectsViewModel.QuantityChoice> QuantityChoices { get; } = QuantityList;
+
+    public static readonly IReadOnlyList<CurrentObjectsViewModel.QuantityChoice> QuantityList =
         new List<CurrentObjectsViewModel.QuantityChoice>
         {
             // Набор — тот же, что в списках объектов, включая «< 0» (отрицательное
@@ -1332,9 +1837,9 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     [ObservableProperty]
     private int? _filterObjectType;
 
-    /// <summary>Отбор «Рз»: пусто — все, false — свободные, true — зарезервированные.</summary>
+    /// <summary>Отбор «Рз»: код ObjectReserve.Filter… (пусто – все; «О»/«Н» – с 01.10.2026).</summary>
     [ObservableProperty]
-    private bool? _filterReserve;
+    private int? _filterReserve;
 
     [ObservableProperty]
     private string? _filterQuantity;
@@ -1390,7 +1895,25 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     [ObservableProperty]
     private string? _reportStandard = string.Empty;
 
-    partial void OnReportStandardChanged(string? value) => SettingsChanged();
+    partial void OnReportStandardChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasReportStandard));
+        SettingsChanged();
+    }
+
+    /// <summary>Эталон выбран – значку «Посмотреть цену» рядом со списком есть что показать (решение пользователя, 11.10.2026).</summary>
+    public bool HasReportStandard => !string.IsNullOrWhiteSpace(ReportStandard);
+
+    /// <summary>«Посмотреть цену» эталона: «Цены и коэффициенты» на записи выбранного денежного объекта; с Ctrl – правка.</summary>
+    [RelayCommand]
+    private void OpenStandardPrice()
+    {
+        if (HasReportStandard)
+        {
+            (System.Windows.Application.Current?.MainWindow?.DataContext as MainViewModel)?.OpenObjectPrice(
+                ReportStandard!.Trim(), edit: System.Windows.Input.Keyboard.Modifiers.HasFlag(System.Windows.Input.ModifierKeys.Control));
+        }
+    }
 
     /// <summary>
     /// Список для выпадающего меню эталонов — названия денежных объектов. ПЕРВАЯ строка
@@ -1409,10 +1932,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     private (IReadOnlyList<StandardChoice> Items, IReadOnlyDictionary<string, string> Currencies)? _standards;
 
     /// <summary>
-    /// ЭТАЛОН СОХРАНЁННОГО ОТЧЁТА. Отчёты, записанные ДО перехода на эталоны, хранят валюту:
-    /// по ней подбираем первый денежный объект этой валюты — иначе такой отчёт молча стал бы
-    /// считаться в основной валюте, а пользователь узнал бы об этом только по числам.
-    /// Подходящего объекта нет — пусто (основная валюта).
+    /// ЭТАЛОН СОХРАНЁННОГО ОТЧЁТА – если он всё ещё денежный объект; иначе пусто (основная валюта).
     ///
     /// Открыто наружу: список сохранённых отчётов строит отчёт НАПРЯМУЮ, минуя эту страницу,
     /// и подбор эталона нужен ему тот же самый — двух разных правил здесь быть не должно.
@@ -1436,22 +1956,6 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
             _standards = LoadStandards();
             return CurrencyOfStandard(standard).Length > 0 ? standard : string.Empty;
-        }
-
-        var legacy = (report.ReportCurrency ?? string.Empty).Trim();
-        if (legacy.Length == 0)
-        {
-            return string.Empty;
-        }
-
-        _standards ??= LoadStandards();
-        var map = _standards.Value.Currencies;
-        foreach (var kv in map)
-        {
-            if (string.Equals(kv.Value, legacy, StringComparison.CurrentCultureIgnoreCase))
-            {
-                return kv.Key;
-            }
         }
 
         return string.Empty;
@@ -1607,13 +2111,6 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
     }
 
-    /// <summary>Развернуть отчётную иерархию в строки: показать все уровни сразу отступным списком.
-    /// По умолчанию ДА (четвёртый из нижних чекбоксов).</summary>
-    [ObservableProperty]
-    private bool _expandRows = true;
-
-    partial void OnExpandRowsChanged(bool value) => SettingsChanged();
-
     partial void OnFilterCompositeChanged(bool? value) => SettingsChanged();
 
     partial void OnFilterComplexChanged(bool? value) => SettingsChanged();
@@ -1623,6 +2120,28 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     partial void OnFilterObjectTypeChanged(int? value) => SettingsChanged();
 
     partial void OnFilterQuantityChanged(string? value) => SettingsChanged();
+
+    /// <summary>Очистить только отбор объектов, сохранив период, иерархию и остальные параметры отчёта.</summary>
+    [RelayCommand]
+    private void ResetObjectFilters()
+    {
+        var wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            FilterObjectType = null;
+            FilterComposite = null;
+            FilterComplex = null;
+            FilterPlanned = null;
+            FilterReserve = null;
+            FilterQuantity = null;
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+        SettingsChanged();
+    }
 
     // ==================== 4. Остатки / обороты ====================
 
@@ -1732,9 +2251,11 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     private CharacteristicItem? _availableSelected;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MoveUpCommand), nameof(MoveDownCommand))]
     private CharacteristicItem? _chosenSelected;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MoveUpCommand), nameof(MoveDownCommand))]
     private CharacteristicItem? _columnSelected;
 
     /// <summary>Максимум свойств в заголовке перекрёстного отчёта.</summary>
@@ -1745,6 +2266,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// столбцы (низ). Ставится по фокусу/выбору в соответствующем списке. Так нижнее окно
     /// заполняется теми же кнопками и тем же перетаскиванием, что и верхнее.</summary>
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(MoveUpCommand), nameof(MoveDownCommand))]
     private bool _columnsActive;
 
     /// <summary>Вынести выбранный в дереве лист в СТОЛБЦЫ (заголовок), не более двух. Общий код и
@@ -1793,6 +2315,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
         if (already is not null)
         {
+            if (already.FilterNegated != _addingNegated) { already.FilterValues = Array.Empty<string>(); }
+            already.FilterNegated = _addingNegated;
             already.FilterValues = already.IsLinkedPhase && vals.Count > 0
                 ? WithoutSideValues(already.FilterValues, fieldName, already)
                     .Concat(vals).Distinct(StringComparer.CurrentCulture).ToList()
@@ -1813,7 +2337,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             return;
         }
 
-        ColumnChosen.Add(new CharacteristicItem(item.Category, item.Name) { FilterValues = vals });
+        ColumnChosen.Add(new CharacteristicItem(item.Category, item.Name) { FilterValues = vals, FilterNegated = _addingNegated });
         RenumberColumns();
         SettingsChanged();
     }
@@ -1879,6 +2403,13 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
                 ? item.FilterValues
                 : System.Array.Empty<string>();
 
+            // Раздел общего дерева – выбор через него: раздел становится активным, у прочих выбор снят.
+            if (CombinedTabOf(tab.Nav) is { Combined: { } combined })
+            {
+                combined.Select(node);
+                return;
+            }
+
             node.IsSelectedNode = true;
             tab.Nav.Selected = node;
             return;
@@ -1895,6 +2426,17 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             return Trees.Where(t => string.Equals(t.Header, CounterpartyTab, StringComparison.Ordinal));
         }
 
+        if (CharacteristicKey.LinkFieldOf(cat) is { } linkField)
+        {
+            return Trees.Where(t => string.Equals(t.Header, LinkedTabOf(linkField), StringComparison.Ordinal));
+        }
+
+        if (CharacteristicKey.IsLaborCategory(cat, tool: true) || CharacteristicKey.IsLaborCategory(cat, tool: false))
+        {
+            var laborTab = CharacteristicKey.IsLaborCategory(cat, tool: true) ? ToolsTab : TargetsTab;
+            return Trees.Where(t => string.Equals(t.Header, laborTab, StringComparison.Ordinal));
+        }
+
         // «Период» — своя вкладка с деревом, заданным намертво: без этой ветки гуляние по
         // иерархии не подсвечивало бы промежуток в левом окне.
         if (string.Equals(cat, CharacteristicKey.PeriodCategory, StringComparison.Ordinal))
@@ -1909,7 +2451,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
         if (cat.StartsWith("Объект", StringComparison.OrdinalIgnoreCase))
         {
-            return Trees.Where(t => t.Header.StartsWith("Объект", StringComparison.OrdinalIgnoreCase));
+            return Trees.Where(t => t.Header.StartsWith("Объект", StringComparison.OrdinalIgnoreCase)
+                                     || t.Header is PricesTab or TraitsTab);
         }
 
         if (cat.StartsWith("Операц", StringComparison.OrdinalIgnoreCase))
@@ -1964,9 +2507,20 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
     }
 
+    /// <summary>
+    /// Собираемый список доступных свойств (LoadCharacteristics): показанный <see cref="Available"/> меняется, только если новый
+    /// отличается (09.10.2026) – прежде он очищался и наполнялся по элементу при каждом заходе в окно, и каждое добавление
+    /// извещало привязанные списки.
+    /// </summary>
+    private List<CharacteristicItem> _collected = new();
+
     private void LoadCharacteristics()
     {
-        Available.Clear();
+        _collected = new List<CharacteristicItem>();
+
+        // Ссылочные поля «Свойств объектов» – разделы «Связанные (поле)» (10.10.2026).
+        try { _linkFields = _repo.GetObjectLinkFields().ToList(); }
+        catch { /* база недоступна – прежний набор */ }
 
         _readFailed = false;
 
@@ -1978,14 +2532,14 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         {
             if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
             {
-                Available.Add(new CharacteristicItem(category, name));
+                _collected.Add(new CharacteristicItem(category, name));
             }
         }
 
         // Порядок: Имя + свойства субъекта, затем Название + свойства объекта,
         // затем фазы и операции. Дубли имён между справочниками запрещены при добавлении
         // (см. проверку добавления поля), поэтому категория однозначна.
-        foreach (var name in ReadColumns(SubjectTable))
+        foreach (var name in SubjectCharacteristics())
         {
             Add("Субъект", name);
         }
@@ -1993,23 +2547,35 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // «Обязательства» — те же поля субъекта, но категория «Контрагент» (в отчёте резолвятся
         // на контрагента объекта). Имена СОВПАДАЮТ с «Субъект» намеренно, поэтому добавляем МИМО
         // дедупликации по имени (ключ столбца в отчёте квалифицированный — «Контрагент: Имя»).
-        foreach (var name in ReadColumns(SubjectTable))
+        foreach (var name in SubjectCharacteristics())
         {
             if (!string.IsNullOrWhiteSpace(name))
             {
-                Available.Add(new CharacteristicItem(CharacteristicKey.CounterpartyCategory, name));
+                _collected.Add(new CharacteristicItem(CharacteristicKey.CounterpartyCategory, name));
             }
         }
 
         // «Отправители»/«Получатели» — те же поля субъекта, свои категории (см. DealParty).
-        foreach (var name in ReadColumns(SubjectTable))
+        foreach (var name in SubjectCharacteristics())
         {
             if (!string.IsNullOrWhiteSpace(name))
             {
-                Available.Add(new CharacteristicItem(CharacteristicKey.SenderCategory, name));
-                Available.Add(new CharacteristicItem(CharacteristicKey.ReceiverCategory, name));
+                _collected.Add(new CharacteristicItem(CharacteristicKey.SenderCategory, name));
+                _collected.Add(new CharacteristicItem(CharacteristicKey.ReceiverCategory, name));
+                _collected.Add(new CharacteristicItem(CharacteristicKey.ConsumerCategory, name));
+                foreach (var field in _linkFields)
+                {
+                    _collected.Add(new CharacteristicItem(CharacteristicKey.LinkedCategoryOf(field), name));
+                }
             }
         }
+
+        // Ветвь «Вещи» раздела «Предметы (Пв)» (14.10.2026): в справочнике субъектов её нет; «Орудия (Ов)» – только «Название».
+        _collected.Add(new CharacteristicItem(CharacteristicKey.ToolCategory, "Название"));   // орудие – объект, только название
+        _collected.Add(new CharacteristicItem(CharacteristicKey.TargetCategory, "Название"));   // предмет – объект, только название (14.10.2026)
+        // «ТИПАЖ» орудия и предмета (19.10.2026): группа субъекта либо «Вещи».
+        _collected.Add(new CharacteristicItem(CharacteristicKey.ToolCategory, AL.Data.SubjectSide.KindTitle));
+        _collected.Add(new CharacteristicItem(CharacteristicKey.TargetCategory, AL.Data.SubjectSide.KindTitle));
 
         // ПЕРИОДЫ — свойства не справочника, а самого движения; они заданы Системой
         // (год, квартал, месяц, неделя, день, час).
@@ -2019,7 +2585,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // не путается с одноимённым чужим полем.
         foreach (var name in CharacteristicKey.PeriodNames)
         {
-            Available.Add(new CharacteristicItem(CharacteristicKey.PeriodCategory, name));
+            _collected.Add(new CharacteristicItem(CharacteristicKey.PeriodCategory, name));
         }
 
         // СЛУЖЕБНЫЕ СВОЙСТВА ОБЪЕКТА (решение пользователя, 12.09.2026): «Фт», «Сч», «Вщ» и
@@ -2055,7 +2621,17 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // Столбца в справочнике у него нет, значение выводится из самого объекта (см.
         // ObjectKind), но уровнем иерархии оно стои́т наравне с прочими — ради отчётов свойство
         // и заведено.
+        // «МЕСТО ХРАНЕНИЯ» (11.10.2026) – поле самого объекта (столбец «Объектов»), уровнем иерархии – наравне с прочими.
+        Add("Объект", _repo.StorageColumn);
+
         Add(AL.Data.ObjectKind.Category, AL.Data.ObjectKind.Field);
+
+        // «ХАРАКТЕР ИСПОЛЬЗОВАНИЯ» – так же (решение пользователя, 10.10.2026; см. ObjectUsage).
+        Add(AL.Data.ObjectKind.Category, AL.Data.ObjectUsage.Field);
+
+        // «ОПЕРАТОРЫ» – так же (регистрация, 24.10.2026).
+        if (AL.Data.Operators.SignInEnabled)
+            Add(AL.Data.ObjectKind.Category, AL.Data.Operators.Field);
 
         try
         {
@@ -2081,10 +2657,10 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
                 foreach (var f in _repo.GetPhaseFields(isExpense))
                 {
                     if (!string.IsNullOrWhiteSpace(f.Name)
-                        && !Available.Any(c => string.Equals(c.Category, category, StringComparison.Ordinal)
+                        && !_collected.Any(c => string.Equals(c.Category, category, StringComparison.Ordinal)
                                                && string.Equals(c.Name, f.Name, StringComparison.OrdinalIgnoreCase)))
                     {
-                        Available.Add(new CharacteristicItem(category, f.Name));
+                        _collected.Add(new CharacteristicItem(category, f.Name));
                     }
                 }
             }
@@ -2098,21 +2674,23 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
 
         try
         {
-            // ⚠️ «ДЕЙСТВИЕ» — СЛУЖЕБНОЕ СВОЙСТВО ОПЕРАЦИИ (замысел пользователя): что затеял
-            // человек. В «Значения операции» оно не хранится — выводится по связи операции с
-            // блоком, — но в иерархии стои́т наравне с прочими: без него нельзя спросить, какими
-            // действиями вызваны обороты. ПЕРВЫМ: действие предшествует операциям, которые
-            // Система по нему записывает.
+            // Общий порядок служебных свойств: №, тип преобразования, кем выполнено.
             Add(AL.Data.OperationAction.Category, AL.Data.OperationAction.Field);
+            Add(AL.Data.OperationAction.Category, AL.Data.OperationNumber.Field);
+            Add(AL.Data.OperationAction.Category, AL.Data.OperationTransform.Field);
+            // «Кем выполнено» (решение пользователя, 15.10.2026).
+            Add(AL.Data.OperationAction.Category, AL.Data.OperationKind.Field);
 
             foreach (var f in _repo.GetOperationFields())
             {
                 if (!string.Equals(f.Name, "Комментарий", StringComparison.OrdinalIgnoreCase)
-                    && !AL.Data.OperationAction.IsAction(f.Name))
+                    && !AL.Data.OperationAction.IsService(f.Name))
                 {
                     Add("Операция", f.Name);
                 }
             }
+
+
         }
         catch
         {
@@ -2121,6 +2699,92 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
 
         AddExtraReferenceFields();
+
+        // Тот же набор (категории и имена по порядку) – прежние элементы остаются; иначе – замена.
+        if (Available.Count != _collected.Count
+            || Available.Zip(_collected).Any(p => p.First.Category != p.Second.Category || p.First.Name != p.Second.Name))
+        {
+            Available.Clear();
+            foreach (var item in _collected)
+            {
+                Available.Add(item);
+            }
+        }
+
+        LoadUserMeasures();
+    }
+
+    /// <summary>
+    /// ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ – числовые поля ОБЪЕКТОВ (решение пользователя, 05.10.2026): поля
+    /// субъектов, фаз, операций не предлагаются. Отмеченные остаются отмеченными при перечитывании.
+    /// </summary>
+    public ObservableCollection<UserMeasureChoice> UserMeasureChoices { get; } = new();
+
+    /// <summary>Есть ли что предложить (иначе список с заголовком не показывается).</summary>
+    public bool HasUserMeasures => UserMeasureChoices.Count > 0;
+
+    private void LoadUserMeasures()
+    {
+        var was = UserMeasureChoices.Where(c => c.IsChecked)
+            .Select(c => CharacteristicKey.ColumnKey(c.Category, c.Name)).ToHashSet();
+        // Выбранные единицы полей – тоже: список строится при каждом входе (11.10.2026; прежде выбор терялся).
+        var wasUnits = UserMeasureChoices.Where(c => c.Unit?.Selected is not null)
+            .GroupBy(c => CharacteristicKey.ColumnKey(c.Category, c.Name))
+            .ToDictionary(g => g.Key, g => g.First().Unit!.Selected!.Unit.Id);
+        UserMeasureChoices.Clear();
+        try
+        {
+            IReadOnlyList<AL.Data.MeasureUnit> units;
+            try { units = _repo.GetMeasureUnits(); }
+            catch { units = Array.Empty<AL.Data.MeasureUnit>(); }
+
+            foreach (var k in _repo.GetObjectNumericFields())
+            {
+                var m = _repo.UserMeasureKeyOf(k) is { } key ? AL.Data.Measures.UserOf(key) : null;
+                var item = new UserMeasureChoice(k.Category, k.Name)
+                {
+                    IsChecked = was.Contains(CharacteristicKey.ColumnKey(k.Category, k.Name)),
+                    Unit = m is null ? null : new ReportUnitPick(m, units)
+                };
+                if (item.Unit is { } pick)
+                {
+                    if (wasUnits.TryGetValue(CharacteristicKey.ColumnKey(k.Category, k.Name), out var kept))
+                    {
+                        pick.SelectById(kept);
+                    }
+                    else if (_pendingUnitIds is { } ids && ids.TryGetValue(AL.Data.ReportMeasure.Key(m!), out var uid))
+                    {
+                        pick.SelectById(uid);
+                    }
+
+                    pick.PropertyChanged += (_, _) => SettingsChanged();
+                }
+
+                item.Changed += SettingsChanged;
+                UserMeasureChoices.Add(item);
+            }
+        }
+        catch
+        {
+            // не прочиталось – список пуст
+        }
+
+        OnPropertyChanged(nameof(HasUserMeasures));
+    }
+
+    /// <summary>Отмеченные пользовательские измерители – ключами отчёта.</summary>
+    private List<CharacteristicKey> CheckedUserMeasures()
+        => UserMeasureChoices.Where(c => c.IsChecked).Select(c => new CharacteristicKey(c.Category, c.Name)).ToList();
+
+    /// <summary>Отметить пользовательские измерители сохранённого отчёта (каких полей уже нет – пропускаются).</summary>
+    private void CheckUserMeasures(IEnumerable<SavedUserMeasure>? saved)
+    {
+        var keys = (saved ?? Enumerable.Empty<SavedUserMeasure>())
+            .Select(s => CharacteristicKey.ColumnKey(s.Category, s.Name)).ToHashSet();
+        foreach (var c in UserMeasureChoices)
+        {
+            c.IsChecked = keys.Contains(CharacteristicKey.ColumnKey(c.Category, c.Name));
+        }
     }
 
     /// <summary>
@@ -2155,7 +2819,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
                     continue;
                 }
 
-                Available.Add(new CharacteristicItem(path, column));
+                _collected.Add(new CharacteristicItem(path, column));
             }
         }
     }
@@ -2164,7 +2828,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// Путь до справочника: «Субъект: Город» или, для вложенного, «Субъект: Город: Регион».
     /// Глубина ограничена — на случай, если реестр окажется зациклен.
     /// </summary>
-    private static string PathOf(ExtraReference link, List<ExtraReference> all, int depth)
+    internal static string PathOf(ExtraReference link, List<ExtraReference> all, int depth)
     {
         if (depth > 10)
         {
@@ -2184,12 +2848,30 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         {
             SubjectTable => "Субъект",
             ObjectTable => "Объект",
+            AL.Data.ObjectStorage.Table => "Объект",   // зависимая ветвь «Места хранения» (11.10.2026)
             "Поля фазы" => "Фаза",
             "Поля операции" => "Операция",
             _ => link.OwnerTable
         };
 
         return $"{head}: {link.Field}";
+    }
+
+    /// <summary>
+    /// СВОЙСТВА СУБЪЕКТА ДЛЯ ОТЧЁТА: столбцы справочника без служебных («Группа», прежний «Свой»,
+    /// индивидуальные настройки — прежде «Свой» просачивался сюда свойством) и ВЕТВИ ГРУПП «Свои»,
+    /// «Чужие», «Работники» сразу за «Именем» (30.09.2026): значение ветви — имя субъекта этой
+    /// группы, у прочих пусто (см. отчёт). «Цена Рв» — обычный столбец, остаётся.
+    /// </summary>
+    private IReadOnlyList<string> SubjectCharacteristics()
+    {
+        var names = ReadColumns(SubjectTable)
+            .Where(n => !AL.Data.SubjectSide.IsServiceColumn(n) && !AL.Data.SubjectSettings.IsSettingColumn(n))
+            .ToList();
+
+        var at = names.FindIndex(n => string.Equals(n, "Имя", StringComparison.OrdinalIgnoreCase)) + 1;
+        names.InsertRange(at, AL.Data.SubjectSide.Titles.Prepend(AL.Data.SubjectSide.KindTitle));   // «Типаж» (19.10.2026)
+        return names;
     }
 
     /// <param name="markFailure">
@@ -2251,7 +2933,13 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// ветвь приходит из вкладки «Периоды» вместе с категорией и сюда не попадает.
     /// </summary>
     private CharacteristicItem? FindAvailable(string name)
+        // По одному имени – сперва не стороны (контрагент, орудие…): их ищут со своей категорией, а «Название» орудия
+        // (14.10.2026) иначе перехватывало «Название» объекта.
         => Available.FirstOrDefault(c =>
+               !string.Equals(c.Category, CharacteristicKey.PeriodCategory, StringComparison.Ordinal)
+               && !CharacteristicKey.IsPartyCategory(c.Category)
+               && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
+           ?? Available.FirstOrDefault(c =>
                !string.Equals(c.Category, CharacteristicKey.PeriodCategory, StringComparison.Ordinal)
                && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase))
            ?? Available.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -2459,6 +3147,26 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             return CharacteristicKey.ReceiverCategory;
         }
 
+        if (header.StartsWith("Потребител", StringComparison.OrdinalIgnoreCase))
+        {
+            return CharacteristicKey.ConsumerCategory;
+        }
+
+        if (_linkFields.FirstOrDefault(f => string.Equals(header, LinkedTabOf(f), StringComparison.Ordinal)) is { } linkField)
+        {
+            return CharacteristicKey.LinkedCategoryOf(linkField);
+        }
+
+        if (string.Equals(header, ToolsTab, StringComparison.Ordinal))
+        {
+            return CharacteristicKey.ToolCategory;
+        }
+
+        if (string.Equals(header, TargetsTab, StringComparison.Ordinal))
+        {
+            return CharacteristicKey.TargetCategory;
+        }
+
         // ФАЗЫ — ДВЕ РАЗНЫЕ КАТЕГОРИИ, и вкладка говорит, какая именно. Прежде обе отдавали
         // пустую категорию, и поиск по одному имени возвращал ПЕРВОЕ совпадение — расходное поле
         // (они заводятся раньше). Выбор с приходной вкладки попадал на расходное свойство.
@@ -2476,7 +3184,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // одному имени отдал бы фазовое (фазы заводятся раньше). Прежде это было незаметно —
         // одноимённое операционное поле в список вообще не попадало из-за общего отсева по
         // имени; теперь фазы идут мимо отсева, и поле есть, а достаться должно именно оно.
-        if (string.Equals(header, "Операции", StringComparison.Ordinal))
+        if (header is "Операции" or "Блоки")
         {
             return "Операция";
         }
@@ -2487,6 +3195,21 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         return string.Equals(header, PeriodsTab, StringComparison.Ordinal)
             ? CharacteristicKey.PeriodCategory
             : string.Empty;
+    }
+
+    private bool _addingNegated;
+
+    [RelayCommand]
+    private void AddNotCharacteristic()
+    {
+        if (ActiveTree?.Nav.SelectedDictionaryValues is not { Count: > 0 })
+        {
+            _dialog.ShowMessage("Выберите значения в словаре.");
+            return;
+        }
+        _addingNegated = true;
+        try { AddCharacteristic(); }
+        finally { _addingNegated = false; }
     }
 
     [RelayCommand]
@@ -2500,6 +3223,13 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         if (node is null || node.NavKind == 0)
         {
             _dialog.ShowMessage("Выберите поле (лист) в дереве.");
+            return;
+        }
+
+        // «Название» вкладки «Служебное» не выбирается – оно на вкладке «Объекты» (решение пользователя, 06.10.2026).
+        if (nav!.IsPickBlocked(node))
+        {
+            _dialog.ShowMessage("«Название» выбирается на вкладке «Свойства», в ветви «Объекты».");
             return;
         }
 
@@ -2576,6 +3306,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             // ЗАМЕНЯЕТ прежний по СВОЕЙ стороне: значения чужой стороны остаются на месте, а свои
             // прежние уходят. Прежде выбор только прибавлялся, и указать другой критерий было
             // нельзя — прежний оставался, и отбор выходил шире, чем просили.
+            if (linked.FilterNegated != _addingNegated) { linked.FilterValues = Array.Empty<string>(); }
+            linked.FilterNegated = _addingNegated;
             linked.FilterValues = vals.Count == 0
                 ? System.Array.Empty<string>()
                 : WithoutSideValues(linked.FilterValues, fieldName, linked).Concat(vals)
@@ -2597,13 +3329,15 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
                 return;
             }
 
-            Chosen.Add(new CharacteristicItem(item.Category, item.Name) { FilterValues = vals });
+            Chosen.Add(new CharacteristicItem(item.Category, item.Name) { FilterValues = vals, FilterNegated = _addingNegated });
             Renumber();
         }
         else if (existing.IsLinkedPhase && vals.Count > 0)
         {
             // У связки критерий общий на обе стороны (см. выше): новый выбор заменяет прежний
             // ПО СВОЕЙ стороне, выбранное с другой стороны остаётся.
+            if (existing.FilterNegated != _addingNegated) { existing.FilterValues = Array.Empty<string>(); }
+            existing.FilterNegated = _addingNegated;
             existing.FilterValues = WithoutSideValues(existing.FilterValues, fieldName, existing)
                 .Concat(vals)
                 .Distinct(StringComparer.CurrentCulture)
@@ -2611,27 +3345,11 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
         else
         {
+            if (existing.FilterNegated != _addingNegated) { existing.FilterValues = Array.Empty<string>(); }
+            existing.FilterNegated = _addingNegated;
             existing.FilterValues = vals;
         }
 
-        SettingsChanged();
-    }
-
-    /// <summary>Добавить свойство в конец иерархии, если её там ещё нет.</summary>
-    public void AddToChosen(CharacteristicItem item)
-    {
-        if (Chosen.Any(c => string.Equals(c.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-        {
-            return;
-        }
-
-        if (PeriodsWouldSplit(item, toColumns: false))
-        {
-            return;
-        }
-
-        Chosen.Add(new CharacteristicItem(item.Category, item.Name));
-        Renumber();
         SettingsChanged();
     }
 
@@ -2676,11 +3394,47 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         SettingsChanged();
     }
 
+    /// <summary>Очистить активную правую панель: иерархию строк либо поля заголовка.</summary>
     [RelayCommand]
+    private void ClearHierarchy()
+    {
+        if (ColumnsActive)
+        {
+            ColumnChosen.Clear();
+            ColumnSelected = null;
+            RenumberColumns();
+        }
+        else
+        {
+            Chosen.Clear();
+            ChosenSelected = null;
+            Renumber();
+        }
+        SettingsChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanMoveUp))]
     private void MoveUp() => Move(-1);
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanMoveDown))]
     private void MoveDown() => Move(+1);
+
+    private bool CanMoveUp() => CanMove(-1);
+    private bool CanMoveDown() => CanMove(1);
+    private bool CanMove(int delta)
+    {
+        var list = ColumnsActive ? ColumnChosen : Chosen;
+        var selected = ColumnsActive ? ColumnSelected : ChosenSelected;
+        var i = selected is null ? -1 : list.IndexOf(selected);
+        if (i < 0) return false;
+        var (start, end) = BlockOf(list, i);
+        return delta < 0 ? start > 0 : end < list.Count - 1;
+    }
+    private void RefreshOrderCommands()
+    {
+        MoveUpCommand.NotifyCanExecuteChanged();
+        MoveDownCommand.NotifyCanExecuteChanged();
+    }
 
     private void Move(int delta)
     {
@@ -2806,6 +3560,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             // остаются в той же склейке, на том же месте.
             var income = new CharacteristicItem(sel.Category, sel.Name)
             {
+                FilterNegated = sel.FilterNegated,
                 FilterValues = sel.FilterValues.ToList(),
                 GroupId = sel.GroupId
             };
@@ -2816,6 +3571,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
                 // Критерий связки достаётся обеим половинам: чужие значения у своего поля не
                 // встречаются, поэтому каждая отберёт ровно своё, а не потеряет его. Список у
                 // каждой СВОЙ — общий на двоих однажды аукнется правкой одного через другое.
+                FilterNegated = sel.FilterNegated,
                 FilterValues = sel.FilterValues.ToList()
             };
             list.Remove(sel);
@@ -2874,6 +3630,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             return;
         }
 
+        if (incomeItem.FilterValues.Count > 0 && expenseItem.FilterValues.Count > 0
+            && incomeItem.FilterNegated != expenseItem.FilterNegated)
+        {
+            _dialog.ShowMessage("Нельзя связать свойства с разными условиями равенства и неравенства.");
+            return;
+        }
         var at = Math.Min(list.IndexOf(incomeItem), list.IndexOf(expenseItem));
 
         var merged = new CharacteristicItem(incomeItem.Category, incomeItem.Name)
@@ -2883,6 +3645,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             // КРИТЕРИЙ СОХРАНЯЕТСЯ С ОБЕИХ СТОРОН: связка отбирает приходные строки приходными
             // значениями, расходные — расходными, и общий список этому не мешает. Прежде
             // расходная половина критерия молча пропадала.
+            FilterNegated = incomeItem.FilterValues.Count > 0 ? incomeItem.FilterNegated : expenseItem.FilterNegated,
             FilterValues = incomeItem.FilterValues.Concat(expenseItem.FilterValues)
                 .Distinct(StringComparer.CurrentCulture)
                 .ToList(),
@@ -3416,15 +4179,31 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             // уровень отчёта, где первое — сам уровень, а зависимые приклеены к нему столбцами.
             CharacteristicKey.Collapse(Chosen.Select(c => (new CharacteristicKey(c.Category, c.Name,
                 ResolveFilter(c.FilterValues),
-                c.LinkedExpenseName, LinkedExpenseCategory: c.LinkedExpenseCategory), c.GroupId))),
+                c.LinkedExpenseName, LinkedExpenseCategory: c.LinkedExpenseCategory, FilterNegated: c.FilterNegated), c.GroupId))),
             HideEmpty: HideEmpty,
             HideZeroRows: HideZeroRows,
             UseCost: UseCost,
             UseWorkTime: UseWorkTime,
+            UseConsumed: UseConsumed,
+            UseSpent: UseSpent,
+            UseWear: UseWear,
+            UseCostWear: UseCostWear,
+            UseProfit: UseProfit,
+            ProfitUnit: UseProfit ? ProfitUnit.Selected?.Unit : null,
+            SpentUnit: UseSpent ? SpentUnit.Selected?.Unit : null,
+            ConsumedUnit: UseConsumed ? ConsumedUnit.Selected?.Unit : null,
+            PeriodPreset: PeriodPreset,
+            UseNameCount: UseNameCount,
+            UseVolume: UseVolume,
+            UseLength: UseLength,
+            UseArea: UseArea,
+            UserMeasures: CheckedUserMeasures(),
+            UserUnits: UserMeasureChoices.Where(c => c.IsChecked).Select(c => c.Unit?.Selected?.Unit).ToList(),
+            Units: ChosenUnits(),
             WorkInMoney: WorkInMoney,
             UseWorkCost: UseWorkCost,
             HideZeroValues: HideZeroValues,
-            ShowUnset: true,   // всегда «н/з»: галочка скрыта (решение пользователя, 10.09.2026)
+            HideEmptyBranches: HideEmptyBranches,
             PriceAtPeriodEnd: PriceAtPeriodEnd,
             UseFactors: UseFactors,
             FactorAtPeriodEnd: FactorAtPeriodEnd,
@@ -3443,11 +4222,10 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             ReportCurrency: CurrencyOfStandard(ReportStandard),
             ReportCurrencyPrice: standardPrice,
             ReportStandard: ReportStandard,
-            ExpandRows: ExpandRows,
             ColumnHierarchy: CharacteristicKey.Collapse(
                 ColumnChosen.Select(c => (new CharacteristicKey(c.Category, c.Name,
                     ResolveFilter(c.FilterValues),
-                    c.LinkedExpenseName, LinkedExpenseCategory: c.LinkedExpenseCategory), c.GroupId))),
+                    c.LinkedExpenseName, LinkedExpenseCategory: c.LinkedExpenseCategory, FilterNegated: c.FilterNegated), c.GroupId))),
             TurnoverCumulative: TurnoverCumulative);
 
         // Имя в заголовке отчёта — только если текущее имя совпадает с сохранённым отчётом;
@@ -3456,7 +4234,16 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         var savedName = SavedReportNames.Any(n =>
             string.Equals(n, currentName, StringComparison.OrdinalIgnoreCase)) ? currentName : null;
 
-        var report = new BalanceReportViewModel(_repo, _shell, _dialog, pars, reportName: savedName);
+        BalanceReportViewModel report;
+        try
+        {
+            report = new BalanceReportViewModel(_repo, _shell, _dialog, pars, reportName: savedName);
+        }
+        catch (OperationCanceledException)
+        {
+            _dialog.ShowMessage(Lang.T(EscapeCancel.Message));
+            return;
+        }
 
         // ПРЕДЕЛ СТОЛБЦОВ: отчёт не построен — окна не открываем, а говорим почему. Настройка
         // при этом остаётся на экране, и правку вносить есть куда.
@@ -3479,7 +4266,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         report.HideOptionsChanged += OnReportHideOptionsChanged;
 
         _lastReport = report;
-        _shell.ShowModal(_lastReport);
+        // Меню не блокируется (решение пользователя, 20.10.2026): отчёт только для просмотра, как смотровые окна; уход по меню его закрывает.
+        _shell.ShowModal(_lastReport, blocksMenu: false);
     }
 
     /// <summary>
@@ -3488,10 +4276,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// сохранённого отчёта (настройку тронули, и она больше не та, под которой он записан) и
     /// запоминает настройку до следующего запуска.
     /// </summary>
-    private void OnReportHideOptionsChanged(bool hideEmpty, bool hideZeroRows)
+    private void OnReportHideOptionsChanged(bool hideEmpty, bool hideZeroRows, bool hideZeroValues, bool hideEmptyBranches)
     {
+        HideEmptyBranches = hideEmptyBranches;   // Shift+Пробел (12.10.2026)
         HideEmpty = hideEmpty;
         HideZeroRows = hideZeroRows;
+        HideZeroValues = hideZeroValues;   // Shift+0 (30.09.2026)
     }
 
     // ==================== Сохранение отчёта ====================
@@ -3500,14 +4290,9 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     private BalanceReportViewModel? _lastReport;
 
     /// <summary>
-    /// ПУТЬ И ПОИСК ЗАГРУЖЕННОГО ОТЧЁТА. Открыв настройку сохранённого отчёта («Изменить
-    /// настройки»), пользователь правит одну галочку и сохраняет заново — и провал с поиском,
-    /// ради которых отчёт и открывался на нужном уровне, обязаны сохраниться вместе с ним.
-    /// Прежде они брались ТОЛЬКО у показанного в этом сеансе отчёта: не показывал — терялись;
-    /// показывал другой — доставались чужие.
+    /// ПОИСК ЗАГРУЖЕННОГО ОТЧЁТА. Открыв настройку сохранённого отчёта, пользователь правит одну галочку и сохраняет заново –
+    /// поиск обязан сохраниться вместе с ним (прежде брался только у показанного в этом сеансе отчёта).
     /// </summary>
-    private List<SavedPathItem> _loadedPath = new();
-
     private string _loadedSearch = string.Empty;
 
     /// <summary>Имя отчёта, чьи путь и поиск запомнены выше (пусто — ничего не загружали).</summary>
@@ -3541,8 +4326,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         SavedReportNames.Clear();
         foreach (var saved in UserSettings.Current.SavedReports
                      .Select(r => r.Name)
-                     .Where(n => !string.IsNullOrWhiteSpace(n))
-                     .OrderBy(n => n, StringComparer.CurrentCultureIgnoreCase))
+                     .Where(n => !string.IsNullOrWhiteSpace(n)))   // порядком пользователя, как в «Отчётах пользователя» (решение пользователя, 23.10.2026; прежде по алфавиту)
         {
             SavedReportNames.Add(saved);
         }
@@ -3565,6 +4349,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         if (name.Length == 0)
         {
             _dialog.ShowMessage("Введите название отчёта.");
+            Page = 2;
+            SaveNameFocusRequested?.Invoke();
             return;
         }
 
@@ -3584,13 +4370,13 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // Если отчёт был показан (пользователь заходил в 3-е окно) и вернулся — сохраняем строку
         // поиска И текущий провал (путь по уровням иерархии). Так пользовательский отчёт
         // открывается на том же уровне, где его сохранили; уровень = длина пути.
-        FillPathAndSearch(report);
+        FillSearch(report);
 
 
         // Замена отчёта с тем же именем.
         var list = UserSettings.Current.SavedReports;
-        list.RemoveAll(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
-        list.Add(report);
+        _savedSetup = report;
+        UserOrder.Replace(list, report, r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));   // на своём месте (порядок пользователя, 23.10.2026)
 
         // ЗАПИСЬ МОГЛА НЕ СОСТОЯТЬСЯ (файл настроек не прочитался, диск недоступен). Тогда отчёт
         // живёт только до конца сеанса — и сказать об этом надо: зелёная вспышка успеха на месте
@@ -3608,6 +4394,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         // третьего окна, а сразу после записи отчёт как раз и открывают. Стирается название
         // при первой же правке настроек (см. SettingsChanged) — тогда оно и правда перестаёт
         // соответствовать сохранённому.
+        _leaveSnapshot = LeaveSnapshot();
         RefreshSavedReportNames(); // новый отчёт сразу доступен в выпадающем списке
 
         // ЗЕЛЁНАЯ ВСПЫШКА УСПЕХА на значке сохранения. Окно после записи не меняется вовсе
@@ -3625,6 +4412,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         return new SavedReport
         {
             Name = name,
+            Id = UserSettings.Current.SavedReports.FirstOrDefault(r =>
+                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))?.Id,
             // СПИСОК СУБЪЕКТОВ БОЛЬШЕ НЕ ХРАНИМ: окно их выбора убрано, а отбор идёт критерием
             // иерархии «Субъект: Имя». Полуживое поле давало разный отчёт из настройки и из
             // «Отчётов пользователя».
@@ -3638,12 +4427,27 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             UseQuantity = UseQuantity,
             UseMass = UseMass,
             UseSum = UseSum,
+            UseVolume = UseVolume,
+            UseLength = UseLength,
+            UseArea = UseArea,
+            UserMeasures = CheckedUserMeasures().Select(k => new SavedUserMeasure { Category = k.Category, Name = k.Name }).ToList(),
+            UnitIds = UnitPicks.Values.Concat(UserMeasureChoices.Select(c => c.Unit).OfType<ReportUnitPick>())
+                .Where(p => p.Selected is not null)
+                .ToDictionary(p => AL.Data.ReportMeasure.Key(p.Measure), p => p.Selected!.Unit.Id)
+                .Concat(ChosenTimeUnitIds())
+                .ToDictionary(kv => kv.Key, kv => kv.Value),
+            UseProfit = UseProfit,
+            UseNameCount = UseNameCount,
             UseCost = UseCost,
             UseWorkTime = UseWorkTime,
+            UseConsumed = UseConsumed,
+            UseSpent = UseSpent,
+            UseWear = UseWear,
+            UseCostWear = UseCostWear,
             WorkInMoney = WorkInMoney,
             UseWorkCost = UseWorkCost,
             HideZeroValues = HideZeroValues,
-            ShowUnset = ShowUnset,
+            HideEmptyBranches = HideEmptyBranches,
             PriceAtPeriodEnd = PriceAtPeriodEnd,
             UseFactors = UseFactors,
             FactorAtPeriodEnd = FactorAtPeriodEnd,
@@ -3661,13 +4465,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             FilterComposite = FilterComposite,
             FilterComplex = FilterComplex,
             FilterObjectType = FilterObjectType,
-            FilterReserve = FilterReserve,
+            FilterReserveCode = FilterReserve,
             FilterQuantity = FilterQuantity,
             ExcludeOverdue = ExcludeOverdue,
             PlannedByArrival = PlannedByArrival,
             UseRegistrationMoment = UseRegistrationMoment,
             ReportStandard = ReportStandard,
-            ExpandRows = ExpandRows,
             UseOpening = UseOpening,
             UseTurnover = UseTurnover,
             UseClosing = UseClosing,
@@ -3681,6 +4484,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             {
                 Category = c.Category,
                 Name = c.Name,
+                FilterNegated = c.FilterNegated,
                 FilterValues = c.FilterValues.ToList(),
                 LinkedExpenseName = c.LinkedExpenseName,
                 LinkedExpenseCategory = c.LinkedExpenseCategory,
@@ -3690,6 +4494,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             {
                 Category = c.Category,
                 Name = c.Name,
+                FilterNegated = c.FilterNegated,
                 FilterValues = c.FilterValues.ToList(),
                 LinkedExpenseName = c.LinkedExpenseName,
                 LinkedExpenseCategory = c.LinkedExpenseCategory,
@@ -3701,23 +4506,14 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     }
 
     /// <summary>
-    /// Путь провала и строка поиска: у показанного в этом сеансе отчёта — свои, у загруженного и
-    /// не показанного — те, с которыми он был сохранён (и только у него же, по имени).
+    /// Строка поиска: у показанного в этом сеансе отчёта – своя, у загруженного и не показанного – та, с которой он
+    /// был сохранён (и только у него же, по имени).
     /// </summary>
-    private void FillPathAndSearch(SavedReport report)
+    private void FillSearch(SavedReport report)
     {
         if (_lastReport is not null)
         {
             report.SearchText = _lastReport.SearchText ?? string.Empty;
-            report.Path = _lastReport.DrillPath
-                .Select((d, i) => new SavedPathItem
-                {
-                    Name = d.Name,
-                    Value = d.Value,
-                    Level = i + 1,
-                    IsChar = true
-                })
-                .ToList();
         }
         else if (string.Equals(report.Name, _loadedName, StringComparison.OrdinalIgnoreCase))
         {
@@ -3726,15 +4522,6 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             // ДРУГИМ именем, пользователь заводит другой отчёт, и чужой провал с чужим поиском
             // ему не нужны.
             report.SearchText = _loadedSearch;
-            report.Path = _loadedPath
-                .Select(x => new SavedPathItem
-                {
-                    Name = x.Name,
-                    Value = x.Value,
-                    Level = x.Level,
-                    IsChar = x.IsChar
-                })
-                .ToList();
         }
     }
 
@@ -3743,11 +4530,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     {
         // Субъект здесь больше не выбирается: он задаётся критерием иерархии «Субъект: имя = …»
         // во 2-м окне (по умолчанию — текущий субъект). Поэтому проверки выбора субъекта нет.
-        if (!(UseQuantity || UseMass || UseSum || UseCost || UseWorkTime))
+        if (!(UseQuantity || UseMass || UseSum || UseVolume || UseLength || UseArea
+              || UseCost || UseWorkTime || UseConsumed || UseSpent || UseProfit || UseWear || UseNameCount || UserMeasureChoices.Any(c => c.IsChecked)))
         {
             _dialog.ShowMessage(
-                "Выберите хотя бы одно числовое поле (количество, масса, номинал, рабочее время "
-                    + "или стоимость).");
+                "Выберите хотя бы одно числовое поле (количество, масса, номинал, объём, длина, площадь, "
+                    + "трудовое время, прибыль/убыток, износ, стоимость или себестоимость).");
             return false;
         }
 
@@ -3848,17 +4636,32 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             UseQuantity = true;
             UseMass = true;
             UseSum = true;
+            UseFactors = UserSettings.Current.UseFactors;
+            FactorAtPeriodEnd = UserSettings.Current.FactorAtPeriodEnd;
+            // Объём, длина, площадь – по умолчанию как их показ в «Параметрах системы» (этап 6;
+            // показ по умолчанию снят – кто новые измерители не ведёт, пустых столбцов не видит).
+            UseVolume = MeasureDisplay.IsOn(AL.Data.Measures.Volume);
+            UseLength = MeasureDisplay.IsOn(AL.Data.Measures.Length);
+            UseArea = MeasureDisplay.IsOn(AL.Data.Measures.Area);
+            CheckUserMeasures(null);
+            ApplyUnitIds(null); // единицы – текущие («Единицы измерения»)
+            ApplyProfitUnitId(null);
+            UseProfit = false;
+            UseNameCount = false;
+
             UseCost = true;
             // Рабочее время и учёт труда в стоимости по умолчанию ВЫКЛЮЧЕНЫ (решение
             // пользователя): труд считают не в каждом хозяйстве.
             UseWorkTime = false;
+            UseConsumed = false;
+            UseSpent = false;
+            UseWear = false;
+            UseCostWear = false;
             // Измеритель «Рв» по умолчанию НАТУРАЛЬНЫЙ: так отчёт вёл себя до этой настройки.
             WorkInMoney = false;
             UseWorkCost = false;
-            HideZeroValues = false;
-            // Пустое значение по умолчанию ПОДПИСЫВАЕТСЯ: пустая клетка сама по себе не говорит,
-            // чем она пуста — значения нет или строки нет.
-            ShowUnset = true;
+            HideZeroValues = true;      // первые четыре галочки «Прочего» – по умолчанию да (решение пользователя, 21.10.2026)
+            HideEmptyBranches = true;
             // Цена для «Стоимости» по умолчанию — на ТЕКУЩИЙ момент Системы. Коэффициенты перевода
             // — параметр системы (19.09.2026), настройка отчёта их не сбрасывает.
             PriceAtPeriodEnd = false;
@@ -3873,14 +4676,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             FilterObjectType = null;
             FilterReserve = null;
             FilterQuantity = null;
-            // Нижние чекбоксы по умолчанию: 1-й (HideEmpty), 2-й (HideZeroRows), 4-й (ExpandRows) — ДА;
-            // 3-й (ExcludeOverdue) — НЕТ.
+            // Нижние чекбоксы по умолчанию: HideEmpty, HideZeroRows – ДА; ExcludeOverdue – НЕТ.
             ExcludeOverdue = false;
             // Плановые — ПО МОМЕНТУ РЕГИСТРАЦИИ (умолчание, как было до 10.09.2026).
             PlannedByArrival = false;
             UseRegistrationMoment = false;
             ReportStandard = string.Empty;
-            ExpandRows = true;
 
             UseOpening = false;
             UseTurnover = false;
@@ -3916,13 +4717,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// сохранения). Пресет периода пересчитывается на текущий момент, произвольный — из дат.</summary>
     public void LoadFrom(SavedReport report)
     {
+        _savedSetup = report;
         _loading = true;
         try
         {
-            // ПУТЬ И ПОИСК — ТЕПЕРЬ ЭТОГО отчёта, а показанный ранее (может быть, совсем другой)
-            // к делу больше не относится: иначе сохранение перенесло бы его провал сюда.
+            // ПОИСК – ТЕПЕРЬ ЭТОГО отчёта, а показанный ранее (может быть, совсем другой) к делу больше не относится.
             _lastReport = null;
-            _loadedPath = new List<SavedPathItem>(report.Path ?? new List<SavedPathItem>());
             _loadedSearch = report.SearchText ?? string.Empty;
             _loadedName = report.Name ?? string.Empty;
 
@@ -3965,28 +4765,41 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             UseQuantity = report.UseQuantity;
             UseMass = report.UseMass;
             UseSum = report.UseSum;
+            UseVolume = report.UseVolume;
+            UseLength = report.UseLength;
+            UseArea = report.UseArea;
+            CheckUserMeasures(report.UserMeasures);
+            ApplyUnitIds(report.UnitIds);
+            ApplyProfitUnitId(report.UnitIds);
+            UseProfit = report.UseProfit;
+            UseNameCount = report.UseNameCount;
+
             UseCost = report.UseCost;
             UseWorkTime = report.UseWorkTime;
+            UseConsumed = report.UseConsumed;
+            UseSpent = report.UseSpent;
+            UseWear = report.UseWear;
+            UseCostWear = report.UseCostWear;
             WorkInMoney = report.WorkInMoney;
             UseWorkCost = report.UseWorkCost;
             HideZeroValues = report.HideZeroValues;
+            HideEmptyBranches = report.HideEmptyBranches;
             // ПУСТОЕ ЗНАЧЕНИЕ ПОДПИСЫВАЕТСЯ ВСЕГДА (решение пользователя, 10.09.2026): галочка
             // скрыта, и сохранённый отчёт со снятой её не возвращает.
-            ShowUnset = true;
             PriceAtPeriodEnd = report.PriceAtPeriodEnd;
-            // Коэффициенты перевода из сохранённого отчёта не берутся: это параметр системы (19.09.2026).
+            UseFactors = report.UseFactors;
+            FactorAtPeriodEnd = report.FactorAtPeriodEnd;
 
             FilterPlanned = report.PlannedKind();
             FilterComposite = report.FilterComposite;
             FilterComplex = report.FilterComplex;
             FilterObjectType = report.FilterObjectType;
-            FilterReserve = report.FilterReserve;
+            FilterReserve = report.FilterReserveCode;
             FilterQuantity = report.FilterQuantity;
             ExcludeOverdue = report.ExcludeOverdue;
             PlannedByArrival = report.PlannedByArrival;
             UseRegistrationMoment = report.UseRegistrationMoment;
             ReportStandard = StandardOf(report);
-            ExpandRows = report.ExpandRows;
 
             UseOpening = report.UseOpening;
             UseTurnover = report.UseTurnover;
@@ -4004,6 +4817,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             {
                 Chosen.Add(new CharacteristicItem(h.Category, h.Name)
                 {
+                    FilterNegated = h.FilterNegated,
                     FilterValues = h.FilterValues is { Count: > 0 }
                         ? h.FilterValues.ToList()
                         : System.Array.Empty<string>(),
@@ -4018,6 +4832,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             {
                 ColumnChosen.Add(new CharacteristicItem(h.Category, h.Name)
                 {
+                    FilterNegated = h.FilterNegated,
                     FilterValues = h.FilterValues is { Count: > 0 }
                         ? h.FilterValues.ToList()
                         : System.Array.Empty<string>(),
@@ -4041,6 +4856,8 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
             _loading = false;
         }
 
+        _leaveSnapshot = LeaveSnapshot();
+
         // СТРАНИЦУ ЗДЕСЬ НЕ СТАВИМ. Окно ещё не открылось, а отложенный `OnOpened` всё равно
         // переставит её сам — на первую (см. там же). Прежнее `Page = 2` тут же грузило
         // деревья, и после `OnOpened` они читались из базы во второй раз: пользователь дважды
@@ -4061,8 +4878,107 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
         }
 
         var report = BuildReport(TextNorm.Normalize(ReportName));
-        FillPathAndSearch(report);
+        FillSearch(report);
         UserSettings.Current.LastReportSetup = report;
+    }
+
+    /// <summary>
+    /// НАСТРОЙКА ПРИВЯЗАНА К ОТЧЁТУ ПОЛЬЗОВАТЕЛЯ (решение пользователя, 12.10.2026): в поле «Сохранить отчёт как
+    /// пользовательский» – его название, и правка настроек его не стирает. Ставят «Настроить» при выделенном отчёте и
+    /// «Добавить»; Ctrl+«Настроить» – проход без привязки (сохранение в общем порядке).
+    /// </summary>
+    public bool BoundToReport { get; private set; }
+
+    // Переименование в списке не должно превращать открытую настройку в новый отчёт.
+    internal void ReportRenamed(string oldName, string newName)
+    {
+        bool Matches(string? name) => string.Equals(name, oldName, StringComparison.OrdinalIgnoreCase);
+        if (UserSettings.Current.LastReportSetup is { } last && Matches(last.Name)) last.Name = newName;
+        if (_savedSetup is { } saved && Matches(saved.Name)) saved.Name = newName;
+        if (Matches(_loadedName)) _loadedName = newName;
+        if (_leaveSnapshot is { } json)
+        {
+            var snapshot = System.Text.Json.JsonSerializer.Deserialize<SavedReport>(json);
+            if (snapshot is not null && Matches(snapshot.Name))
+            {
+                snapshot.Name = newName;
+                _leaveSnapshot = System.Text.Json.JsonSerializer.Serialize(snapshot);
+            }
+        }
+        if (Matches(ReportName))
+        {
+            var loading = _loading;
+            _loading = true;
+            try { ReportName = newName; }
+            finally { _loading = loading; }
+        }
+        RefreshSavedReportNames();
+    }
+
+    /// <summary>«Настроить» при выделенном отчёте: настройки отчёта, его название в поле сохранения.</summary>
+    public void BindTo(SavedReport report)
+    {
+        // УЖЕ ПРИВЯЗАНЫ К ЭТОМУ ОТЧЁТУ – ПРАВКУ НЕ ТРОГАЕМ (ошибка пользователя, 12.10.2026; тест 236): ушли посмотреть цену эталона
+        // и вернулись – повторная загрузка сохранённого стёрла бы несохранённые изменения.
+        if (BoundToReport
+            && string.Equals(TextNorm.Normalize(ReportName), TextNorm.Normalize(report.Name), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        LoadFrom(report);
+        BoundToReport = true;
+        OnPropertyChanged(nameof(HeaderText));
+    }
+
+    private readonly SavedReport _defaultReport;
+    public event Action? SaveNameFocusRequested;
+    private SavedReport? _savedSetup;
+    private string? _leaveSnapshot;
+    private string LeaveSnapshot() => System.Text.Json.JsonSerializer.Serialize(BuildReport(ReportName));
+    public bool PromptSaveBeforeLeave()
+    {
+        if (_leaveSnapshot is null || LeaveSnapshot() == _leaveSnapshot) return true;
+        if (_dialog.Confirm("Сохранить изменения?"))
+        {
+            SaveReport();
+            return LeaveSnapshot() == _leaveSnapshot;
+        }
+        DiscardUnsavedChanges();
+        return true;
+    }
+
+    /// <summary>При уходе из настройки возвращаем последнюю сохранённую версию.</summary>
+    public void DiscardUnsavedChanges()
+    {
+        // Уход уже мог обработать «Нет»; не перечитывать деревья второй раз.
+        if (_leaveSnapshot is not null && LeaveSnapshot() == _leaveSnapshot) return;
+        LoadFrom(_savedSetup ?? _defaultReport);
+        RememberSettings();
+    }
+
+    internal SavedReport CreateDefaultReport(string name) => _defaultReport.CopyAs(name);
+
+    /// <summary>Ctrl+«Настроить»: без привязки – поле сохранения пусто, сохраняют в общем порядке.</summary>
+    public void StartUnbound()
+    {
+        BoundToReport = false;
+        OnPropertyChanged(nameof(HeaderText));
+        _loading = true;
+        try
+        {
+            ReportName = string.Empty;
+            // Безымянная настройка начинается с собственной иерархии по умолчанию,
+            // даже если перед ней открывали сохранённый отчёт с другими уровнями.
+            Chosen.Clear();
+            EnsureDefaultHierarchy();
+            _savedSetup = BuildReport(string.Empty);
+            _leaveSnapshot = LeaveSnapshot();
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
     /// <summary>Записать запомненную настройку на диск (при уходе с окна настройки). На каждой
@@ -4095,12 +5011,15 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel
     /// </summary>
     private void SettingsChanged()
     {
+        RefreshOrderCommands();
         if (_loading)
         {
             return;
         }
 
-        if (ReportName.Length > 0)
+        // ПРИВЯЗАННАЯ НАСТРОЙКА (пришли из «Отчётов пользователя» кнопкой «Настроить» или «Добавить», 12.10.2026) имя
+        // хранит: правят именно этот отчёт, сохранение его и перезапишет.
+        if (ReportName.Length > 0 && !BoundToReport)
         {
             ReportName = string.Empty;
         }

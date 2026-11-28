@@ -22,6 +22,139 @@
              может быть пуст), у нетекстовых («Цена», даты) — обычный текст. Тот же механизм,
              что в формах операций. -->
         <views:FormEditTemplateSelector x:Key="FormEditSelector" />
+        <!-- ВИД ИКОНОК «Добавить» – «Крупные», «Мелкие», «Список» (решение пользователя, 07.10.2026; как в списках объектов):
+             шаблоны плитки, выбор – окно (ApplyPickerIconSize). -->
+        <views:ObjectPictureConverter x:Key="RefObjectPicture" />
+        <DataTemplate x:Key="RefIconItemLarge">
+            <StackPanel Width="96">
+                <Grid Width="60" Height="60" HorizontalAlignment="Center">
+                    <Ellipse Stroke="#888888" StrokeThickness="1.5">
+                        <Ellipse.Fill>
+                            <MultiBinding Converter="{StaticResource RefObjectPicture}" ConverterParameter="brush">
+                                <Binding Path="[Название]" />
+                            </MultiBinding>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Viewbox Width="30" Height="30">
+                        <Viewbox.Visibility>
+                            <MultiBinding Converter="{StaticResource RefObjectPicture}" ConverterParameter="icon">
+                                <Binding Path="[Название]" />
+                            </MultiBinding>
+                        </Viewbox.Visibility>
+                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource CatalogTypeIconCell}" />
+                    </Viewbox>
+                </Grid>
+                <TextBlock Text="{Binding [Название]}" ToolTip="{Binding [Название]}"
+                           Margin="0,5,0,0" FontSize="14" Foreground="Black"
+                           TextAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                           MaxHeight="38" />
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="RefIconItemSmall">
+            <Grid Width="220">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid Width="22" Height="22" VerticalAlignment="Center">
+                    <Ellipse Stroke="#888888" StrokeThickness="1">
+                        <Ellipse.Fill>
+                            <MultiBinding Converter="{StaticResource RefObjectPicture}" ConverterParameter="brush">
+                                <Binding Path="[Название]" />
+                            </MultiBinding>
+                        </Ellipse.Fill>
+                    </Ellipse>
+                    <Viewbox Width="13" Height="13">
+                        <Viewbox.Visibility>
+                            <MultiBinding Converter="{StaticResource RefObjectPicture}" ConverterParameter="icon">
+                                <Binding Path="[Название]" />
+                            </MultiBinding>
+                        </Viewbox.Visibility>
+                        <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource CatalogTypeIconCell}" />
+                    </Viewbox>
+                </Grid>
+                <TextBlock Grid.Column="1" Text="{Binding [Название]}" ToolTip="{Binding [Название]}"
+                           Margin="6,0,0,0" FontSize="14" Foreground="Black" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+            </Grid>
+        </DataTemplate>
+        <!-- ЗНАЧКИ КАРТИНКИ – окно выбора «Добавить», режим «Иконки» (решение пользователя, 07.10.2026): те же, что в
+             списках объектов (шаблон PictureButtons в CurrentObjectsView), обработчики – этого окна. -->
+        <DataTemplate x:Key="RefPictureButtons">
+            <StackPanel Orientation="Horizontal">
+                <Button Margin="0,0,4,0" Click="OnPictureChoose"
+                        ToolTip="{views:Loc 'Выбрать картинку (или перетащить файл на иконку)'}" ToolTipService.ShowOnDisabled="True">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                              StrokeLineJoin="Round" Data="M3,5 H21 V19 H3 Z M3,16 L9,10 L14,15 L16,13 L21,18" />
+                        <Ellipse Canvas.Left="14.5" Canvas.Top="7" Width="3.5" Height="3.5"
+                                 Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Margin="0,0,4,0" Click="OnPictureCopy"
+                        ToolTip="{views:Loc 'Копировать картинку (Ctrl+C)'}" ToolTipService.ShowOnDisabled="True">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedHasPicture}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                              StrokeLineJoin="Round" Data="M8,8 H20 V21 H8 Z M5,17 H4 V3 H16 V5" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Margin="0,0,4,0" Click="OnPicturePaste"
+                        ToolTip="{views:Loc 'Вставить картинку (Ctrl+V)'}" ToolTipService.ShowOnDisabled="True">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <!-- Стрелка в лоток (выбор пользователя из трёх вариантов, 06.10.2026). -->
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                              StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M4,14 V20 H20 V14 M12,3 V15 M7.5,10.5 L12,15 L16.5,10.5" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Click="OnPictureClear"
+                        ToolTip="{views:Loc 'Очистить иконку (картинка удаляется из папки pics)'}" ToolTipService.ShowOnDisabled="True">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedHasPicture}" Value="False">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <!-- Корзина – та же, что «Удалить запись» в «Свойствах» (решение пользователя, 06.10.2026). -->
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M9,3 H15 L16.5,5 H20 V7 H4 V5 H7.5 Z M6.5,8.5 H17.5 L16.5,20.5
+                                    A1.5,1.5 0 0 1 15,22 H9 A1.5,1.5 0 0 1 7.5,20.5 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+        </DataTemplate>
+
     </UserControl.Resources>
 
     <DockPanel>
@@ -32,7 +165,7 @@
             <Style TargetType="DockPanel">
                 <Setter Property="Margin" Value="0" />
                 <Style.Triggers>
-                    <DataTrigger Binding="{Binding ShowBackButton}" Value="True">
+                    <DataTrigger Binding="{Binding ShowsEmbeddedHeader}" Value="True">
                         <Setter Property="Margin" Value="28,20,28,28" />
                     </DataTrigger>
                 </Style.Triggers>
@@ -41,7 +174,7 @@
 
         <!-- Заголовок: у страницы его рисует оболочка, у встроенного окна — некому. -->
         <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="False"
-                   Visibility="{Binding ShowBackButton, Converter={StaticResource BoolToVis}}">
+                   Visibility="{Binding ShowsEmbeddedHeader, Converter={StaticResource BoolToVis}}">
             <TextBlock DockPanel.Dock="Left" Text="{Binding Title, Converter={StaticResource Loc}}"
                        FontSize="22" FontWeight="SemiBold"
                        Foreground="{DynamicResource App.Foreground}" />
@@ -52,22 +185,49 @@
 
         <!-- Панель инструментов: слева кнопки, справа поиск (как в отчётах) -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,10">
-            <DockPanel LastChildFill="False">
+            <DockPanel LastChildFill="True">
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Grid Width="228" Height="30">
-                        <TextBox VerticalContentAlignment="Center" Padding="8,0,32,0"
-                                 Style="{StaticResource SearchBox}"
-                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="{views:Loc Поиск по текстовым полям}" />
-                        <Button Command="{Binding ClearSearchCommand}"
-                                Style="{StaticResource IconButton}"
-                                HorizontalAlignment="Right" VerticalAlignment="Center"
-                                Width="26" Height="26" Margin="0,0,3,0"
-                                Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}"
-                                ToolTip="{views:Loc Очистить}">
-                            <TextBlock Text="✕" FontSize="18" Foreground="#888888" />
-                        </Button>
-                    </Grid>
+                    <!-- Сброс всех фильтров (белый квадрат, красный ✕) – ЗА СТРОКОЙ ПОИСКА, размеры и
+                         отступы как на панелях списков объектов (решение пользователя, 30.09.2026):
+                         снимает отборы Фт/Сч/Вщ и строку поиска. Есть там, где есть отборы. -->
+                    <Button Command="{Binding ResetFiltersCommand}"
+                            Width="30" Height="30" Margin="10,0,0,0" VerticalAlignment="Center"
+                            ToolTip="{views:Loc Сбросить все фильтры}">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding ShowTraitTools}" Value="True" />
+                                            <Condition Binding="{Binding ShowEditButtons, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                        <Grid Width="24" Height="24">
+                            <Rectangle Width="22" Height="22" RadiusX="4" RadiusY="4"
+                                       Fill="White" Stroke="#888888" StrokeThickness="1.2" />
+                            <TextBlock Text="✕" FontSize="18" Foreground="#D32F2F"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Margin="0,-1,0,0" />
+                            <Border Width="22" Height="22" CornerRadius="4">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="Transparent" />
+                                        <Style.Triggers>
+                                            <DataTrigger Value="True"
+                                                Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}">
+                                                <Setter Property="Background" Value="#33000000" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                            </Border>
+                        </Grid>
+                    </Button>
                     <!-- «Сохранить в файл» доступно всегда, в том числе в окне выбора «Добавить»
                          (там кнопки правки справочника скрыты, а выгрузка нужна). -->
                     <Button Style="{StaticResource IconButton}" Click="OnSave" Width="32" Height="32"
@@ -97,7 +257,7 @@
                     <!-- Три кнопки ведения записей притухают там, где таблица только
                          показывает (ветвь «Свои» справочника субъектов): см. CanEditRecords. -->
                     <Button Style="{StaticResource IconButton}" Click="OnAddRecord" ToolTip="{views:Loc Добавить запись}"
-                            IsEnabled="{Binding CanEditRecords}">
+                            IsEnabled="{Binding CanAddShown}">
                         <Viewbox Width="28" Height="28">
                             <Canvas Width="24" Height="24">
                                 <Path Data="M10.5,4 H13.5 V10.5 H20 V13.5 H13.5 V20 H10.5 V13.5 H4 V10.5 H10.5 Z"
@@ -106,7 +266,7 @@
                         </Viewbox>
                     </Button>
                     <Button Style="{StaticResource IconButton}" Click="OnEditRecord" ToolTip="{views:Loc Изменить запись}"
-                            IsEnabled="{Binding CanEditRecords}">
+                            IsEnabled="{Binding CanEditShown}">
                         <Viewbox Width="28" Height="28">
                             <Canvas Width="24" Height="24">
                                 <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -118,7 +278,7 @@
                     </Button>
                     <Button Style="{StaticResource IconButton}"
                             Click="OnDeleteRecords" ToolTip="{views:Loc Удалить запись}"
-                            IsEnabled="{Binding CanEditRecords}">
+                            IsEnabled="{Binding CanDeleteShown}">
                         <Viewbox Width="28" Height="28">
                             <Canvas Width="24" Height="24">
                                 <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -139,8 +299,22 @@
                             </Canvas>
                         </Viewbox>
                     </Button>
-                    <!-- ИНДИВИДУАЛЬНЫЕ НАСТРОЙКИ КОНТРАГЕНТА — значком, между уборкой и деревом,
-                         на полуторном расстоянии от обоих (решение пользователя). Только в
+                    <!-- Дерево связанных таблиц: показывается иконкой из этого окна (пункт
+                         меню открывает саму таблицу). Значка нет, когда дерева нет. -->
+                    <Button Style="{StaticResource IconButton}" Click="OnTree" Margin="18,0,0,0"
+                            Visibility="{Binding ShowTreeShown, Converter={StaticResource BoolToVis}}"
+                            ToolTip="{views:Loc Иерархия связанных таблиц}">
+                        <Viewbox Width="28" Height="28">
+                            <Canvas Width="24" Height="24">
+                                <Path StrokeThickness="1.6"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      Data="M9,3 H15 V7 H9 Z M12,7 V11 M5,11 H19 M5,11 V14 M19,11 V14 M2,14 H8 V18 H2 Z M16,14 H22 V18 H16 Z" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+
+                    <!-- ИНДИВИДУАЛЬНЫЕ НАСТРОЙКИ КОНТРАГЕНТА — значком, ПОСЛЕ дерева (с 03.10.2026 – решение
+                         пользователя; прежде стоял между уборкой и деревом), на полуторном расстоянии. Только в
                          справочнике субъектов, ярлык «Чужие»: папки переписки и правила приёма
                          для ОДНОГО контрагента. Значок — шестерёнка, общепринятый знак настройки. -->
                     <Button Style="{StaticResource IconButton}" Click="OnSubjectSettings" Margin="18,0,0,0"
@@ -184,20 +358,6 @@
                             </Canvas>
                         </Viewbox>
                     </Button>
-
-                    <!-- Дерево связанных таблиц: показывается иконкой из этого окна (пункт
-                         меню открывает саму таблицу). Значка нет, когда дерева нет. -->
-                    <Button Style="{StaticResource IconButton}" Click="OnTree" Margin="18,0,0,0"
-                            Visibility="{Binding ShowTreeButton, Converter={StaticResource BoolToVis}}"
-                            ToolTip="{views:Loc Иерархия связанных таблиц}">
-                        <Viewbox Width="28" Height="28">
-                            <Canvas Width="24" Height="24">
-                                <Path StrokeThickness="1.6"
-                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      Data="M9,3 H15 V7 H9 Z M12,7 V11 M5,11 H19 M5,11 V14 M19,11 V14 M2,14 H8 V18 H2 Z M16,14 H22 V18 H16 Z" />
-                            </Canvas>
-                        </Viewbox>
-                    </Button>
                 </StackPanel>
 
                 <!-- ЗАКРЕПЛЁННЫЙ ОТБОР окна «Добавить»: элементарный и простой.
@@ -233,17 +393,208 @@
                                   SelectedIndex="0" />
                     </Border>
                 </StackPanel>
+
+                <!-- «СВОЙСТВА ОБЪЕКТОВ», КОРНЕВАЯ ТАБЛИЦА (решение пользователя, 30.09.2026): ПЕРЕОЦЕНКА
+                     выделенных на процент – в группе значков правки. Отборы Фт/Сч/Вщ и сброс – справа,
+                     у строки поиска. Только на странице справочника (ShowEditButtons), не в окне
+                     выбора «Добавить». -->
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
+                            Margin="18,0,12,0"
+                            Visibility="{Binding ShowEditButtons, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding ShowRevalueShown, Converter={StaticResource BoolToVis}}">
+                        <!-- ПЕРЕОЦЕНКА: процент (плюс – дороже, минус – дешевле), «%» и значок – монета
+                             денежного объекта с карандашом (правка цены). -->
+                        <TextBox x:Name="RevalueBox" Width="64" Height="30" Margin="0" Padding="6,0"
+                                 VerticalContentAlignment="Center" HorizontalContentAlignment="Right"
+                                 Text="{Binding RevaluePercent, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="{views:Loc 'Процент переоценки: плюс – дороже, минус – дешевле'}" />
+                        <TextBlock Text="%" VerticalAlignment="Center" Margin="4,0,4,0" FontSize="15"
+                                   Foreground="{DynamicResource App.Foreground}" />
+                        <Button Style="{StaticResource IconButton}" Click="OnRevalue" IsEnabled="{Binding CanRevalueShown}" ToolTipService.ShowOnDisabled="True"
+                                ToolTip="{views:Loc Переоценить выделенные объекты на указанный процент}">
+                            <Viewbox Width="28" Height="28">
+                                <Canvas Width="24" Height="24">
+                                    <!-- Монета денежного объекта (как значок «Фт» денежного), крупнее. -->
+                                    <Canvas Width="16" Height="16">
+                                        <Canvas.RenderTransform>
+                                            <ScaleTransform ScaleX="1.25" ScaleY="1.25" />
+                                        </Canvas.RenderTransform>
+                                        <Ellipse Canvas.Left="0.8" Canvas.Top="0.8" Width="14.4" Height="14.4" Fill="Transparent"
+                                                 Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" />
+                                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Data="M7.0,7.3 L7.0,9.4 C4.9,9.7 3.4,11.0 3.4,13.0 L3.4,13.4 L12.6,13.4 L12.6,13.0 C12.6,11.0 11.1,9.7 9.0,9.4 L9.0,7.3 Z" />
+                                        <Ellipse Canvas.Left="5.4" Canvas.Top="2.7" Width="5.2" Height="5.4"
+                                                 Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                                    </Canvas>
+                                    <!-- Карандаш – тот же, что у «Изменить запись», в правом нижнем углу. -->
+                                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Stroke="White" StrokeThickness="1.2"
+                                          Data="M3,17.25 V21 h3.75 L17.81,9.94 l-3.75,-3.75 L3,17.25 Z
+                                                M20.71,7.04 a1,1 0 0 0 0,-1.41 l-2.34,-2.34 a1,1 0 0 0 -1.41,0
+                                                l-1.83,1.83 3.75,3.75 1.83,-1.83 Z">
+                                        <Path.RenderTransform>
+                                            <TransformGroup>
+                                                <ScaleTransform ScaleX="0.55" ScaleY="0.55" />
+                                                <TranslateTransform X="11" Y="11" />
+                                            </TransformGroup>
+                                        </Path.RenderTransform>
+                                    </Path>
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- СРЕДНЯЯ ЧАСТЬ – отборы и строка поиска (прежде в правой группе): заполняет место между значками и правой группой. -->
+                <Grid Margin="12,0,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <!-- ОТБОРЫ Фт, Сч, Вщ «Свойств объектов» (решение пользователя, 30.09.2026) – прижаты к
+                         строке поиска, как на панелях списков объектов (промежуток 16). Только на
+                         странице справочника (ShowEditButtons), не в окне выбора «Добавить». -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding ShowTraitTools}" Value="True" />
+                                            <Condition Binding="{Binding ShowEditButtons, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True" />
+                                        </MultiDataTrigger.Conditions>
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </MultiDataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="{views:Loc Фт:}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                   Foreground="{DynamicResource App.Foreground}" />
+                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center">
+                            <Border.BorderBrush>
+                                <MultiBinding Converter="{StaticResource FilterMark}">
+                                    <Binding Path="FilterObjectType" />
+                                    <Binding Path="ObjectTypeFilterEnabled" />
+                                </MultiBinding>
+                            </Border.BorderBrush>
+                            <ComboBox IsEnabled="{Binding ObjectTypeFilterEnabled}" ToolTipService.ShowOnDisabled="True" Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                      ToolTip="{Binding SelectedItem.Text, RelativeSource={RelativeSource Self}, Converter={StaticResource Loc}}"
+                                      ItemsSource="{Binding ObjectTypeChoices}"
+                                      ItemTemplate="{StaticResource TypeFilterIcon}"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding FilterObjectType, Mode=TwoWay}" />
+                        </Border>
+
+                        <TextBlock Text="{views:Loc Сч:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                                   Foreground="{DynamicResource App.Foreground}" />
+                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center">
+                            <Border.BorderBrush>
+                                <MultiBinding Converter="{StaticResource FilterMark}">
+                                    <Binding Path="FilterComposite" />
+                                    <Binding Path="TraitFiltersEnabled" />
+                                </MultiBinding>
+                            </Border.BorderBrush>
+                            <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                      ToolTip="{views:Loc 'Составные части: элементарный, составной'}"
+                                      ItemsSource="{Binding CompositeChoices}"
+                                      ItemTemplate="{StaticResource FilterChoiceIcon}"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding FilterComposite, Mode=TwoWay}" />
+                        </Border>
+
+                        <TextBlock Text="{views:Loc Вщ:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                                   Foreground="{DynamicResource App.Foreground}" />
+                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center">
+                            <Border.BorderBrush>
+                                <MultiBinding Converter="{StaticResource FilterMark}">
+                                    <Binding Path="FilterComplex" />
+                                    <Binding Path="TraitFiltersEnabled" />
+                                </MultiBinding>
+                            </Border.BorderBrush>
+                            <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                      ToolTip="{views:Loc 'Вещественный состав: простой, сложный'}"
+                                      ItemsSource="{Binding ComplexChoices}"
+                                      ItemTemplate="{StaticResource FilterChoiceIcon}"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding FilterComplex, Mode=TwoWay}" />
+                        </Border>
+                        <TextBlock Text="{views:Loc Сб:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                                   ToolTip="{views:Loc Статья баланса}" Foreground="{DynamicResource App.Foreground}" />
+                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center">
+                            <Border.BorderBrush>
+                                <MultiBinding Converter="{StaticResource FilterMark}">
+                                    <Binding Path="FilterArticle" />
+                                    <Binding Path="TraitFiltersEnabled" />
+                                </MultiBinding>
+                            </Border.BorderBrush>
+                            <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                                      ToolTip="{views:Loc Статья баланса}"
+                                      ItemsSource="{Binding ArticleChoices}"
+                                      ItemTemplate="{StaticResource ArticleChoiceItem}"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding FilterArticle, Mode=TwoWay}" />
+                        </Border>
+                    </StackPanel>
+                    <Grid Height="30">
+                        <Grid.Style>
+                            <!-- Обычно – 228 у правого края; «Коэффициенты» и «Архив цен» – влево до значков правки (решение пользователя, 15.10.2026). -->
+                            <Style TargetType="Grid">
+                                <Setter Property="Width" Value="228" />
+                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                <Setter Property="Grid.Column" Value="1" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding StretchSearch}" Value="True">
+                                        <Setter Property="Width" Value="Auto" />
+                                        <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
+                        <TextBox VerticalContentAlignment="Center" Padding="8,0,32,0"
+                                 Style="{StaticResource SearchBox}"
+                                 Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="{views:Loc Поиск по текстовым полям}" />
+                        <Button Command="{Binding ClearSearchCommand}"
+                                Style="{StaticResource IconButton}"
+                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Width="26" Height="26" Margin="0,0,3,0"
+                                Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}"
+                                ToolTip="{views:Loc Очистить}">
+                            <TextBlock Text="✕" FontSize="18" Foreground="#888888" />
+                        </Button>
+                    </Grid>
+                </Grid>
             </DockPanel>
         </Border>
 
+        <!-- ЯРЛЫКИ КОЭФФИЦИЕНТОВ ПАР (решение пользователя, 13.10.2026): у «Коэффициентов» и «Архива цен» – «Основные» (эта таблица)
+             и К↔М, К↔П, К↔О, К↔Д, К↔К. Полоса одних надписей, как ярлыки «Свои/Чужие» ниже: таблица справочника на ярлыке
+             «Основные» не пересобирается; на ярлыке пары её место занимает таблица пар (PairFactorsPanel). ПОД ПАНЕЛЬЮ ИНСТРУМЕНТОВ
+             (решение пользователя, 13.10.2026): значки правки и строка поиска – над ярлыками и относятся к открытой таблице. -->
+        <TabControl DockPanel.Dock="Top" Margin="0,0,0,8"
+                    Background="{DynamicResource App.Background}" BorderThickness="0" Padding="0"
+                    ItemsSource="{Binding PairTabHeaders}" SelectedIndex="{Binding PairTabIndex, Mode=TwoWay}"
+                    Visibility="{Binding HasPairTabs, Converter={StaticResource BoolToVis}}">
+            <TabControl.ItemTemplate>
+                <DataTemplate><TextBlock Text="{Binding Converter={StaticResource Loc}}" FontSize="15" FontWeight="Bold" /></DataTemplate>
+            </TabControl.ItemTemplate>
+            <TabControl.ContentTemplate>
+                <DataTemplate />
+            </TabControl.ContentTemplate>
+        </TabControl>
+
         <!-- Нижняя панель: слева — слот (кнопка операции); справа — навигация (в обычных
              справочниках) либо счётчик выбранных (в режиме выбора «Добавить»). -->
+        <!-- НА ВСЕХ ЯРЛЫКАХ (решение пользователя, 13.10.2026): «Назад», «Архив цен», переключатель и навигация видны и на ярлыке
+             пары – переключатель и навигация там относятся к его таблице (вернуться на «Основные» ради «Назад» не нужно). -->
         <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
           <DockPanel LastChildFill="False">
             <!-- «Назад» — только когда справочник показан ВСТРОЕННЫМ ОКНОМ (дополнительный
                  справочник). Как страница он открывается из меню, и выходить из него
                  незачем: уход по меню и есть выход. -->
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7"
                     Margin="0,0,16,0" VerticalAlignment="Center"
                     Command="{Binding BackCommand}"
                     Visibility="{Binding ShowBackButton, Converter={StaticResource BoolToVis}}" />
@@ -252,12 +603,33 @@
             <ContentPresenter DockPanel.Dock="Right" VerticalAlignment="Center"
                               Content="{Binding BottomBarContent, RelativeSource={RelativeSource AncestorType=UserControl}}" />
 
+            <!-- «Коэффициенты» – справа внизу таблицы «Свойства объектов» (решение пользователя, 28.10.2026: из меню убраны);
+                 в окне выбора «Добавить» её нет. -->
+            <Button DockPanel.Dock="Right" Content="{views:Loc 'Цены и коэффициенты'}" MinWidth="120" Padding="16,7"
+                    Margin="16,0,0,0" VerticalAlignment="Center" Click="OnFactors">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding ShowFactorsButton}" Value="True" />
+                                    <Condition Value="False"
+                                               Binding="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+
             <!-- «Архив цен» — текстовая кнопка внизу справа; только в окне самого справочника
                  объектов. В ОКНЕ ВЫБОРА (операция «Добавить») её быть не должно: там тот же
                  справочник, но распоряжаться ценами оттуда нельзя — отсюда второе условие. -->
             <!-- Кнопка ТЕКСТОВАЯ: значок-ценник переехал в саму таблицу архива (столбец
                  «Тип»), а на кнопке остаётся подпись — по просьбе пользователя. -->
-            <Button DockPanel.Dock="Right" Content="{views:Loc Архив цен}" MinWidth="120" Padding="16,7"
+            <Button DockPanel.Dock="Right" Content="{views:Loc Архив цен и коэффициентов}" MinWidth="120" Padding="16,7"
                     Margin="16,0,0,0" VerticalAlignment="Center" Click="OnPriceArchive"
                     ToolTip="{views:Loc Архив цен в основной валюте}">
                 <Button.Style>
@@ -282,16 +654,75 @@
                  навигация по записям (Первая/Пред/След/Последняя + счётчик). Правка — в форме,
                  как есть. В режиме ВЫБОРА («Добавить») своя такая же панель ниже, поэтому здесь
                  показываем только вне выбора. -->
+            <!-- ЯРЛЫК ПАРЫ (13.10.2026): тот же переключатель и навигация – для таблицы пар; у журнала пар – и «Посмотреть операцию». -->
             <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center"
-                        Visibility="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource FalseToVis}}">
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                        DataContext="{Binding SelectedPairTab}"
+                        Visibility="{Binding DataContext.ShowsPairTab, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
+                <views:ViewModeBox Margin="0,0,16,0" IsForm="{Binding IsFormMode, Mode=TwoWay}"
+                                   ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+                <Button Margin="0,0,16,0" Click="OnPairOpenOperation" IsEnabled="{Binding HasBlock}"
+                        Style="{StaticResource IconButton}"
+                        ToolTip="{views:Loc Посмотреть операцию}" ToolTipService.ShowOnDisabled="True"
+                        Visibility="{Binding IsArchive, Converter={StaticResource BoolToVis}}">
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Data="{StaticResource OperationRowIcon}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                    </Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding PrevRecordCommand}" ToolTip="{views:Loc Предыдущая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding RecordPosition}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center"
+                           Margin="12,0" MinWidth="64" TextAlignment="Center" FontSize="16" FontWeight="SemiBold"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding NextRecordCommand}" ToolTip="{views:Loc Следующая запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding LastRecordCommand}" ToolTip="{views:Loc Последняя запись}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel.Style>
+                    <!-- Таблица справочника: вне режима выбора и не на ярлыке пары (13.10.2026). -->
+                    <Style TargetType="StackPanel">
+                        <Setter Property="DockPanel.Dock" Value="Left" />
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Title}" Value="Субъекты">
+                                <Setter Property="DockPanel.Dock" Value="Right" />
+                            </DataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Value="False"
+                                               Binding="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                                    <Condition Binding="{Binding ShowsMainTab}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Visibility" Value="Visible" />
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </StackPanel.Style>
+                <views:ViewModeBox Margin="0,0,16,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
-                <!-- ПЕРЕЙТИ К ОПЕРАЦИИ (решение пользователя, 13.09.2026): только в «Архиве цен» —
-                     «Операции» на пользовательской операции блока, записавшего строку. Значок — тот
-                     же, что у «Перейти к операциям» в «Корреспонденции». -->
+                <!-- ПОСМОТРЕТЬ ОПЕРАЦИЮ (решение пользователя, 13.09.2026; прежде «Перейти к операции», переименовано 08.10.2026):
+                     только в «Архиве цен» — «Операции» на пользовательской операции блока, записавшего строку. Значок —
+                     «строка в списке» (OperationRowIcon), как у «Посмотреть операцию» в окнах объектов (08.10.2026). -->
                 <Button Margin="0,0,16,0" Click="OnOpenOperations"
-                        ToolTip="{views:Loc Перейти к операции}" ToolTipService.ShowOnDisabled="True"
+                        ToolTip="{views:Loc Посмотреть операцию}" ToolTipService.ShowOnDisabled="True"
                         Visibility="{Binding ShowOperationsLink, Converter={StaticResource BoolToVis}}">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
@@ -302,10 +733,9 @@
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
-                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
-                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                              Data="M3,6 H13 M3,12 H10 M3,18 H13 M14,12 H21 M18,9 L21,12 L18,15" />
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Data="{StaticResource OperationRowIcon}"
+                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
                     </Canvas></Viewbox>
                 </Button>
                 <Button Style="{StaticResource IconButton}" Click="OnNavClick"
@@ -336,6 +766,29 @@
                         <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
                 </Button>
+                <!-- «ПОСМОТРЕТЬ ЦЕНУ» В ДОПСПРАВОЧНИКЕ ВАЛЮТ (решение пользователя, 01.10.2026) – правее навигации,
+                     как в окнах объектов: переход в «Свойства объектов» на название записи; с Ctrl – сразу в правку цены. -->
+                <Button Margin="16,0,0,0" Click="OnCurrencyPrice" ToolTipOpening="OnCurrencyPriceTipOpening"
+                        ToolTip="{views:Loc Посмотреть цену}" ToolTipService.ShowOnDisabled="True"
+                        Visibility="{Binding IsCurrencyDictionary, Converter={StaticResource BoolToVis}}">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource IconButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                    <Setter Property="IsEnabled" Value="False" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                    <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
+                                    c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
+                                    0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
+                                    0,-0.55 -0.23,-1.06 -0.59,-1.42 z
+                                    M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
+                                    M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
+                </Button>
             </StackPanel>
 
           </DockPanel>
@@ -356,17 +809,26 @@
                     Visibility="{Binding HasSideTabs, Converter={StaticResource BoolToVis}}">
             <TabItem Header="{Binding SideTab1, Converter={StaticResource Loc}}" />
             <TabItem Header="{Binding SideTab2, Converter={StaticResource Loc}}" />
+            <!-- Третий ярлык – «Работники» (30.09.2026); у таблиц с двумя ярлыками спрятан. -->
+            <TabItem Header="{Binding SideTab3, Converter={StaticResource Loc}}"
+                     Visibility="{Binding HasSideTab3, Converter={StaticResource BoolToVis}}"
+                     IsEnabled="{Binding SideTab3Enabled}" />
         </TabControl>
 
-        <!-- Центр: таблица либо форма (переключаются); внизу — таблица «выбор» (в режиме выбора) -->
         <Grid>
+        <views:PairFactorsPanel DataContext="{Binding SelectedPairTab}"
+                                Visibility="{Binding DataContext.ShowsPairTab, RelativeSource={RelativeSource AncestorType=UserControl, AncestorLevel=1}, Converter={StaticResource BoolToVis}}" />
+        <!-- Центр: таблица либо форма (переключаются); внизу — таблица «выбор» (в режиме выбора) -->
+        <Grid Visibility="{Binding ShowsMainTab, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Grid Grid.Row="0">
+                <Grid x:Name="DataArea">
                 <!-- Режим таблицы: ТОЛЬКО просмотр и выбор. Правка значений и полей — в
                      режиме «Форма» (ниже). Столбец ID скрыт при автогенерации. -->
                 <DataGrid x:Name="Grid"
@@ -515,40 +977,105 @@
                         </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
+                </Grid>
+
+                <!-- РЕЖИМ «ИКОНКИ» – ТОЛЬКО В ОКНЕ ВЫБОРА «ДОБАВИТЬ» (решение пользователя, 07.10.2026): здесь не объекты, а
+                     названия, но у названия есть и картинка, и свойства. Плитка, как в списках объектов: круг с картинкой
+                     названия либо значком «Фт», под ним название; в строке состояния – значки «Фт», «Сч», «Вщ» выделенного
+                     (других свойств у названия здесь нет). Режим – самого окна (модель общая со страницей «Свойства
+                     объектов»), включается переключателем под таблицей (PickerModeBox). -->
+                <Grid x:Name="IconArea" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <!-- Список и выделение плитке – только в режиме «Иконки» (замер 09.10.2026, тест 181; см. AttachIcons). -->
+                    <ListBox x:Name="IconList"
+                             SelectionMode="Extended"
+                             Background="White" BorderBrush="#C0C0C0" BorderThickness="1" Padding="4"
+                             ItemTemplate="{StaticResource RefIconItemLarge}"
+                             ScrollViewer.CanContentScroll="True"
+                             MouseDoubleClick="OnIconDoubleClick"
+                             PreviewKeyDown="OnIconKeyDown"
+                             PreviewMouseLeftButtonDown="OnIconMouseDown"
+                             PreviewMouseLeftButtonUp="OnIconMouseUp"
+                             PreviewMouseMove="OnIconMouseMove"
+                             SelectionChanged="OnIconSelectionChanged">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Margin" Value="2" />
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent"
+                                                    BorderThickness="1" CornerRadius="3" Padding="4,6">
+                                                <ContentPresenter />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#E5F3FF" />
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#CCE8FF" />
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#99D1FF" />
+                                                </Trigger>
+                                                <!-- Мелкие и список – строки ниже (Tag списка ставит окно). -->
+                                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="small">
+                                                    <Setter TargetName="Bd" Property="Padding" Value="4,2" />
+                                                </DataTrigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                    </ListBox>
+
+                    <!-- Строка состояния: «Фт», «Сч», «Вщ» выделенного названия – значками. -->
+                    <Border Grid.Row="1" Background="#F0F0F0" BorderBrush="#C0C0C0" BorderThickness="1,0,1,1"
+                            Padding="10,4" MinHeight="30">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SelectedRow}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <ContentPresenter Content="{Binding SelectedRow}" ContentTemplate="{StaticResource CatalogTypeIconCell}" Margin="0,0,10,0" />
+                            <ContentPresenter Content="{Binding SelectedRow}" ContentTemplate="{StaticResource CatalogCompositeIconCell}" Margin="0,0,10,0" />
+                            <ContentPresenter Content="{Binding SelectedRow}" ContentTemplate="{StaticResource CatalogComplexIconCell}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
             </Grid>
 
-            <!-- Панель под верхней таблицей (режим выбора): слева — кнопки выбора
-                 (копировать/убрать), справа — навигация по верхней таблице. -->
+            <!-- Панель под верхней таблицей (режим выбора): слева – навигация и кнопки выбора (в окно выбора / из него /
+                 очистить), справа – значки картинки в режиме «Иконки» (07.10.2026). -->
             <Border Grid.Row="1" Padding="0,8,0,2"
                     Visibility="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}">
                 <DockPanel LastChildFill="False">
-                    <!-- Кнопки выбора — СПРАВА (единый шаблон: действия справа). -->
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Style="{StaticResource IconButton}" Click="OnAddToChosen"
-                                ToolTip="{views:Loc Поместить в окно выбора}">
-                            <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
-                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      Data="M11,4 H13 V12 H16 L12,17 L8,12 H11 Z M5,19 H19 V21 H5 Z" /></Canvas></Viewbox>
-                        </Button>
-                        <Button Style="{StaticResource IconButton}" Click="OnRemoveFromChosen"
-                                ToolTip="{views:Loc Переместить из окна выбора}">
-                            <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
-                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      Data="M11,20 H13 V12 H16 L12,7 L8,12 H11 Z M5,3 H19 V5 H5 Z" /></Canvas></Viewbox>
-                        </Button>
-                        <!-- Очистить выбор целиком — стрелка вверх с двумя чертами (как в списках объектов). -->
-                        <Button Style="{StaticResource IconButton}" Click="OnClearChosen"
-                                ToolTip="{views:Loc Очистить окно выбора}">
-                            <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
-                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                      Data="M11,20 H13 V14 H16 L12,9 L8,14 H11 Z M5,3 H19 V4.6 H5 Z M5,6.4 H19 V8 H5 Z" /></Canvas></Viewbox>
-                        </Button>
-                    </StackPanel>
+                    <!-- Значки картинки – прижаты вправо, отдельной группой; видны только в режиме «Иконки» (окно, 07.10.2026). -->
+                    <ContentControl x:Name="PickerPictures" DockPanel.Dock="Right" VerticalAlignment="Center" Focusable="False"
+                                    Content="{Binding}" ContentTemplate="{StaticResource RefPictureButtons}" Visibility="Collapsed" />
+                    <!-- Вид иконок – слева от значков картинки (решение пользователя, 07.10.2026). -->
+                    <ComboBox x:Name="PickerIconSize" DockPanel.Dock="Right" Width="100" Margin="0,0,12,0" VerticalAlignment="Center"
+                              FontSize="14" Visibility="Collapsed" SelectionChanged="OnPickerIconSizeChanged"
+                              ToolTip="{views:Loc 'Вид иконок'}">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Converter={StaticResource Loc}}" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                     <!-- Навигация — СЛЕВА (единый шаблон). -->
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
-                        <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                                      IsChecked="{Binding IsFormMode, Mode=TwoWay}"
-                                      ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
+                        <!-- Три режима, «Иконки» – только здесь (07.10.2026); режим ведёт окно (OnPickerModeChanged). -->
+                        <views:ViewModeBox x:Name="PickerModeBox" Margin="0,0,16,0" Modes="0,1,4"
+                                      ModeChanged="OnPickerModeChanged"
+                                      ToolTip="{views:Loc 'Режим просмотра: таблица, форма, иконки'}" />
                         <Button Style="{StaticResource IconButton}" Click="OnNavClick"
                                 Command="{Binding FirstRecordCommand}" ToolTip="{views:Loc Первая запись}">
                             <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
@@ -577,6 +1104,29 @@
                                 <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                                       Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
                         </Button>
+                        <!-- Кнопки выбора (в окно выбора / из него / очистить) – ВОЗЛЕ НАВИГАЦИИ (07.10.2026, по образцу окон
+                             выбора действий): справа – только значки картинки, отдельной группой. -->
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <Button Style="{StaticResource IconButton}" Click="OnAddToChosen"
+                                    ToolTip="{views:Loc Поместить в окно выбора}">
+                                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Data="M11,4 H13 V12 H16 L12,17 L8,12 H11 Z M5,19 H19 V21 H5 Z" /></Canvas></Viewbox>
+                            </Button>
+                            <Button Style="{StaticResource IconButton}" Click="OnRemoveFromChosen"
+                                    ToolTip="{views:Loc Переместить из окна выбора}">
+                                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Data="M11,20 H13 V12 H16 L12,7 L8,12 H11 Z M5,3 H19 V5 H5 Z" /></Canvas></Viewbox>
+                            </Button>
+                            <!-- Очистить выбор целиком — стрелка вверх с двумя чертами (как в списках объектов). -->
+                            <Button Style="{StaticResource IconButton}" Click="OnClearChosen"
+                                    ToolTip="{views:Loc Очистить окно выбора}">
+                                <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
+                                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          Data="M11,20 H13 V14 H16 L12,9 L8,14 H11 Z M5,3 H19 V4.6 H5 Z M5,6.4 H19 V8 H5 Z" /></Canvas></Viewbox>
+                            </Button>
+                        </StackPanel>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -587,6 +1137,7 @@
                  (см. WholeRows). Числом её задавать нельзя: заголовок и рамка зависят от
                  шрифта и темы, и подобранное значение всегда мимо на пару пикселей. -->
             <DataGrid x:Name="ChosenGrid" Grid.Row="2" RowHeight="26" views:WholeRows.Count="5"
+                      CanUserResizeColumns="False"
                       Visibility="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
                       AllowDrop="True" Drop="OnChosenDrop" DragOver="OnChosenDragOver"
                       PreviewMouseLeftButtonDown="OnChosenGridMouseDown"
@@ -605,6 +1156,17 @@
             <Border x:Name="ChosenFlash" Grid.Row="2" IsHitTestVisible="False"
                     BorderBrush="#3FB950" BorderThickness="2" Opacity="0"
                     Visibility="{Binding IsPickerMode, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}" />
+            <!-- ПОЯСНЕНИЕ К ЧИСЛОВЫМ ПОЛЯМ (решение пользователя, 05.10.2026): только когда в таблице они есть. -->
+            <!-- И К ССЫЛОЧНЫМ («** – ссылка на субъект», 10.10.2026) – строкой рядом. -->
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,6,0,0">
+                <TextBlock FontSize="14" Foreground="{DynamicResource App.Foreground}" Margin="0,0,24,0"
+                           Text="{Binding NumericCaption, Converter={StaticResource Loc}}"
+                           Visibility="{Binding HasNumericFields, Converter={StaticResource BoolToVis}}" />
+                <TextBlock FontSize="14" Foreground="{DynamicResource App.Foreground}"
+                           Text="{Binding LinkCaption, Converter={StaticResource Loc}}"
+                           Visibility="{Binding HasLinkFields, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Grid>
         </Grid>
     </DockPanel>
 </UserControl>

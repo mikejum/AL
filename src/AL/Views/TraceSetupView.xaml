@@ -1,0 +1,962 @@
+<UserControl x:Class="AL.Views.TraceSetupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:AL.ViewModels"
+             xmlns:views="clr-namespace:AL.Views"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=vm:TraceSetupViewModel}"
+             Background="{DynamicResource App.Background}">
+    <!-- «6. ТРАССИРОВКА» – МАКЕТ ОКНА НАСТРОЙКИ (решение пользователя, 11.10.2026): по образцу «Остатков и оборотов»
+         (BalanceReportSetupView) – первая страница с ярлыками, вторая – свойства слева, списки справа, стрелки посередине.
+         Отчёт не строится: сначала согласуем список настроек. -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+        <!-- Таблицы итога и детализации – оформление «Остатков и оборотов» (13.10.2026). -->
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="TraceGrid.xaml" />
+            <ResourceDictionary Source="TransposedForm.xaml" />
+        </ResourceDictionary.MergedDictionaries>
+        <views:StepIndentConverter x:Key="StepIndent" />
+        <!-- Кнопки уровней итога – копия SquareButton «Остатков и оборотов» (14.10.2026). -->
+        <Style x:Key="SquareButton" TargetType="Button">
+            <Setter Property="Width" Value="42" />
+            <Setter Property="Height" Value="34" />
+            <Setter Property="Background" Value="#F0F0F0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5"
+                                BorderBrush="#B0B0B0" BorderThickness="1">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E2E2E2" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="SectionCaption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,18,0,8" />
+            <Setter Property="Foreground" Value="{DynamicResource App.Foreground}" />
+        </Style>
+        <Style x:Key="Note" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="#707070" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style x:Key="Check" TargetType="CheckBox">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="{DynamicResource App.Foreground}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+        <!-- Притушенная группа полей видна бледной (17.10.2026): свой цвет текста у галочек при выключении не меняется. -->
+        <Style x:Key="DimPanel" TargetType="Panel">
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.4" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="Radio" TargetType="RadioButton">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="{DynamicResource App.Foreground}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+        <!-- Шапка подокна; текущее (куда добавляют общие кнопки) – подсвечено (17.10.2026). -->
+        <Style x:Key="PaneHead" TargetType="Border">
+            <Setter Property="Background" Value="#F5F5F5" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+                    <Setter Property="Background" Value="#DDF3DD" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PaneCaption" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="#C71585" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Padding" Value="0,4" />
+        </Style>
+        <!-- Список единиц – стиль «Остатков и оборотов» (копия LightCombo, 13.10.2026). -->
+        <Style x:Key="LightCombo" TargetType="ComboBox">
+            <Setter Property="Foreground" Value="Black" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="Bd" Background="White" BorderBrush="#B0B0B0"
+                                                BorderThickness="1" CornerRadius="2">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="26" />
+                                                </Grid.ColumnDefinitions>
+                                                <Border Grid.Column="1" Background="#E6E6E6"
+                                                        BorderBrush="#B0B0B0" BorderThickness="1,0,0,0"
+                                                        CornerRadius="0,2,2,0">
+                                                    <Path HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                          Fill="#333333" Data="M0,0 L9,0 L4.5,6 Z" />
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="Bd" Property="BorderBrush" Value="#7A7A7A" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <ContentPresenter Margin="10,0,32,0"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              IsHitTestVisible="False" />
+
+                            <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom"
+                                   AllowsTransparency="True" Focusable="False" PopupAnimation="Slide">
+                                <Border Background="White" BorderBrush="#B0B0B0" BorderThickness="1"
+                                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+                                    <ScrollViewer MaxHeight="240">
+                                        <ItemsPresenter />
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ComboBoxItem">
+                        <Setter Property="Foreground" Value="Black" />
+                        <Setter Property="HorizontalContentAlignment" Value="Center" />
+                        <Setter Property="Padding" Value="6,4" />
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
+    <!-- ОТСТУПЫ И ШАПКА – КАК У СТРАНИЦ ГЛАВНОГО ОКНА («Остатки и обороты», решение пользователя, 13.10.2026): шапка 28,20 (22, полужирный),
+         содержимое – 28 по краям и снизу. -->
+    <Grid Margin="28,20,28,28">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок встроенного окна (объект выбран в «1. Объекты») и образец настроек – временно, для согласования. -->
+        <DockPanel Grid.Row="0" Margin="0,0,0,24" LastChildFill="False">
+            <TextBlock DockPanel.Dock="Left" Text="{Binding HeaderText}" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"
+                       Foreground="{DynamicResource App.Foreground}" />
+            <!-- ЗНАЧОК ПОМОЩИ – у всех окон настройки и итога (решение пользователя, 13.10.2026); глава «Трассировки» пишется позже. -->
+            <views:HelpButton DockPanel.Dock="Right" Topic="{Binding HelpTopic}" VerticalAlignment="Center" />
+            <!-- «Вернуться в предыдущее окно» – тот же значок, что в шапке страниц, левее «?». -->
+            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Width="28" Height="28" Padding="0" Margin="16,0,14,0"
+                    VerticalAlignment="Center" Command="{Binding BackCommand}" ToolTip="Вернуться в предыдущее окно">
+                <Viewbox Width="22" Height="22">
+                    <Canvas Width="24" Height="24">
+                        <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M 13,6 A 8,8 0 1 1 5,14" />
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M 14.5,0.75 L 14.5,11.25 L 4.3,6 Z" />
+                    </Canvas>
+                </Viewbox>
+            </Button>
+            <!-- «Образец настроек» с экрана снят (решение пользователя, 13.10.2026); образцы отключены от окна (ApplySample – тесты). -->
+        </DockPanel>
+
+        <!-- ===== Окно 2 «Данные» (решение пользователя, 13.10.2026; прежде – ярлык «Данные» третьего окна): по образцу первого окна
+             «Остатков и оборотов» – «Числовые измерители» (копия по «Номинал» включительно, единицы – списками) и «Нечисловые
+             параметры» (прежние переключатели). ===== -->
+        <TabControl Grid.Row="1" Margin="4,8,20,0" Background="Transparent" BorderThickness="0"
+                    Visibility="{Binding IsPage0, Converter={StaticResource BoolToVis}}">
+            <TabItem HeaderTemplate="{x:Null}">
+                <TabItem.Header><TextBlock Text="Числовые измерители" FontSize="15" FontWeight="Bold" /></TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,8">
+                    <!-- Общая ширина столбца подписей – списки единиц и эталона одним столбцом (как в «Остатках и оборотах»). -->
+                    <StackPanel Margin="4,0,20,0" Grid.IsSharedSizeScope="True">
+                        <StackPanel.Resources>
+                            <Style x:Key="ReportUnitBox" TargetType="ComboBox" BasedOn="{StaticResource LightCombo}">
+                                <Setter Property="FontSize" Value="15" />
+                                <Setter Property="Width" Value="170" />
+                                <Setter Property="Margin" Value="16,8,0,0" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="DisplayMemberPath" Value="Text" />
+                                <Setter Property="ToolTip" Value="{views:Loc 'Единица, в которой строится отчёт'}" />
+                            </Style>
+                        </StackPanel.Resources>
+                        <!-- Заголовок «Числовые поля» снят (решение пользователя, 14.10.2026): ярлык и так называется «Числовые измерители». -->
+                        <!-- ТРУДОВЫЕ СВЯЗИ – вещественные измерители и «Стоимость» притушены при любом «Методе подсчета» (решения пользователя,
+                             25–26.10.2026): измеритель такого обхода один – часы акта. -->
+                        <StackPanel IsEnabled="{Binding MaterialMeasuresEnabled}" Style="{StaticResource DimPanel}">
+                        <Grid Margin="0,18,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <CheckBox Grid.Row="0" Content="{views:Loc Количество (К)}" IsChecked="{Binding UseQuantity}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0" />
+                            <ComboBox Grid.Row="0" Grid.Column="1" Style="{StaticResource ReportUnitBox}" Margin="16,0,0,0"
+                                      ItemsSource="{Binding QtyUnit.Items}" SelectedItem="{Binding QtyUnit.Selected}" IsEnabled="{Binding UseQuantity}" />
+
+                            <CheckBox Grid.Row="1" Content="{views:Loc Масса (М)}" IsChecked="{Binding UseMass}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            <ComboBox Grid.Row="1" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                      ItemsSource="{Binding MassUnit.Items}" SelectedItem="{Binding MassUnit.Selected}" IsEnabled="{Binding UseMass}" />
+
+                            <CheckBox Grid.Row="2" Content="{views:Loc Объём (О)}" IsChecked="{Binding UseVolume}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            <ComboBox Grid.Row="2" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                      ItemsSource="{Binding VolumeUnit.Items}" SelectedItem="{Binding VolumeUnit.Selected}" IsEnabled="{Binding UseVolume}" />
+
+                            <CheckBox Grid.Row="3" Content="{views:Loc Длина (Д)}" IsChecked="{Binding UseLength}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            <ComboBox Grid.Row="3" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                      ItemsSource="{Binding LengthUnit.Items}" SelectedItem="{Binding LengthUnit.Selected}" IsEnabled="{Binding UseLength}" />
+
+                            <CheckBox Grid.Row="4" Content="{views:Loc Площадь (П)}" IsChecked="{Binding UseArea}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            <ComboBox Grid.Row="4" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                      ItemsSource="{Binding AreaUnit.Items}" SelectedItem="{Binding AreaUnit.Selected}" IsEnabled="{Binding UseArea}" />
+
+                            <CheckBox Grid.Row="5" Content="{views:Loc Номинал (Н)}" IsChecked="{Binding UseSum}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                        </Grid>
+
+                        <CheckBox Content="{views:Loc Считать коэффициенты перевода}" IsChecked="{Binding UseFactors}"
+                                  Style="{StaticResource Check}" Margin="20,8,0,0" />
+                        <StackPanel IsEnabled="{Binding UseFactors}" Margin="40,8,0,0" HorizontalAlignment="Left">
+                            <RadioButton GroupName="FactorMoment" Content="{views:Loc на текущий момент (современные)}" Style="{StaticResource Radio}"
+                                         IsChecked="{Binding FactorsNow, Mode=TwoWay}" />
+                            <RadioButton GroupName="FactorMoment" Content="{views:Loc на момент поступления (исторические)}" Style="{StaticResource Radio}" Margin="0,8,0,0"
+                                         IsChecked="{Binding FactorsAtOperation, Mode=TwoWay}" />
+                        </StackPanel>
+
+                        <!-- «СТОИМОСТЬ» С ХАРАКТЕРИСТИКАМИ – копия «Остатков и оборотов» (решение пользователя, 13.10.2026): момент цены,
+                             остаточная, эталон со значком «Посмотреть цену». Историческая – на момент поступления узла (периода нет). -->
+                        <CheckBox Content="{views:Loc 'Стоимость, валюта (Ст)'}" IsChecked="{Binding UseCost}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                        <StackPanel IsEnabled="{Binding UseCost}" Margin="20,8,0,0" HorizontalAlignment="Left">
+                            <RadioButton GroupName="PriceMoment" Content="{views:Loc Цена на текущий момент (современная Ст1)}"
+                                         Style="{StaticResource Radio}" Margin="0" IsChecked="{Binding CostNow, Mode=TwoWay}" />
+                            <RadioButton GroupName="PriceMoment" Content="Цена на момент поступления (историческая Ст2)"
+                                         Style="{StaticResource Radio}" Margin="0,8,0,0" IsChecked="{Binding CostAtFind, Mode=TwoWay}" />
+                        </StackPanel>
+                        <CheckBox Content="{views:Loc Вычислять стоимость за минусом износа (остаточную)}"
+                                  IsChecked="{Binding UseCostWear}" Style="{StaticResource Check}"
+                                  IsEnabled="{Binding UseCost}" Margin="20,8,0,0" />
+                        <StackPanel IsEnabled="{Binding UseCost}" Margin="20,8,0,0" HorizontalAlignment="Left">
+                            <TextBlock Text="{views:Loc Считать стоимость по эталону:}" VerticalAlignment="Center"
+                                       FontSize="15" Margin="0,0,0,4" Foreground="{DynamicResource App.Foreground}" />
+                            <Grid Margin="-20,0,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                                    <ComboBox Style="{StaticResource LightCombo}" FontSize="15" Width="170"
+                                              ItemsSource="{Binding Standards}" SelectedValuePath="Name"
+                                              SelectedValue="{Binding ReportStandard, Mode=TwoWay}">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <Button Style="{StaticResource IconButton}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                            Command="{Binding OpenStandardPriceCommand}" IsEnabled="{Binding HasReportStandard}"
+                                            ToolTipService.ShowOnDisabled="True" ToolTip="{views:Loc Посмотреть цену}">
+                                        <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
+                                                        c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
+                                                        0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
+                                                        0,-0.55 -0.23,-1.06 -0.59,-1.42 z
+                                                        M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
+                                                        M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                        </StackPanel>
+
+                        <!-- ОВ, ПВ И ТРУД – как в «Остатках и оборотах» (решения пользователя, 14.10.2026): сразу после «Стоимости», у каждого свой
+                             список единиц времени; подпись Труда – «Трудовой результат (Тр = Пв – Ов), время». Начисления журнала «Амортизация» сняты (таблицы
+                             больше нет). -->
+                        <!-- У Ов и Пв – «общая величина» либо «прирост в операции» (по умолчанию при трудовых связях – прирост). ТРУДОВЫЕ СВЯЗИ – ОДИН
+                             ИЗМЕРИТЕЛЬ (решение пользователя, 26.10.2026): «Орудие 🡪 Предмет» – Ов, «Предмет 🡨 Орудие» – Пв (часы акта, у каждого объекта – его
+                             сторона), второй и «Тр» притушены. Зелёная рамка по направлению связи (19.10.2026) снята (решение пользователя, 25.10.2026). -->
+                        <StackPanel Margin="0,4,0,0" HorizontalAlignment="Left">
+                        <Border Margin="-4,0,0,0" Padding="2,4,6,6" BorderThickness="2" CornerRadius="3" HorizontalAlignment="Left">
+                            <StackPanel IsEnabled="{Binding SpentEnabled}" Style="{StaticResource DimPanel}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox Content="{views:Loc 'Отработанное время (Ов)'}" IsChecked="{Binding UseSpent}" Style="{StaticResource Check}"
+                                      VerticalAlignment="Center" Margin="0" ToolTip="{views:Loc 'Труд, отданный объектом как орудием труда (только накапливается)'}" />
+                            <ComboBox Grid.Column="1" Style="{StaticResource ReportUnitBox}" Margin="16,0,0,0"
+                                      ItemsSource="{Binding SpentUnit.Items}" SelectedItem="{Binding SpentUnit.Selected}" IsEnabled="{Binding UseSpent}" />
+                        </Grid>
+                        <StackPanel Margin="20,4,0,0" IsEnabled="{Binding UseSpent}">
+                            <RadioButton GroupName="SpentMode" Content="Общая величина (Ов1)" IsChecked="{Binding SpentTotal}" Style="{StaticResource Radio}" Margin="0" />
+                            <RadioButton GroupName="SpentMode" Content="Прирост в операции (Ов2)" IsChecked="{Binding SpentInOperation}" Style="{StaticResource Radio}" Margin="0,4,0,0" />
+                        </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Margin="-4,4,0,0" Padding="2,4,6,6" BorderThickness="2" CornerRadius="3" HorizontalAlignment="Left">
+                            <StackPanel IsEnabled="{Binding ConsumedEnabled}" Style="{StaticResource DimPanel}">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox Content="{views:Loc 'Потребленное время (Пв)'}" IsChecked="{Binding UseConsumed}" Style="{StaticResource Check}"
+                                      VerticalAlignment="Center" Margin="0" ToolTip="{views:Loc 'Труд, принятый объектом как предметом труда (только накапливается)'}" />
+                            <ComboBox Grid.Column="1" Style="{StaticResource ReportUnitBox}" Margin="16,0,0,0"
+                                      ItemsSource="{Binding ConsumedUnit.Items}" SelectedItem="{Binding ConsumedUnit.Selected}" IsEnabled="{Binding UseConsumed}" />
+                        </Grid>
+                        <StackPanel Margin="20,4,0,0" IsEnabled="{Binding UseConsumed}">
+                            <RadioButton GroupName="ConsumedMode" Content="Общая величина (Пв1)" IsChecked="{Binding ConsumedTotal}" Style="{StaticResource Radio}" Margin="0" />
+                            <RadioButton GroupName="ConsumedMode" Content="Прирост в операции (Пв2)" IsChecked="{Binding ConsumedInOperation}" Style="{StaticResource Radio}" Margin="0,4,0,0" />
+                        </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        </StackPanel>
+                        <Grid Margin="0,8,0,0" IsEnabled="{Binding LaborResultEnabled}" Style="{StaticResource DimPanel}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <CheckBox Content="{views:Loc 'Трудовой результат (Тр = Пв – Ов), время'}" IsChecked="{Binding UseLabor}" Style="{StaticResource Check}"
+                                      VerticalAlignment="Center" Margin="0" ToolTip="{views:Loc 'Труд: потребленное время (Пв) минус отработанное (Ов)'}" />
+                            <ComboBox Grid.Column="1" Style="{StaticResource ReportUnitBox}" Margin="16,0,0,0"
+                                      ItemsSource="{Binding WorkUnit.Items}" SelectedItem="{Binding WorkUnit.Selected}" IsEnabled="{Binding UseLabor}" />
+                        </Grid>
+                        <!-- «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» – из «Остатков и оборотов» (решение пользователя, 21.10.2026): одно название – один объект;
+                             у строки – число различных названий её объектов. -->
+                        <!-- Только при «Брать целиком» (решение пользователя, 26.10.2026): при «Брать долю» притушено и снято. -->
+                        <StackPanel Margin="0,8,0,0" IsEnabled="{Binding NameCountEnabled}" Style="{StaticResource DimPanel}">
+                            <CheckBox Content="{views:Loc Число одноименных объектов (куч)}" IsChecked="{Binding UseNameCount}" Style="{StaticResource Check}"
+                                      Margin="0" ToolTipService.ShowOnDisabled="True"
+                                      ToolTip="{views:Loc 'Доступно при методе подсчета «Брать целиком»'}" />
+                        </StackPanel>
+
+                        <!-- ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ – как в «Остатках и оборотах» (решение пользователя, 14.10.2026): каждое числовое поле
+                             объектов – своя галочка и список единиц; общей галочки нет. -->
+                        <StackPanel Visibility="{Binding HasUserMeasures, Converter={StaticResource BoolToVis}}"
+                                    IsEnabled="{Binding MaterialMeasuresEnabled}" Style="{StaticResource DimPanel}">
+                            <TextBlock Text="{views:Loc Пользовательские измерители}" Style="{StaticResource SectionCaption}" />
+                            <ItemsControl ItemsSource="{Binding UserMeasureChoices}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox IsChecked="{Binding IsChecked}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0"
+                                                      ToolTip="{Binding Path}">
+                                                <TextBlock Text="{Binding Caption}" />
+                                            </CheckBox>
+                                            <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                                      VerticalAlignment="Center" DisplayMemberPath="Text"
+                                                      ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                                      ItemsSource="{Binding Unit.Items}" SelectedItem="{Binding Unit.Selected}"
+                                                      IsEnabled="{Binding IsChecked}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem HeaderTemplate="{x:Null}">
+                <TabItem.Header><TextBlock Text="Нечисловые параметры" FontSize="15" FontWeight="Bold" /></TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,4,8">
+                    <StackPanel Margin="4,0,20,0">
+                        <!-- ОТСЛЕЖИВАЕМ СВЯЗИ (решения пользователя 16–17.10.2026, списки ярлыка – одной ширины 260; «Модель AL», Ф18.10): вещество – связи «приход – расход», доля объекта;
+                             труд – и связи «Ов – Пв» (акты «Начислить труд»), часы Пв корня. -->
+                        <TextBlock Text="Отслеживать связи:" Style="{StaticResource SectionCaption}" />
+                        <RadioButton GroupName="Tracked" Content="{Binding TrackedChoices[0]}" IsChecked="{Binding TrackedSubstance}" Style="{StaticResource Radio}" Margin="0" />
+                        <RadioButton GroupName="Tracked" Content="{Binding TrackedChoices[1]}" IsChecked="{Binding TrackedLabor}" Style="{StaticResource Radio}" />
+                        <RadioButton GroupName="Tracked" Content="{Binding TrackedChoices[2]}" IsChecked="{Binding TrackedToTools}" Style="{StaticResource Radio}" />
+                        <RadioButton GroupName="Tracked" Content="{views:Loc По отношениям с субъектами}" IsChecked="{Binding TrackedRelations}" Style="{StaticResource Radio}" />
+                        <!-- ОСТАНАВЛИВАТЬ ОБХОД ПОСЛЕ ЗАБОРА ДАННЫХ (решение пользователя, 18.10.2026): окно «Условия останова» тогда недоступно. Под
+                             «Отслеживать связи» (решение пользователя, 21.10.2026; прежде – отдельным разделом над «Не показывать строки…»). -->
+                        <CheckBox Content="Останавливать обход (по ветви) после забора данных" IsChecked="{Binding StopAfterTake}" Style="{StaticResource Check}" Margin="0,12,0,0" />
+                        <!-- НАПРАВЛЕНИЕ ОБХОДА (решение пользователя, 14.10.2026): вниз – в прошлое (по умолчанию), вверх – в будущее. -->
+                        <TextBlock Text="Направление обхода" Style="{StaticResource SectionCaption}" />
+                        <RadioButton GroupName="Direction" Content="{Binding Directions[1]}" IsChecked="{Binding DirectionUp}" Style="{StaticResource Radio}" Margin="0" />
+                        <RadioButton GroupName="Direction" Content="{Binding Directions[0]}" IsChecked="{Binding DirectionDown}" Style="{StaticResource Radio}" />
+                        <!-- ПО ВСЕМ НАПРАВЛЕНИЯМ ДО ВЫБРАННОГО ОБЪЕКТА (решение пользователя, 22.10.2026; по умолчанию – нет): объект задаёт момент, направление –
+                             до него или после него, внутри промежутка – связи во все стороны. -->
+                        <CheckBox Content="Отслеживать по всем направлениям до текущего момента" IsChecked="{Binding FollowAllDirections}" IsEnabled="{Binding TraversalOptionsEnabled}" Style="{StaticResource Check}" Margin="0,12,0,0" />
+                        <!-- ВЕЛИЧИНА УЗЛА (13.10.2026; прежде «Доля корня»), подписи – решение пользователя, 14.10.2026: найденный узел целиком либо
+                             его доля, приходящаяся на текущий объект (корень обхода); всегда пропорционально. -->
+                        <!-- «МЕТОД ПОДСЧЕТА» – один переключатель для нештучных и для кучи одинаковых штук (решение пользователя, 25.10.2026;
+                             прежде два раздела): доля узла и одна штука кучи (по методу «ФИФО/ЛИФО») либо целиком. -->
+                        <StackPanel IsEnabled="{Binding TraversalOptionsEnabled}">
+                            <TextBlock Text="Метод подсчета" Style="{StaticResource SectionCaption}" />
+                            <RadioButton GroupName="Count" Content="Брать целиком" IsChecked="{Binding CountWhole}" Style="{StaticResource Radio}" Margin="0" />
+                            <RadioButton GroupName="Count" Content="Брать долю, приходящуюся на текущий объект" IsChecked="{Binding CountShare}" Style="{StaticResource Radio}" />
+                        </StackPanel>
+                        <!-- «ИТОГО», НУЛИ – С ОКНА «ВЫВОД» (14.10.2026); «ВИД» СНЯТ (решение пользователя, 17.10.2026): таблица и сеть – переключателем режима в итоге. -->
+                        <!-- КАК В «ОСТАТКАХ И ОБОРОТАХ» (решение пользователя, 18.10.2026): строки и столбцы с нулями (прежде «Не показывать нули» – только
+                             строки; нуль в «Трассировке» и так выводится пустотой) и ветви «[Пусто]». «Итого» – последней (решение пользователя, 19.10.2026). -->
+                        <CheckBox Content="Не показывать строки и столбцы с нулевыми значениями" IsChecked="{Binding HideZeros}" Style="{StaticResource Check}" Margin="0,18,0,0"
+                                  ToolTip="Строка, где все числовые измерители пусты, и столбец измерителя, пустой во всех строках, не показываются. Полей «Детализации» это не касается" />
+                        <CheckBox Content="Не показывать ветви с пустым значением" IsChecked="{Binding HideEmptyBranches}" Style="{StaticResource Check}"
+                                  ToolTip="Ветвь со значением [Пусто] не показывается вместе со всем, что ниже; итоги выше не меняются" />
+                        <CheckBox Content="Строка «Итого»" IsChecked="{Binding ShowTotal}" Style="{StaticResource Check}" />
+                        <!-- «Собираем: найденные объекты / записи журнала «Амортизация»» снято (решение пользователя, 14.10.2026): таблицы больше нет. -->
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <!-- ОКНО «ПРАВИЛА ОБХОДА» СНЯТО (решение пользователя, 18.10.2026): его делают условия останова; все операции – «Пройти». -->
+
+        <!-- Окно 5 «Вывод» снято (решение пользователя, 14.10.2026): «Вид», «Итого», нули – на ярлыке «Нечисловые параметры» окна
+             «Данные», «Сохранить отчёт как пользовательский» – под отчётной иерархией окна 4, ставшего последним. -->
+
+        <!-- ===== Окно 4: что ищем и отчётная иерархия (последнее окно настройки) ===== -->
+        <Grid Grid.Row="1" Margin="0,8,0,0" Visibility="{Binding IsFindPage, Converter={StaticResource BoolToVis}}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="FindLeftCol" Width="*" MinWidth="220" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="FindRightCol" Width="*" MinWidth="180" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- «СОХРАНИТЬ ОТЧЁТ КАК ПОЛЬЗОВАТЕЛЬСКИЙ» – ВО ВСЮ СТРОКУ ПОД ПАНЕЛЯМИ, как в «Остатках и оборотах» (решения пользователя, 14.10.2026; прежде – в окне «Вывод», затем под иерархией). -->
+            <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Сохранить отчёт как пользовательский" FontSize="14" Margin="0,0,10,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
+                <ComboBox Grid.Column="1" FontSize="14" VerticalContentAlignment="Center" IsEditable="True" StaysOpenOnEdit="True"
+                          x:Name="SaveReportName" ItemsSource="{Binding SavedReportNames}"
+                          Text="{Binding ReportName, UpdateSourceTrigger=PropertyChanged}"
+                          ToolTip="{views:Loc Перезаписать отчет или записать новый}" />
+                <Button Grid.Column="2" Style="{StaticResource IconButton}" Command="{Binding SaveReportCommand}"
+                        Width="34" Height="34" Margin="8,0,0,0" ToolTip="{views:Loc Сохранить отчет}">
+                    <Viewbox Width="22" Height="22"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M17,3 H5 C3.89,3 3,3.9 3,5 V19 C3,20.1 3.89,21 5,21 H19 C20.1,21 21,20.1 21,19 V7 L17,3 Z M12,19 C10.34,19 9,17.66 9,16 C9,14.34 10.34,13 12,13 C13.66,13 15,14.34 15,16 C15,17.66 13.66,19 12,19 Z M15,9 H5 V5 H15 V9 Z" />
+                    </Canvas></Viewbox>
+                </Button>
+            </Grid>
+
+            <!-- Слева – дерево свойств «Остатков и оборотов» (решение пользователя, 11.10.2026): ярлыки «Свойства», «Отношения»,
+                 «Коэффициенты», «Служебные» – ветвь и её словарь (ReportTreeView, как во втором окне «Остатков»); ярлык
+                 «Путь» (свои свойства обхода) снят 14.10.2026. -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+                <TabControl ItemsSource="{Binding LeftTabs}" SelectedItem="{Binding ShownLeft}"
+                            Background="Transparent" BorderThickness="0">
+                    <TabControl.Resources>
+                        <DataTemplate DataType="{x:Type vm:ReportTreeTab}">
+                            <views:ReportTreeView DataContext="{Binding Nav}" />
+                        </DataTemplate>
+                    </TabControl.Resources>
+                    <TabControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Header}" FontSize="15" FontWeight="Bold" />
+                        </DataTemplate>
+                    </TabControl.ItemTemplate>
+                </TabControl>
+            </Border>
+
+            <!-- Разделитель левой и правой панелей (как в «Остатках и оборотах»): тянется мышью в столбце стрелок. -->
+            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
+                          Background="Transparent" ShowsPreview="False" DragCompleted="OnFindSplitterDone" />
+            <!-- ОБЩИЕ КНОПКИ (решение пользователя, 17.10.2026: по своей тройке у каждого подокна кнопки наезжали друг на друга): куда добавляется
+                 и откуда убирается – текущее подокно справа (последнее, где щёлкнули; его шапка подсвечена). «или» – только у условий, «выше/ниже» –
+                 только у отчётной иерархии. -->
+            <DockPanel Grid.Column="1" Margin="12,0">
+                <StackPanel VerticalAlignment="Center">
+                    <Button Style="{StaticResource ArrowButton}" Height="42" ToolTip="Добавить в текущее окно (у условий «и» – в группу выделенного условия)"
+                            Command="{Binding PaneAddCommand}">
+                        <StackPanel>
+                            <Viewbox Width="15" Height="15"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" /></Canvas></Viewbox>
+                            <TextBlock Text="и" FontSize="12" FontWeight="Bold" Foreground="#333333" HorizontalAlignment="Center" Margin="0,-1,0,0"
+                                       Visibility="{Binding PaneHasLogic, Converter={StaticResource BoolToVis}}" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource ArrowButton}" Height="42" ToolTip="Добавить в условия новой группой «или»" Margin="0,8,0,0"
+                            Command="{Binding PaneAddOrCommand}" IsEnabled="{Binding PaneHasLogic}">
+                        <StackPanel>
+                            <Viewbox Width="15" Height="15"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" /></Canvas></Viewbox>
+                            <TextBlock Text="или" FontSize="12" FontWeight="Bold" Foreground="#333333" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <!-- «НЕ» (решение пользователя, 18.10.2026): как «и», но условие – значение не среди выбранных. -->
+                    <Button Style="{StaticResource ArrowButton}" Height="42" ToolTip="Добавить условие «не» (в группу выделенного условия): значение – не среди выбранных" Margin="0,8,0,0"
+                            Command="{Binding PaneAddNotCommand}" IsEnabled="{Binding PaneHasLogic}">
+                        <StackPanel>
+                            <Viewbox Width="15" Height="15"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" /></Canvas></Viewbox>
+                            <TextBlock Text="не" FontSize="12" FontWeight="Bold" Foreground="#333333" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource ArrowButton}" ToolTip="Убрать из текущего окна" Margin="0,8,0,0" Command="{Binding PaneRemoveCommand}">
+                        <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M16,5 L6,12 L16,19 Z" /></Canvas></Viewbox>
+                    </Button>
+                    <Button Style="{StaticResource ArrowButton}" ToolTip="Выше" Margin="0,24,0,0" Command="{Binding LevelUpCommand}">
+                        <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M12,6 L19,17 H5 Z" /></Canvas></Viewbox>
+                    </Button>
+                    <Button Style="{StaticResource ArrowButton}" ToolTip="Ниже" Margin="0,8,0,0" Command="{Binding LevelDownCommand}">
+                        <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M12,18 L5,7 H19 Z" /></Canvas></Viewbox>
+                    </Button>
+                    <!-- «ОЧИСТИТЬ ТЕКУЩЕЕ ОКНО» (решение пользователя, 18.10.2026): рисунок корзины – как «Удалить из списка». Нижней кнопкой,
+                         отделена пустой строкой (решение пользователя, 21.10.2026). -->
+                    <Button Style="{StaticResource ArrowButton}" ToolTip="Очистить текущее окно" Margin="0,24,0,0" Command="{Binding PaneClearCommand}">
+                        <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
+                            <Path Fill="#333333" Data="M9,3 H15 L16.5,5 H20 V7 H4 V5 H7.5 Z M6.5,8.5 H17.5 L16.5,20.5 A1.5,1.5 0 0 1 15,22 H9 A1.5,1.5 0 0 1 7.5,20.5 Z" /></Canvas></Viewbox>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- ТАБЛИЦА «СТРОКИ ОТЧЁТА» СНЯТА (решение пользователя, 13.10.2026): составной отчёт будет собираться из отдельных
+                 отчётов; окно правит первую (единственную) строку. -->
+            <Grid Grid.Column="2">
+                <Border Grid.Row="0" Background="White" BorderBrush="#C0C0C0" BorderThickness="1">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="FindRow0" Height="*" MinHeight="60" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="FindRow1" Height="*" MinHeight="60" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="FindRow2" Height="*" MinHeight="60" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition x:Name="FindRow3" Height="*" MinHeight="60" />
+                    </Grid.RowDefinitions>
+
+                    <!-- б) УСЛОВИЯ ЗАБОРА ДАННЫХ (17.10.2026; прежде «Условия, прекращающие поиск»): останова по ним нет. -->
+                    <DockPanel Grid.Row="1" Tag="1" PreviewMouseDown="OnPaneDown">
+                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Tag="{Binding IsPaneTake}" BorderBrush="#C0C0C0" BorderThickness="0,0,0,1">
+                            <TextBlock Text="Условия забора данных" Style="{StaticResource PaneCaption}" />
+                        </Border>
+                        <!-- ФОРМУЛА УСЛОВИЙ (решение пользователя, 18.10.2026): галочка – условия нумеруются, их сочетание вписывается строкой («(1 или 2) и не 3»). -->
+                        <DockPanel DockPanel.Dock="Bottom" Margin="4,4,4,4">
+                            <CheckBox Content="Формула:" IsChecked="{Binding SelectedReportRow.FormulaOn}" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox x:Name="TakeFormulaBox" Text="{Binding SelectedReportRow.Formula, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding SelectedReportRow.FormulaOn}" FontSize="14"
+                                     ToolTip="Номера условий, слова «и», «или», «не» и скобки, например: (1 или 2) и не 3" />
+                        </DockPanel>
+                        <Grid>
+                            <!-- ГРУППЫ «ИЛИ» (решение пользователя, 13.10.2026, пробно): группа – рамкой, внутри условия соединены «и», между рамками –
+                                 «или». Стрелка добавляет в группу выделенного условия, кнопка «или» – новой группой. -->
+                            <ListBox ItemsSource="{Binding ConditionsView}" SelectedItem="{Binding SelectedCondition}" AllowDrop="True" Tag="take"
+                                     PreviewMouseLeftButtonDown="OnConditionMouseDown" PreviewMouseMove="OnConditionMouseMove"
+                                     DragOver="OnConditionDragOver" Drop="OnConditionDrop" KeyDown="OnPaneListKeyDown"
+                                     BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+                                <ListBox.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.ContainerStyle>
+                                            <Style TargetType="GroupItem">
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="GroupItem">
+                                                            <StackPanel>
+                                                                <TextBlock x:Name="Or" Text="или" FontSize="14" FontWeight="Bold" Foreground="#C71585"
+                                                                           HorizontalAlignment="Center" Margin="0,2,0,2" />
+                                                                <!-- ГРУППА «И» – ФИГУРНОЙ СКОБКОЙ справа, как склейка «Остатков и оборотов» (решение
+                                                                     пользователя, 13.10.2026; прежде рамка и слово «и»); у одного условия скобки нет. -->
+                                                                <Grid Margin="6,2,6,2" HorizontalAlignment="Left">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ItemsPresenter />
+                                                                    <views:BraceMark x:Name="Brace" Grid.Column="1" Margin="6,0,0,0" />
+                                                                </Grid>
+                                                            </StackPanel>
+                                                            <ControlTemplate.Triggers>
+                                                                <DataTrigger Binding="{Binding Name}" Value="0">
+                                                                    <Setter TargetName="Or" Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding ItemCount}" Value="1">
+                                                                    <Setter TargetName="Brace" Property="Visibility" Value="Hidden" />
+                                                                </DataTrigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </GroupStyle.ContainerStyle>
+                                    </GroupStyle>
+                                </ListBox.GroupStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- Слова «и» нет – группу показывает скобка (решение пользователя, 13.10.2026). -->
+                                            <TextBlock Text="{Binding NumberText}" Margin="4,0,0,0" FontSize="14" FontWeight="Bold" Foreground="Black" VerticalAlignment="Center"
+                                                       Visibility="{Binding ShowNumber, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding Field.Caption}" Margin="4,0,0,0" FontSize="14" Foreground="Black" VerticalAlignment="Center"
+                                                       ToolTip="{Binding Field.Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
+                                            <TextBlock Text="{Binding EqualsText}" FontSize="14" Foreground="Black" VerticalAlignment="Center" />
+                                            <!-- Своё свойство «Трассировки» – значение списком; свойство из дерева – выбранные в словаре значения. -->
+                                            <ComboBox ItemsSource="{Binding Field.Values}" SelectedItem="{Binding Value}" FontSize="14" MinWidth="160"
+                                                      Visibility="{Binding Editable, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding PickedText}" FontSize="14" Foreground="Black" VerticalAlignment="Center"
+                                                       Visibility="{Binding ReadOnly, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </DockPanel>
+
+                    <!-- г) Порядок вывода. -->
+                    <!-- Разделитель высоты (решение пользователя, 13.10.2026; как в «Остатках и оборотах»): нижнее окно растёт за счёт верхнего. -->
+                    <GridSplitter Grid.Row="2" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="#E0E0E0"
+                                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" DragCompleted="OnFindSplitterDone" />
+                    <!-- УСЛОВИЯ ОСТАНОВА (решение пользователя, 17.10.2026; 18.10.2026 – прежде «Дополнительные…», первым подокном): узел им отвечает – дальше не идём; второе подокно, под условиями забора. -->
+                    <DockPanel Grid.Row="3" Tag="0" PreviewMouseDown="OnPaneDown" IsEnabled="{Binding StopConditionsEnabled}">
+                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Tag="{Binding IsPaneStop}" BorderBrush="#C0C0C0" BorderThickness="0,1,0,1">
+                            <TextBlock Text="Условия останова" Style="{StaticResource PaneCaption}" />
+                        </Border>
+                        <!-- ФОРМУЛА УСЛОВИЙ (решение пользователя, 18.10.2026): галочка – условия нумеруются, их сочетание вписывается строкой («(1 или 2) и не 3»). -->
+                        <DockPanel DockPanel.Dock="Bottom" Margin="4,4,4,4">
+                            <CheckBox Content="Формула:" IsChecked="{Binding SelectedReportRow.StopFormulaOn}" FontSize="14" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox x:Name="StopFormulaBox" Text="{Binding SelectedReportRow.StopFormula, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding SelectedReportRow.StopFormulaOn}" FontSize="14"
+                                     ToolTip="Номера условий, слова «и», «или», «не» и скобки, например: (1 или 2) и не 3" />
+                        </DockPanel>
+                        <Grid>
+                            <!-- «Останавливать обход после забора данных» (18.10.2026): окно недоступно, вместо условий – пояснение. -->
+                            <TextBlock Text="Останавливать обход (по ветви) после забора данных." FontSize="14" Foreground="#808080" Margin="8,6,8,0" TextWrapping="Wrap"
+                                       Visibility="{Binding StopAfterTake, Converter={StaticResource BoolToVis}}" />
+                            <!-- ГРУППЫ «ИЛИ» (решение пользователя, 13.10.2026, пробно): группа – рамкой, внутри условия соединены «и», между рамками –
+                                 «или». Стрелка добавляет в группу выделенного условия, кнопка «или» – новой группой. -->
+                            <ListBox Visibility="{Binding StopConditionsEnabled, Converter={StaticResource BoolToVis}}" ItemsSource="{Binding StopConditionsView}" SelectedItem="{Binding SelectedStopCondition}" AllowDrop="True" Tag="stop"
+                                     PreviewMouseLeftButtonDown="OnConditionMouseDown" PreviewMouseMove="OnConditionMouseMove"
+                                     DragOver="OnConditionDragOver" Drop="OnStopConditionDrop" KeyDown="OnPaneListKeyDown"
+                                     BorderThickness="0" Background="Transparent" HorizontalContentAlignment="Stretch">
+                                <ListBox.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.ContainerStyle>
+                                            <Style TargetType="GroupItem">
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="GroupItem">
+                                                            <StackPanel>
+                                                                <TextBlock x:Name="Or" Text="или" FontSize="14" FontWeight="Bold" Foreground="#C71585"
+                                                                           HorizontalAlignment="Center" Margin="0,2,0,2" />
+                                                                <!-- ГРУППА «И» – ФИГУРНОЙ СКОБКОЙ справа, как склейка «Остатков и оборотов» (решение
+                                                                     пользователя, 13.10.2026; прежде рамка и слово «и»); у одного условия скобки нет. -->
+                                                                <Grid Margin="6,2,6,2" HorizontalAlignment="Left">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                        <ColumnDefinition Width="Auto" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <ItemsPresenter />
+                                                                    <views:BraceMark x:Name="Brace" Grid.Column="1" Margin="6,0,0,0" />
+                                                                </Grid>
+                                                            </StackPanel>
+                                                            <ControlTemplate.Triggers>
+                                                                <DataTrigger Binding="{Binding Name}" Value="0">
+                                                                    <Setter TargetName="Or" Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding ItemCount}" Value="1">
+                                                                    <Setter TargetName="Brace" Property="Visibility" Value="Hidden" />
+                                                                </DataTrigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </GroupStyle.ContainerStyle>
+                                    </GroupStyle>
+                                </ListBox.GroupStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal">
+                                            <!-- Слова «и» нет – группу показывает скобка (решение пользователя, 13.10.2026). -->
+                                            <TextBlock Text="{Binding NumberText}" Margin="4,0,0,0" FontSize="14" FontWeight="Bold" Foreground="Black" VerticalAlignment="Center"
+                                                       Visibility="{Binding ShowNumber, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding Field.Caption}" Margin="4,0,0,0" FontSize="14" Foreground="Black" VerticalAlignment="Center"
+                                                       ToolTip="{Binding Field.Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
+                                            <TextBlock Text="{Binding EqualsText}" FontSize="14" Foreground="Black" VerticalAlignment="Center" />
+                                            <!-- Своё свойство «Трассировки» – значение списком; свойство из дерева – выбранные в словаре значения. -->
+                                            <ComboBox ItemsSource="{Binding Field.Values}" SelectedItem="{Binding Value}" FontSize="14" MinWidth="160"
+                                                      Visibility="{Binding Editable, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding PickedText}" FontSize="14" Foreground="Black" VerticalAlignment="Center"
+                                                       Visibility="{Binding ReadOnly, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </Grid>
+                    </DockPanel>
+                    <GridSplitter Grid.Row="4" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="#E0E0E0"
+                                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" DragCompleted="OnFindSplitterDone" />
+                    <DockPanel Grid.Row="5" Tag="2" PreviewMouseDown="OnPaneDown">
+                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Tag="{Binding IsPaneLevels}" BorderBrush="#C0C0C0" BorderThickness="0,1,0,1">
+                            <TextBlock Text="Отчетная иерархия" Style="{StaticResource PaneCaption}" />
+                        </Border>
+                        <ListBox ItemsSource="{Binding Levels}" SelectedItem="{Binding SelectedLevel}" AllowDrop="True" DragOver="OnListFieldDragOver" Drop="OnLevelDrop" Tag="levels" KeyDown="OnPaneListKeyDown"
+                                 PreviewMouseLeftButtonDown="OnListFieldMouseDown" PreviewMouseMove="OnListFieldMouseMove"
+                                 BorderThickness="0" Background="Transparent" AlternationCount="1000">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <!-- СТУПЕНЯМИ, как отчётная иерархия «Остатков и оборотов» (решение пользователя, 13.10.2026): отступ – по номеру уровня. -->
+                                    <StackPanel Orientation="Horizontal"
+                                                Margin="{Binding (ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType=ListBoxItem}, Converter={StaticResource StepIndent}}">
+                                        <Ellipse Width="8" Height="8" Fill="#C71585" VerticalAlignment="Center" Margin="2,0,7,0" />
+                                        <TextBlock Text="{Binding Caption}" FontSize="14" Padding="0,2" Foreground="Black"
+                                                   ToolTip="{Binding Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+
+                    <!-- «ДЕТАЛИЗАЦИЯ» (прежде «Склеенные поля в Детализации», 15.10.2026; решение пользователя, 19.10.2026): плоский список; поля – столбцами
+                         «Детализации» вместо «Объекта» (строка – один объект); пусто – кнопка «Детализация» итога притушена. -->
+                    <GridSplitter Grid.Row="6" Height="6" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="#E0E0E0"
+                                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" DragCompleted="OnFindSplitterDone" />
+                    <DockPanel Grid.Row="7" Tag="3" PreviewMouseDown="OnPaneDown">
+                        <Border DockPanel.Dock="Top" Style="{StaticResource PaneHead}" Tag="{Binding IsPaneDetail}" BorderBrush="#C0C0C0" BorderThickness="0,1,0,1">
+                            <TextBlock Text="Детализация" Style="{StaticResource PaneCaption}" />
+                        </Border>
+                        <ListBox x:Name="DetailFieldsList" ItemsSource="{Binding DetailFields}" SelectedItem="{Binding SelectedDetailField}"
+                                 AllowDrop="True" DragOver="OnListFieldDragOver" Drop="OnDetailFieldDrop" Tag="detail" KeyDown="OnPaneListKeyDown"
+                                 PreviewMouseLeftButtonDown="OnListFieldMouseDown" PreviewMouseMove="OnListFieldMouseMove"
+                                 BorderThickness="0" Background="Transparent">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="8" Height="8" Fill="#C71585" VerticalAlignment="Center" Margin="2,0,7,0" />
+                                        <TextBlock Text="{Binding Caption}" FontSize="14" Padding="0,2" Foreground="Black"
+                                                   ToolTip="{Binding Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ===== Страница 3: итог (механизм свой; оформление строк – по образцу «Составных частей», 11.10.2026) ===== -->
+        <Grid Grid.Row="1" Margin="0,8,0,0" Visibility="{Binding IsResultPage, Converter={StaticResource BoolToVis}}">
+
+            <!-- Дерево пути, сеть, плоский список: строки со значками; у дерева – отступ и ▾/▸ (раскрыть/свернуть ветвь). -->
+            <DataGrid x:Name="RowsGrid" views:GridStatePersistence.Key="Трассировка: список" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow}" RowHeight="26"
+                      Visibility="{Binding ShowsRows, Converter={StaticResource BoolToVis}}"
+                      AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single" CanUserSortColumns="False"
+                      HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E0E0E0"
+                      Background="White" RowBackground="White" AlternatingRowBackground="White"
+                      FontSize="14" RowHeaderWidth="0" ColumnHeaderStyle="{StaticResource GridHeaderPink}">
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Фт" Width="Auto" MinWidth="26" CellTemplate="{StaticResource ObjectTypeIcon}" />
+                    <DataGridTextColumn Header="Поступил" Binding="{Binding TimeText}" Width="Auto" MinWidth="118" />
+                    <DataGridTextColumn Header="Выбыл" Binding="{Binding DepartedText}" Width="Auto" MinWidth="118" />
+                    <DataGridTextColumn Header="№" HeaderStyle="{StaticResource TipOpNum}" Binding="{Binding OperationText}" Width="Auto" MinWidth="30">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="HorizontalAlignment" Value="Center" />
+                                <Setter Property="ToolTip" Value="{Binding OperationNumber, Converter={StaticResource OperationName}}" />
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+                    <DataGridTemplateColumn Header="Сч" HeaderStyle="{StaticResource TipComposite}" Width="Auto" MinWidth="26" CellTemplate="{StaticResource RowCompositeIcon}" />
+                    <DataGridTemplateColumn Header="Вщ" HeaderStyle="{StaticResource TipComplex}" Width="Auto" MinWidth="26" CellTemplate="{StaticResource RowComplexIcon}" />
+                    <DataGridTemplateColumn Header="Пл" HeaderStyle="{StaticResource TipPlanned}" Width="Auto" MinWidth="26" CellTemplate="{StaticResource RowFutureIcon}" />
+                    <DataGridTemplateColumn Header="Объект" Width="*" MinWidth="200">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" Margin="{Binding Indent}">
+                                    <TextBlock Text="{Binding Toggle}" Width="16" Cursor="Hand" Foreground="#555555"
+                                               MouseLeftButtonDown="OnToggleRow" ToolTip="Раскрыть или свернуть ветвь" />
+                                    <TextBlock x:Name="N" Text="{Binding Name}" Foreground="Black" />
+                                </StackPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsFind}" Value="True">
+                                        <Setter TargetName="N" Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsNotFound}" Value="True">
+                                        <Setter TargetName="N" Property="Foreground" Value="#909090" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Субъект" Binding="{Binding Subject}" Width="Auto" MinWidth="90" />
+                    <!-- «Число» и «Ед.» сняты (ошибка пользователя, 18.10.2026): числовые столбцы – по окну «Данные», ставятся кодом (RowColumns). -->
+                    <!-- «Доля корня» и «Отметка» сняты (решение пользователя, 17.10.2026): путь и доля – в «Детализации». -->
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <!-- Итог уровнями – дерево, по образцу «Остатков и оборотов» (14–15.10.2026): сверху строка состояния с путём выбранной строки,
+                 внизу навигация. -->
+            <DockPanel Visibility="{Binding ShowsGroups, Converter={StaticResource BoolToVis}}">
+                <!-- Строка состояния: путь серой полосой (копия «Остатков и оборотов»); щелчок по звену выделяет предка. -->
+                <Border DockPanel.Dock="Top" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="1"
+                        Padding="8,0" Height="30" Margin="0,0,0,10">
+                    <ItemsControl ItemsSource="{Binding Path}" VerticalAlignment="Center" ClipToBounds="True">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Click="OnPathClick" Tag="{Binding Level}"
+                                            Background="Transparent" BorderThickness="0" Padding="4,1"
+                                            Foreground="#0B5FA5" Cursor="Hand" FontSize="13">
+                                        <TextBlock Text="{Binding Label}" />
+                                    </Button>
+                                    <TextBlock Text="/" Foreground="#888888" VerticalAlignment="Center"
+                                               FontSize="13" Margin="2,0"
+                                               Visibility="{Binding IsLast, Converter={StaticResource FalseToVis}}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+                <!-- ОФОРМЛЕНИЕ «ОСТАТКОВ И ОБОРОТОВ» (решение пользователя, 13.10.2026): TraceGrid.xaml, столбцы – TraceGridLook (ширины
+                     запоминаются между сеансами). Рядом – ДИАГРАММА (решение пользователя, 23.10.2026; столбцы раскладывает ChartPane). -->
+                <Grid x:Name="ResultBody">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="0" />
+                        <ColumnDefinition Width="0" />
+                    </Grid.ColumnDefinitions>
+                <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
+                        Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}">
+                    <DataGrid x:Name="GroupsGrid" ItemsSource="{Binding ResultView}" SelectedItem="{Binding ResultSelected}"
+                              AutoGenerateColumns="True" Style="{StaticResource TraceReportGrid}"
+                              MouseDoubleClick="OnGroupsDoubleClick" PreviewKeyDown="OnGroupsKeyDown" />
+                </Border>
+                <!-- РЕЖИМ «ФОРМА» – ПОВЁРНУТАЯ ТАБЛИЦА, как в «Остатках и оборотах» (общий механизм TransposedForm/TransposedFormGrid,
+                     решение пользователя, 15.10.2026): строки итога – столбцами, числовые поля – строками. -->
+                <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
+                        Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}">
+                    <DataGrid x:Name="FormGrid" ItemsSource="{Binding FormView}" AutoGenerateColumns="False"
+                              CanUserSortColumns="False" EnableColumnVirtualization="True"
+                              SelectedIndex="{Binding FormRowIndex, Mode=TwoWay}"
+                              IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column"
+                              GridLinesVisibility="All" VerticalGridLinesBrush="#E0E0E0"
+                              HorizontalGridLinesBrush="#E0E0E0" Background="White" RowBackground="White"
+                              FontSize="14" RowHeaderWidth="0"
+                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              ColumnHeaderStyle="{StaticResource GridHeaderBlack}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Фаза" Binding="{Binding [phase]}" Width="Auto" MinWidth="100"
+                                                ElementStyle="{StaticResource FormPhaseCell}" />
+                            <DataGridTextColumn Header="Измеритель" Binding="{Binding [measure]}" Width="Auto" MinWidth="110"
+                                                ElementStyle="{StaticResource FormPlainCell}" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Border>
+                    <GridSplitter x:Name="ChartSplitter" Grid.Column="1" Width="8" Background="Transparent" ShowsPreview="False"
+                                  HorizontalAlignment="Stretch" ResizeDirection="Columns" Visibility="Collapsed" />
+                    <views:ReportChartView x:Name="ChartView" Grid.Column="2" DataContext="{Binding Chart}" Visibility="Collapsed" />
+                </Grid>
+            </DockPanel>
+
+            <!-- Детализация – отдельным окном по кнопке «Детализация» (решение пользователя, 13.10.2026). -->
+        </Grid>
+
+        <!-- «СОХРАНИТЬ ОТЧЁТ КАК ПОЛЬЗОВАТЕЛЬСКИЙ» – как в «Остатках и оборотах» (решение пользователя, 13.10.2026): сохранённый отчёт –
+             в списке пункта «4. Трассировка» и в кнопке-списке «1. Объекты». -->
+
+        <DockPanel Grid.Row="3" Margin="0,16,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Right" Content="Дальше" MinWidth="120" Padding="0,7" Command="{Binding NextCommand}"
+                    Visibility="{Binding ShowsNextButton, Converter={StaticResource BoolToVis}}" />
+            <Button DockPanel.Dock="Right" Content="Дальше" MinWidth="120" Padding="0,7" Command="{Binding ShowCommand}"
+                    Visibility="{Binding ShowsBuildButton, Converter={StaticResource BoolToVis}}" />
+            <Button DockPanel.Dock="Right" Content="Детализация" MinWidth="120" Padding="0,7" Command="{Binding ShowDetailCommand}"
+                    Visibility="{Binding IsResultPage, Converter={StaticResource BoolToVis}}" />
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="Назад" MinWidth="120" Padding="0,7" Command="{Binding BackCommand}"
+                    x:Name="BackButton" />
+            <!-- УРОВНИ И НАВИГАЦИЯ – КОПИЯ НИЖНЕЙ ПАНЕЛИ «ОСТАТКОВ И ОБОРОТОВ» (решение пользователя, 14.10.2026): ▼ уровень ▲, панель
+                 навигации по строкам; справа (левее «Детализации») – листание по верхнему списку ◄ N/M ►. Только при выводе уровнями. -->
+            <StackPanel DockPanel.Dock="Left" Margin="16,0,0,0" Orientation="Horizontal" VerticalAlignment="Center"
+                        Visibility="{Binding ShowsGroupNav, Converter={StaticResource BoolToVis}}">
+                <!-- «Таблица/Форма» – как в «Остатках и оборотах» (15.10.2026). -->
+                <views:ViewModeBox Margin="0,0,16,0" Modes="{Binding ResultModes}" Mode="{Binding ResultMode, Mode=TwoWay}"
+                                   ToolTip="{views:Loc Режим просмотра}" />
+                <!-- ДЕРЕВО (решение пользователя, 15.10.2026; как в «Остатках и оборотах»): «Развернуть/свернуть все ветви» вместо ▼ уровень ▲. -->
+                <ToggleButton Style="{StaticResource IconToggleButton}" Margin="0,0,20,0"
+                              IsChecked="{Binding AllExpanded, Mode=TwoWay}"
+                              ToolTip="{views:Loc Развернуть/свернуть все ветви}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ExpandIcons}" />
+                </ToggleButton>                <Button Style="{StaticResource IconButton}" Command="{Binding MoveFirstCommand}"
+                        IsEnabled="{Binding CanMovePrev}" ToolTip="{views:Loc Первая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M5,6 H7 V18 H5 Z M18,6 L18,18 L9,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding MovePrevCommand}"
+                        IsEnabled="{Binding CanMovePrev}" ToolTip="{views:Loc Предыдущая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M16,6 L16,18 L7,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <TextBlock Text="{Binding PositionText}" ToolTip="{views:Loc Текущая запись/Всего записей}" VerticalAlignment="Center"
+                           Margin="12,0" MinWidth="64" TextAlignment="Center"
+                           FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource App.Foreground}" />
+                <Button Style="{StaticResource IconButton}" Command="{Binding MoveNextCommand}"
+                        IsEnabled="{Binding CanMoveNext}" ToolTip="{views:Loc Следующая}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M8,6 L8,18 L17,12 Z" /></Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource IconButton}" Command="{Binding MoveLastCommand}"
+                        IsEnabled="{Binding CanMoveNext}" ToolTip="{views:Loc Последняя}">
+                    <Viewbox Width="28" Height="28"><Canvas Width="24" Height="24">
+                        <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
+                </Button>
+                <!-- ДИАГРАММА РЯДОМ С ИТОГОМ (решение пользователя, 23.10.2026): ветвь и столбец – по текущей ячейке. -->
+                <ToggleButton Style="{StaticResource IconToggleButton}" Margin="20,0,0,0"
+                              IsChecked="{Binding ChartShown, Mode=TwoWay}"
+                              ToolTip="Показать/скрыть диаграмму">
+                    <ContentControl Template="{StaticResource ChartIcon}" />
+                </ToggleButton>
+            </StackPanel>
+
+        </DockPanel>
+    </Grid>
+</UserControl>

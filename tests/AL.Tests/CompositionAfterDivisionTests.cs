@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -97,7 +94,7 @@ public sealed class CompositionAfterDivisionTests : IDisposable
         UserSettings.Current.CompositionForSingleUnit = singleUnit;
         var suite = Suite();
 
-        var tree = _db.Repo.GetObjectHistory(suite, forward: false, maxDepth: 12, stopAt: StopOperations);
+        var tree = _db.Repo.GetComposition(suite, 12);
         Assert.NotNull(tree);
         Dump(tree!);
 
@@ -134,7 +131,7 @@ public sealed class CompositionAfterDivisionTests : IDisposable
 
         foreach (var name in new[] { "Стол", "Столик" })
         {
-            var tree = _db.Repo.GetObjectHistory(Obj(name), forward: false, maxDepth: 12, stopAt: StopOperations)!;
+            var tree = _db.Repo.GetComposition(Obj(name), 12)!;
             Dump(tree);
 
             var parts = tree.Children.ToDictionary(c => c.Name, c => c.Quantity);
@@ -164,7 +161,7 @@ public sealed class CompositionAfterDivisionTests : IDisposable
             moment, moment, null, NoValues, NoValues, NoValues, byCount: true);
 
         var table = Obj("Столик");
-        var tree = _db.Repo.GetObjectHistory(table, forward: false, maxDepth: 12, stopAt: StopOperations)!;
+        var tree = _db.Repo.GetComposition(table, 12)!;
         Dump(tree);
         var index = tree.Children.ToList().FindIndex(c => c.Name == "Ножка");
 
@@ -204,7 +201,7 @@ public sealed class CompositionAfterDivisionTests : IDisposable
             moment, moment, "Гарнитур", new Dictionary<string, object?>(), null, NoValues, NoValues, NoValues,
             mix: false, newSum: null, newQty: 1, newMass: null);
 
-        var tree = _db.Repo.GetObjectHistory(Obj("Гарнитур"), forward: false, maxDepth: 12, stopAt: StopOperations)!;
+        var tree = _db.Repo.GetComposition(Obj("Гарнитур"), 12)!;
         Dump(tree);
         var table = tree.Children.Single(c => c.Name == "Стол");
         Assert.Equal(1, table.Quantity);
@@ -226,7 +223,7 @@ public sealed class CompositionAfterDivisionTests : IDisposable
     public void Разобрать_гарнитур_вынимает_стол()
     {
         var suite = Suite();
-        var tree = _db.Repo.GetObjectHistory(suite, forward: false, maxDepth: 12, stopAt: StopOperations)!;
+        var tree = _db.Repo.GetComposition(suite, 12)!;
         var index = tree.Children.ToList().FindIndex(c => c.Name == "Стол");
 
         var moment = Moment();

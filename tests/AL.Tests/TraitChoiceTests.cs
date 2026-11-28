@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.ViewModels;
 using Xunit;
@@ -115,7 +112,7 @@ public sealed class TraitChoiceTests : IDisposable
         Assert.Equal(new ObjectTraitValues(1, 2, 2), Etalon("Полка"));
 
         // «Составные части»: единственная часть — прежний объект.
-        var tree = _db.Repo.GetObjectHistory(Obj("Полка"), forward: false, 12, new[] { 3 });
+        var tree = _db.Repo.GetComposition(Obj("Полка"), 12);
         Assert.NotNull(tree);
         var part = Assert.Single(tree!.Children);
         Assert.Equal("Доска", part.Name.Trim());

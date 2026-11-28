@@ -55,14 +55,14 @@
 
         <!-- НИЖНЯЯ ПАНЕЛЬ: «Назад» слева, «Сохранить» справа. Навигации нет. -->
         <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="0,10,0,0">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7" Click="OnBack" />
-            <Button DockPanel.Dock="Right" Content="{views:Loc Сохранить}" MinWidth="120" Padding="16,7" Click="OnSave" views:ActionButton.IsAction="True" />
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="16,7" Click="OnBack" />
+            <Button ToolTip="Ctrl+Enter" DockPanel.Dock="Right" Content="{views:Loc Сохранить}" MinWidth="120" Padding="16,7" Click="OnSave" views:ActionButton.IsAction="True" />
         </DockPanel>
 
         <!-- Список полей. Правка открывается ТОЛЬКО по иконке «Изменить» (или у новой
              строки по «Добавить») — по клику не открывается (см. OnBeginningEdit).
              Красная точка — у поля со связанным дополнительным справочником. -->
-        <DataGrid x:Name="FieldsGrid"
+        <DataGrid views:GridStatePersistence.Key="Панель полей" x:Name="FieldsGrid"
                   AutoGenerateColumns="False" IsReadOnly="False"
                   BeginningEdit="OnBeginningEdit"
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"

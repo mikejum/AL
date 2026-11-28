@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -89,10 +85,6 @@ public sealed class PlannedDeleteReserveTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -128,7 +120,7 @@ public sealed class PlannedDeleteReserveTests : IDisposable
     /// <summary>Ключ второй половины из поля «Зарезервировано» (0 — «Свободно»).</summary>
     private int ReserveOf(int objectId)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand("SELECT [Зарезервировано] FROM [Объекты] WHERE [ID] = ?", conn);
         cmd.Parameters.AddWithValue("?", objectId);
@@ -154,20 +146,20 @@ public sealed class PlannedDeleteReserveTests : IDisposable
         var w = Open(Add("Болт", qty: 5));
 
         // а) один объект
-        Assert.Equal("2. Удалить объект из базы", w.HeaderText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
         Assert.Equal("Удалить", w.OkText);
         Assert.Equal("5", w.BeforeRows[0].QtyField.Value);
 
         OpTime(w).Value = TermText;
 
         // б) в) г)
-        Assert.Equal("2. Удалить: Создать отрицательный плановый объект", w.HeaderText);
-        Assert.Equal("Создать", w.OkText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
+        Assert.Equal("Удалить", w.OkText);
         Assert.Equal("-5", w.BeforeRows[0].QtyField.Value);
 
         // Вернули текущий момент — всё обратно.
         OpTime(w).Value = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
-        Assert.Equal("2. Удалить объект из базы", w.HeaderText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
         Assert.Equal("Удалить", w.OkText);
         Assert.Equal("5", w.BeforeRows[0].QtyField.Value);
     }
@@ -178,20 +170,20 @@ public sealed class PlannedDeleteReserveTests : IDisposable
         var w = Open(Add("Болт", qty: 5), Add("Песок", mass: 2.5));
 
         // а) несколько объектов
-        Assert.Equal("2. Удалить объекты из базы", w.HeaderText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
         Assert.Equal("Удалить", w.OkText);
 
         OpTime(w).Value = TermText;
 
         // б) в) г)
-        Assert.Equal("2. Удалить: Создать отрицательные плановые объекты", w.HeaderText);
-        Assert.Equal("Создать", w.OkText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
+        Assert.Equal("Удалить", w.OkText);
         Assert.Equal("-5", w.BeforeRows[0].QtyField.Value);
         Assert.StartsWith("-", w.BeforeRows[1].MassField.Value);
 
         // Выбросили один объект из операции — заголовок в единственном числе.
         w.DropBeforeCommand.Execute(null);
-        Assert.Equal("2. Удалить: Создать отрицательный плановый объект", w.HeaderText);
+        Assert.Equal("2. Удалить объекты", w.HeaderText);
     }
 
     // ================= д, е: необязательство и взаимные ссылки резерва =================

@@ -1,4 +1,3 @@
-using System;
 
 namespace AL.Data;
 
@@ -9,6 +8,9 @@ namespace AL.Data;
 /// </summary>
 public static class ObjectPlanned
 {
+    public const string FutureDeletionRefusal = "Запрещается удаление плановых объектов будущей датой. "
+        + "Если вы хотите актуализировать плановый объект или изменить срок его исполнения, используйте действие «Изменить».";
+
     /// <summary>Короткое имя — как столбец значков в таблицах объектов.</summary>
     public const string ShortName = "Пл";
 

@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
+﻿using AL.Data;
 using AL.Services;
 
 namespace AL.ViewModels;
@@ -21,6 +18,8 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed class LendOperationViewModel : ExchangeOperationViewModel
 {
+    private (int Id, DateTime? Moment, string[] Names)? _originalReturn;
+
     public LendOperationViewModel(IReferenceRepository repo, IDialogService dialog, IShellHost shell,
         int subjectId, string subjectName, int counterpartyId, string counterpartyName,
         IReadOnlyList<int> objectIds)
@@ -29,11 +28,37 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
     {
     }
 
-    public override string HeaderText => AL.Services.Lang.F("2. Одолжить контрагенту «{0}»", _counterpartyName);
+    public override string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить"
+        : AL.Services.Lang.T("2. Одолжить");
 
     public override string HelpTopic => "Одолжить";
 
-    public override string CommitText => "Одолжить";
+    public override string CommitText => CorrectionOperationId.HasValue ? "Исправить" : FinalCommit ? "Выполнить" : "Одолжить";
+
+    internal bool FillLoanCorrection(TemplateSample sample, DateTime moment, DateTime returnMoment)
+    {
+        var returned = sample.Operations[1];
+        if (AfterRows.Count != returned.Income.Count)
+        {
+            return false;
+        }
+
+        FillCorrection(sample with { Operations = new[] { sample.Main }, LatestOffset = null }, moment);
+        var returnTime = CounterpartyFields.First(f => f.Name == FOpTime);
+        returnTime.Value = returnMoment.ToString(DateFormat, System.Globalization.CultureInfo.CurrentCulture);
+        TemplateReplay.FillProperties(CounterpartyFields.Concat(TakeExpenseFields).Concat(TakeIncomeFields),
+            sample, returned with { FutureOffset = null }, null, FOpTime, DateFormat);
+        for (var i = 0; i < AfterRows.Count; i++)
+        {
+            if (!AfterRows[i].NameField.IsReadOnly)
+            {
+                AfterRows[i].NameField.Value = returned.Income[i].Name;
+            }
+        }
+
+        _originalReturn = (returned.Id, returnTime.DateValue, AfterRows.Select(r => r.NameField.Value.Trim()).ToArray());
+        return true;
+    }
 
     /// <summary>Второе действие одалживания — «Возврат» (у обмена на этом месте «Получение»).</summary>
     /// ⚠️ ЯРЛЫК — «Получение», КАК В ОБМЕНЕ (решение пользователя: единообразие). Сама операция
@@ -106,11 +131,14 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
 
     public override bool TryCommit()
     {
+        using var tool = Labour.UseTool();
         ClearInvalidMarks();
 
         // «Передача» → Fields, «Возврат» → CounterpartyFields. Каждая — со своими датами.
-        if (!ReadSide(Fields, GiveExpenseFields, GiveIncomeFields, OwnFieldsHeader,
-                out var transferSide, _ownOpBaseline)
+        // «Дать в долг» новой кнопки (27.10.2026): передача оформлена окном передачи – её свойства готовы, читается только возврат.
+        ExchangeSideInput transferSide = PresetOwnSide!;
+        if ((PresetOwnSide is null && !ReadSide(Fields, GiveExpenseFields, GiveIncomeFields, OwnFieldsHeader,
+                out transferSide, _ownOpBaseline))
             || !ReadSide(CounterpartyFields, TakeExpenseFields, TakeIncomeFields, CounterpartyFieldsHeader,
                 out var returnSide, _counterpartyOpBaseline))
         {
@@ -130,6 +158,12 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
             return false;
         }
 
+        // «Работа выполнена» – на полученное обязательство вернуть (решение пользователя, 04.10.2026).
+        if (!TryReadLabour(out var addedWork))
+        {
+            return false;
+        }
+
         // Название, если его правили, не должно оказаться пустым.
         foreach (var r in BeforeRows.Concat(AfterRows))
         {
@@ -142,8 +176,9 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
         }
 
         // Передаваемые части — как в передаче (изъятие части объекта стандартно).
+        // Части — по величинам всех измерителей (К, М, Н, О, Д, П; этап 3 «новых измерителей»).
         var lent = BeforeRows
-            .Select(r => new MergePartInput(r.ObjectId, r.IsWhole, r.TakenQty, r.TakenMass, r.TakenSum, r.NewName))
+            .Select(r => MergePartInput.Of(r.ObjectId, r.IsWhole, r.Taken, r.NewName))
             .ToList();
 
         // Возврат задаётся НАЗВАНИЯМИ и величинами: тип поля определяется типом объекта,
@@ -172,29 +207,17 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
             // вернуться под другим именем).
             var name = string.IsNullOrWhiteSpace(r.NewName) ? r.Name : r.NewName!.Trim();
 
-            int type;
-            decimal magnitude;
-            if ((src.OrigQty ?? 0) > 0)
-            {
-                type = 0;
-                magnitude = src.IsWhole ? (src.OrigQty ?? 0) : (src.TakenQty ?? 0);
-            }
-            else if ((src.OrigMass ?? 0d) > 0d)
-            {
-                type = 1;
-                magnitude = (decimal)(src.IsWhole ? (src.OrigMass ?? 0d) : (src.TakenMass ?? 0d));
-            }
-            else
-            {
-                type = 2;
-                magnitude = src.IsWhole ? (src.OrigSum ?? 0m) : (src.TakenSum ?? 0m);
-            }
+            // Измеритель — первый показатель больше нуля в порядке перечня (К, М, Н, О, Д, П);
+            // пусто — номинал (как прежде).
+            var measure = Measures.All.FirstOrDefault(m => src.Orig.Value(m) > 0m) ?? Measures.Sum;
+            var type = measure.Code;
+            var magnitude = src.IsWhole ? src.Orig.Value(measure) : src.Taken.Value(measure);
 
             if (magnitude <= 0m)
             {
                 // Величина берётся со стороны «Было» (см. выше) — там её и править.
                 MakeCurrent(src);
-                return Fail($"Укажите величину возврата объекта «{r.Name}» (больше нуля).", NumberField(src));
+                return Fail(NumericField.GreaterThanZeroMessage, NumberField(src));
             }
 
             returned.Add(new PlannedExchangeItem(name, type, magnitude));
@@ -205,14 +228,42 @@ public sealed class LendOperationViewModel : ExchangeOperationViewModel
 
         try
         {
+            if (!Labour.ToolChanged && CorrectionOperationId is int original && _originalReturn is { } initial
+                && initial.Moment == returnSide.OperationTime
+                && initial.Names.SequenceEqual(AfterRows.Select(r => r.NameField.Value.Trim()))
+                && TransferInputsUnchanged(transferSide, addedWork, lent))
+            {
+                _repo.CorrectOperations(new[]
+                {
+                    ReadCorrection(original, transferSide, Fields.Concat(GiveExpenseFields).Concat(GiveIncomeFields)),
+                    ReadCorrection(initial.Id, returnSide, CounterpartyFields.Concat(TakeExpenseFields).Concat(TakeIncomeFields))
+                }, _subjectId);
+                return true;
+            }
+
+            StageReceivedWork(addedWork);   // пишется в транзакции сделки (08.10.2026)
             _repo.LendObjects(_subjectId, _counterpartyId, lent, returned,
-                transferSide, returnSide, transferPlanned, UserSettings.Current.MainCurrency);
+                transferSide, returnSide, transferPlanned, UserSettings.Current.MainCurrency, CorrectionOperationId,
+                PresetGivenWork, PresetGivenToolId);
             return true;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось выполнить одалживание.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось выполнить одалживание. {ex.Message}");
             return false;
         }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
+        }
     }
+
+    private OperationTextCorrection ReadCorrection(int id, ExchangeSideInput side, IEnumerable<FieldEntry> fields)
+        => LatestOperationEdit.ReadText(_repo, id, side.Comment ?? string.Empty, fields, group => group switch
+        {
+            "phaseExpense" => side.ExpensePhaseValues,
+            "phaseIncome" => side.IncomePhaseValues,
+            _ => side.OperationValues
+        });
 }

@@ -1,4 +1,3 @@
-using System;
 using AL.Data;
 using AL.Services;
 
@@ -24,10 +23,10 @@ public sealed class UndoOperationsViewModel : CurrentOperationsViewModel
     /// а не всё подряд (у списка «Операции» момент уведён в будущее).</summary>
     protected override DateTime DefaultFilterMoment => AppClock.Now;
 
-    public override string Title => "16. Отменить";
+    public override string Title => "19. Отменить";
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
-    public override string MenuTitle => "16. Отменить операцию";
+    public override string MenuTitle => "2. Отменить";
 
     /// <summary>
     /// Нельзя отменять операцию отмены (17) и операцию исправления (16): у исправления нет
@@ -38,19 +37,6 @@ public sealed class UndoOperationsViewModel : CurrentOperationsViewModel
 
     /// <summary>Перетащенная операция идёт в собственное действие экрана, а не в детализацию.</summary>
     public override bool RunDroppedAction() => RunAction();
-
-    /// <summary>Перетаскивание объекта (встать на операцию-создателя) — только в «Текущих
-    /// операциях». Здесь объект принимается иначе — см. UndoesDroppedObject.</summary>
-    public override bool LocatesDroppedObject => false;
-
-    /// <summary>
-    /// Объект, бро́шенный на «Отменить», сразу ведёт к отмене ТОЙ операции, которой он создан.
-    ///
-    /// ВЫКЛЮЧЕНО (решение пользователя, 22.09.2026): к операции объекта ведёт кнопка
-    /// «Посмотреть операцию», а оттуда операцию и отменяют. Перетаскивание самой операции на
-    /// «Отменить» остаётся (см. AcceptsDroppedOperations).
-    /// </summary>
-    public override bool UndoesDroppedObject => false;
 
     public override string HeaderText => Step(1, "Выбрать текущую операцию");
 
@@ -67,6 +53,12 @@ public sealed class UndoOperationsViewModel : CurrentOperationsViewModel
         if (row is null)
         {
             Dialog.ShowMessage("Выберите операцию.");
+            return false;
+        }
+
+        if (SelectedOperationHasUndoMark)
+        {
+            Dialog.ShowMessage("Отменить эту операцию невозможно. Она либо не подлежит отмене, либо созданные ей объекты взаимодействовали со сторонними объектами.");
             return false;
         }
 
@@ -99,14 +91,8 @@ public sealed class UndoOperationsViewModel : CurrentOperationsViewModel
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось определить операцию для отмены.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось определить операцию для отмены. {ex.Message}");
             return false;
-        }
-
-        if (wasAuto)
-        {
-            Dialog.ShowMessage("Авто-операции выполняются Системой. Для их отмены необходимо изменить "
-                + "пользовательскую операцию, в которую вы перенаправляетесь.");
         }
 
         // Если операция ПОСЛЕДНЯЯ (её объекты в наличии) — обычная отмена. Иначе есть потомки:
@@ -135,14 +121,25 @@ public sealed class UndoOperationsViewModel : CurrentOperationsViewModel
         }
         catch (Exception ex)
         {
-            Dialog.ShowError($"Не удалось проверить возможность отмены.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось проверить возможность отмены. {ex.Message}");
             return false;
         }
 
-        var editor = new UndoOperationViewModel(Repo, AppState, Dialog, _shell, operationId, cascadeBlocks);
-        if (!editor.Load())
+        if (wasAuto)
         {
-            return false;
+            Dialog.ShowMessage("Авто-операции выполняются Системой. Для их отмены необходимо изменить "
+                + "пользовательскую операцию, в которую вы перенаправляетесь.");
+        }
+
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        UndoOperationViewModel editor;
+        using (Repo.ReadMemo())
+        {
+            editor = new UndoOperationViewModel(Repo, AppState, Dialog, _shell, operationId, cascadeBlocks);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         if (_shell.ShowModal(editor) != true)

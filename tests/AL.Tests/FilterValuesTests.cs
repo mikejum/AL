@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -16,7 +13,7 @@ namespace AL.Tests;
 /// «Пл»: «Просроченное» — только просроченные плановые; «Не просроченное» — ВСЁ, кроме них.
 /// «К»: «≥ 0» (не отрицательное, весовые и денежные остаются), «> 0» (настоящие штуки) и
 /// «0 ≤ К ≤ 1» (прежнее «≤ 1», но без минусов).
-/// Навязанные отборы окон: «Собрать», «Сплавить», «Разложить», «Рабочее время» — «≥ 0»;
+/// Навязанные отборы окон: «Собрать», «Сплавить», «Разложить» — «≥ 0»;
 /// «Разрезать», «Разобрать» — «0 ≤ К ≤ 1»; «Разделить» — «> 1», как и было.
 /// </summary>
 public sealed class FilterValuesTests : IDisposable
@@ -81,10 +78,6 @@ public sealed class FilterValuesTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -129,9 +122,9 @@ public sealed class FilterValuesTests : IDisposable
     }
 
     /// <summary>«Все объекты» — свободны все отборы, видно и плановое, и отрицательное.</summary>
-    private AllObjectsViewModel AllObjects()
+    private CurrentObjectsViewModel AllObjects()
     {
-        var vm = new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+        var vm = ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell);
         vm.Activate();
         return vm;
     }
@@ -165,7 +158,8 @@ public sealed class FilterValuesTests : IDisposable
         vm.FilterPlanned = CurrentObjectsViewModel.PlannedAny;
         Assert.Equal(new[] { "Гвоздь", "Скоба" }, Names(vm));
         vm.FilterPlanned = null;
-        Assert.Equal(new[] { "Болт", "Гвоздь", "Скоба" }, Names(vm));
+        // Снятие отбора Пл возвращает момент отбора к текущему; будущий срок снова за его пределами.
+        Assert.Equal(new[] { "Болт", "Скоба" }, Names(vm));
     }
 
     // ================= «К»: > 0, ≥ 0, 0 ≤ К ≤ 1 =================
@@ -192,6 +186,69 @@ public sealed class FilterValuesTests : IDisposable
         Assert.Equal(expected.Split(','), names);
     }
 
+    /// <summary>
+    /// «К» – ТОЛЬКО КОЛИЧЕСТВО (решение пользователя, 03.10.2026): у весовых, объёмных, протяжённых, плоских объектов
+    /// его нет – для отбора это 0, и знак их других величин отбор не смотрит (отрицательный нештучный объект
+    /// отлавливается при переходе в следующее окно – см. тест ниже). Поэтому они в «≥ 0», «0…1», «≤ 1» и ни в
+    /// «&lt; 0», ни в «&gt; 0», «= 1», «&gt; 1».
+    /// </summary>
+    [Theory]
+    [InlineData(">0", "")]
+    [InlineData(">=0", "Гравий,Кабель,Краска,Плита,Плёнка")]
+    [InlineData("0..1", "Гравий,Кабель,Краска,Плита,Плёнка")]
+    [InlineData("<0", "")]
+    [InlineData("<=1", "Гравий,Кабель,Краска,Плита,Плёнка")]
+    [InlineData("=1", "")]
+    [InlineData(">1", "")]
+    public void Отбор_К_только_количество(string filter, string expected)
+    {
+        using var shown = new MeasuresShown();
+        foreach (var (name, measure, value) in new[]
+                 {
+                     ("Краска", Measures.Volume, 3m), ("Кабель", Measures.Length, 20m), ("Плита", Measures.Area, 2m)
+                 })
+        {
+            var moment = Moment();
+            _db.Repo.AddObjectsWithMerge(_db.Me, null, moment,
+                new[] { new ObjectAddData(CatalogRef(name), moment, null, null, null, Values: Amounts.Single(measure, value)) },
+                NoValues, NoValues);
+        }
+
+        _db.Repo.RegisterPlannedDeparture(_db.Me, "Плёнка", Measures.Area.Code, 4m, _term, null);    // П −4
+        _db.Repo.RegisterPlannedDeparture(_db.Me, "Гравий", Measures.Mass.Code, 2m, _term, null);    // М −2
+
+        var vm = AllObjects();
+        vm.FilterQuantity = filter;
+        var names = Names(vm);
+        _out.WriteLine($"«{filter}»: {string.Join(", ", names)}");
+        Assert.Equal(expected.Length == 0 ? Array.Empty<string>() : expected.Split(','), names);
+    }
+
+    /// <summary>
+    /// ОКНА, ГДЕ ТРУДЯТСЯ НАД ОБЪЕКТОМ (ошибка пользователя, 03.10.2026: в «Выплатить зарплату» не было плоских «Листов»):
+    /// вторые окна зарплаты и амортизации и «Отработать» навязывают «К ≥ 0» – нештучные объекты видны; отрицательный
+    /// нештучный (плановое выбытие) тоже виден, но при переходе в следующее окно отклоняется.
+    /// </summary>
+    [Fact]
+    public void Окна_труда_видят_нештучные_а_отрицательные_отклоняют()
+    {
+        using var shown = new MeasuresShown();
+        var moment = Moment();
+        _db.Repo.AddObjectsWithMerge(_db.Me, null, moment,
+            new[] { new ObjectAddData(CatalogRef("Лист 1"), moment, null, null, null, Values: Amounts.Single(Measures.Area, 2m)) },
+            NoValues, NoValues);
+        Add("Болт", qty: 5);
+        _db.Repo.RegisterPlannedDeparture(_db.Me, "Плёнка", Measures.Area.Code, 4m, _term, null);   // П −4
+
+        // «Выполнить работу», предметы: отбора «К» нет, отрицательные принимаются (решение пользователя, 10.10.2026).
+        var targets = new WorkTargetsViewModel(_db.Repo, NewState(), _dialog, _shell, _db.Me, Array.Empty<WorkTool>(),
+            Array.Empty<WorkPaymentDraft>());
+        targets.Activate();
+        Assert.NotEqual(">=0", targets.FilterQuantity);
+        var film = AllObjects().View!.Cast<DataRowView>().Where(r => r["Название"]?.ToString()?.Trim() == "Плёнка").ToList();
+        Assert.False(targets.RejectNegativeSelection(film));
+    }
+
     // ================= навязанные отборы окон =================
 
     public static IEnumerable<object[]> LockedQuantities => new[]
@@ -199,7 +256,6 @@ public sealed class FilterValuesTests : IDisposable
         new object[] { "Собрать", ">=0" },
         new object[] { "Сплавить", ">=0" },
         new object[] { "Разложить", ">=0" },
-        new object[] { "Рабочее время", ">=0" },
         new object[] { "Разрезать", "0..1" },
         new object[] { "Разобрать", "0..1" },
         new object[] { "Разделить", ">1" }
@@ -214,7 +270,6 @@ public sealed class FilterValuesTests : IDisposable
             "Собрать" => new MergeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Сплавить" => new MixObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Разложить" => new DecomposeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-            "Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Разрезать" => new SplitObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Разобрать" => new DisassembleObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Разделить" => new DivideObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
@@ -231,13 +286,12 @@ public sealed class FilterValuesTests : IDisposable
 
     /// <summary>
     /// ОТРИЦАТЕЛЬНЫЙ ПЛАНОВЫЙ ОБЪЕКТ БОЛЬШЕ НЕ ПОКАЗЫВАЕТСЯ В ЭТИХ ОКНАХ (тест № 40): прежде
-    /// «Собрать», «Разрезать», «Сплавить» и «Рабочее время» его показывали, хотя операция его
+    /// «Собрать», «Разрезать», «Сплавить» его показывали, хотя операция его
     /// не принимает. Весовой объект (количество 0) при этом остаётся на месте.
     /// </summary>
     [Theory]
     [InlineData("Собрать")]
     [InlineData("Сплавить")]
-    [InlineData("Рабочее время")]
     [InlineData("Разрезать")]
     public void Отрицательный_не_показывается_а_весовой_остаётся(string window)
     {
@@ -248,7 +302,6 @@ public sealed class FilterValuesTests : IDisposable
         {
             "Собрать" => new MergeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Сплавить" => new MixObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-            "Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             "Разрезать" => new SplitObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
             _ => throw new ArgumentOutOfRangeException(nameof(window))
         };

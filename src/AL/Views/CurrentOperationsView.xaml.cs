@@ -1,6 +1,4 @@
-﻿using System;
 using System.Data;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -11,13 +9,38 @@ using AL.Services;
 
 namespace AL.Views;
 
-public partial class CurrentOperationsView : UserControl
+public partial class CurrentOperationsView : UserControl, IPageShownAgain, IPageHidden
 {
-    private const double DefaultColumnWidth = 220;
 
     public CurrentOperationsView()
     {
-        InitializeComponent();
+        using (AL.Services.NavTiming.Scope("окно операций: создание"))
+        {
+            InitializeComponent();
+        }
+
+        NavTimingGrid.Attach(Grid, "таблица операций");
+
+        // РАЗМЕТКА ПЕРЕИСПОЛЬЗУЕТСЯ (тест 143, как в списках объектов): новая модель у загруженной разметки – то же,
+        // что при загрузке; иначе окно оставалось с моментом первого создания.
+        DataContextChanged += (_, e) =>
+        {
+            if (!IsLoaded || ReferenceEquals(e.OldValue, e.NewValue))
+            {
+                return;
+            }
+
+            using var timing = AL.Services.NavTiming.Scope("окно операций: смена модели");
+            if (e.OldValue is CurrentOperationsViewModel old)
+            {
+                old.PropertyChanged -= OnModelPropertyChanged;
+                old.OperationRequested -= OnOperationRequested;
+                old.OperationLocateRequested -= OnLocateRequested;
+                old.BreakdownRequested -= OnBreakdownRequested;
+            }
+
+            OnLoaded(this, new RoutedEventArgs());
+        };
 
         // Та же беда, что в списках объектов: скрытая таблица навязывает модели своё
         // старое выделение при возврате из формы (см. GridSelectionSync).
@@ -28,6 +51,8 @@ public partial class CurrentOperationsView : UserControl
         RowDropMenu.SelectRowOnRightClick(Grid);
         RowDropMenu.Attach(Grid, SelectedOperationData);
         RowDropMenu.Attach(FormGrid, SelectedOperationData);
+        // «Значение» формы – до края окна и сужается мышью (решение пользователя, 16.10.2026): общий механизм FillLastColumn.
+        FillLastColumn.Attach(FormGrid);
     }
 
     /// <summary>Перенос выделенной операции (нет выделения – null).</summary>
@@ -52,7 +77,7 @@ public partial class CurrentOperationsView : UserControl
         // Восстановить/запоминать ширину столбцов между сеансами. Прежнюю подписку отпускаем —
         // столбцы пересобираются при смене их набора, а подписка держала бы все прежние.
         _widthsRelease?.Invoke();
-        _widthsRelease = GridStatePersistence.Track(grid, (DataContext as NavItemViewModel)?.Title);
+        _widthsRelease = GridStatePersistence.Track(grid, (DataContext as NavItemViewModel)?.SettingsKey);
     }
 
     /// <summary>Отпустить подписку на ширины прежнего набора столбцов.</summary>
@@ -66,6 +91,7 @@ public partial class CurrentOperationsView : UserControl
     {
         if (DataContext is CurrentOperationsViewModel vm)
         {
+            vm.PropertyChanged -= OnModelPropertyChanged;
             vm.OperationRequested -= OnOperationRequested;
             vm.OperationLocateRequested -= OnLocateRequested;
             vm.BreakdownRequested -= OnBreakdownRequested;
@@ -73,71 +99,6 @@ public partial class CurrentOperationsView : UserControl
 
         _widthsRelease?.Invoke();
         _widthsRelease = null;
-    }
-
-    // ==================== Перетаскивание операции на пункт меню ====================
-
-    private System.Windows.Point _dragStart;
-    private bool _dragging;
-
-    /// <summary>
-    /// Нажатие началось на ЯЧЕЙКЕ строки (а не на заголовке столбца/его границе). Только
-    /// тогда движение мышью начинает перетаскивание операции. Иначе изменение ширины
-    /// столбца (перетаскивание границы заголовка) перехватывалось как перенос строки —
-    /// появлялся курсор-запрет, и столбец не тянулся (после появления выделения в таблице).
-    /// </summary>
-    private bool _dragFromCell;
-
-    private static bool IsCellHit(DependencyObject? source)
-    {
-        while (source is not null and not DataGridCell)
-        {
-            source = System.Windows.Media.VisualTreeHelper.GetParent(source);
-        }
-
-        return source is DataGridCell;
-    }
-
-    private void OnGridMouseDown(object sender, MouseButtonEventArgs e)
-    {
-        _dragStart = e.GetPosition(null);
-        _dragging = false;
-        _dragFromCell = IsCellHit(e.OriginalSource as DependencyObject);
-    }
-
-    /// <summary>
-    /// Операцию можно утащить на пункт меню — «Исправить» или «Отменить»: экран
-    /// откроется сразу с этой операцией.
-    /// </summary>
-    private void OnGridMouseMove(object sender, MouseEventArgs e)
-    {
-        if (_dragging || !_dragFromCell || e.LeftButton != MouseButtonState.Pressed
-            || DataContext is not CurrentOperationsViewModel vm || vm.SelectedRow is not { } row)
-        {
-            return;
-        }
-
-        var pos = e.GetPosition(null);
-        if (System.Math.Abs(pos.X - _dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
-            System.Math.Abs(pos.Y - _dragStart.Y) < SystemParameters.MinimumVerticalDragDistance)
-        {
-            return;
-        }
-
-        if (OperationData(row) is not { } data)
-        {
-            return;
-        }
-
-        _dragging = true;
-        try
-        {
-            DragDrop.DoDragDrop(Grid, data, DragDropEffects.Copy);
-        }
-        finally
-        {
-            _dragging = false;
-        }
     }
 
     /// <summary>
@@ -159,7 +120,8 @@ public partial class CurrentOperationsView : UserControl
             : 0;
 
         var operationId = System.Convert.ToInt32(row["ID"]);
-        return new DataObject(DraggedOperation.DragFormat, new DraggedOperation(operationId, number));
+        return new DataObject(DraggedOperation.DragFormat,
+            new DraggedOperation(operationId, number, CurrentOperationsViewModel.HasUndoMark(row)));
     }
 
     /// <summary>
@@ -172,7 +134,8 @@ public partial class CurrentOperationsView : UserControl
     {
         if (DataContext is CurrentOperationsViewModel vm)
         {
-            vm.Shell.ShowModal(new CorrectionDetailView { DataContext = detail });
+            // Меню не блокируется (решение пользователя, 20.10.2026): окно только для просмотра, уход по меню его закрывает.
+            vm.Shell.ShowModal(new CorrectionDetailView { DataContext = detail }, blocksMenu: false);
         }
     }
 
@@ -343,10 +306,29 @@ public partial class CurrentOperationsView : UserControl
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
+    /// <summary>Окно выбора спрятано и показано снова (StaysAttached, 09.10.2026) – то же, что Loaded / Unloaded при снятии с экрана.</summary>
+    public void OnShownAgain() => OnLoaded(this, new RoutedEventArgs());
+
+    /// <summary>Спрятано: как Unloaded, но запоминание ширин остаётся (снова поставленное раскладывало бы ячейки заново).</summary>
+    public void OnHidden()
+    {
+        var widths = _widthsRelease;
+        _widthsRelease = null;
+        OnUnloaded(this, new RoutedEventArgs());
+        _widthsRelease = widths;
+    }
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        using var timing = AL.Services.NavTiming.Scope("окно операций: OnLoaded (с чтением списка)");
+        if (DataContext is CurrentOperationsViewModel vm)
+        {
+            vm.Activate();
+        }
         if (DataContext is CurrentOperationsViewModel dropVm)
         {
+            dropVm.PropertyChanged -= OnModelPropertyChanged;
+            dropVm.PropertyChanged += OnModelPropertyChanged;
             dropVm.OperationRequested -= OnOperationRequested;
             dropVm.OperationRequested += OnOperationRequested;
             dropVm.OperationLocateRequested -= OnLocateRequested;
@@ -364,19 +346,22 @@ public partial class CurrentOperationsView : UserControl
             // Объект мог быть брошен до построения экрана — встаём на операцию-создателя.
             if (dropVm.PendingLocate is { } locate)
             {
-                dropVm.PendingLocate = null;
                 OnLocateRequested(locate);
             }
         }
 
-        if (DataContext is CurrentOperationsViewModel vm)
+        // ЗАПОМНЕННОЕ ОКНО ПОСТАВЛЕНО ОБРАТНО (PageCache, 08.10.2026): уход снял запоминание ширин (OnUnloaded), а столбцы
+        // прежнего набора не пересобираются – запоминание ставим заново.
+        if (_widthsRelease is null && Grid.Columns.Count > 0)
         {
-            vm.Activate();
+            _widthsRelease = GridStatePersistence.Track(Grid, (DataContext as NavItemViewModel)?.SettingsKey);
         }
 
         // Таблица появляется, когда посчитана разметка, — иначе видно, как столбцы
         // «по содержимому» встают на место. Подробности — в GridReveal.
         GridReveal.AfterLayout(Grid);
+        PickerNavigation.FocusCurrentCell(Grid.IsVisible ? Grid : FormGrid, selectFirstIfNone: true);
+        if (DataContext is CurrentOperationsViewModel current) UpdateBlockHighlight(current);
     }
 
     /// <summary>
@@ -428,42 +413,29 @@ public partial class CurrentOperationsView : UserControl
         {
             Grid.ScrollIntoView(Grid.SelectedItem);
         }
-
-        // Запомнить блок выделенной операции — для подсветки операций того же блока.
-        // Подсвечиваем только если в блоке больше одной операции (иначе подсвечивать нечего).
-        if (DataContext is CurrentOperationsViewModel vm)
-        {
-            var block = 0;
-            if (Grid.SelectedItem is DataRowView row &&
-                row.Row.Table.Columns.Contains("Блок") && row["Блок"] is not (null or DBNull))
-            {
-                block = Convert.ToInt32(row["Блок"]);
-            }
-
-            if (block != 0 && CountInBlock(block) <= 1)
-            {
-                block = 0; // одна операция в блоке — не подсвечиваем
-            }
-
-            vm.SelectedBlock = block;
-        }
     }
 
-    /// <summary>Сколько операций в таблице относятся к указанному блоку.</summary>
-    private int CountInBlock(int block)
+    private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        var count = 0;
-        foreach (var item in Grid.Items)
-        {
-            if (item is DataRowView r &&
-                r.Row.Table.Columns.Contains("Блок") && r["Блок"] is not (null or DBNull) &&
-                Convert.ToInt32(r["Блок"]) == block)
-            {
-                count++;
-            }
-        }
+        if (sender is CurrentOperationsViewModel vm
+            && e.PropertyName is nameof(CurrentOperationsViewModel.SelectedRow) or nameof(CurrentOperationsViewModel.View))
+            UpdateBlockHighlight(vm);
+    }
 
-        return count;
+    /// <summary>Подсветка следует за текущей записью модели, включая смену действия без смены строки грида.</summary>
+    private static void UpdateBlockHighlight(CurrentOperationsViewModel vm)
+    {
+        var block = vm.SelectedRow is { } row && row.Row.RowState is not (DataRowState.Detached or DataRowState.Deleted)
+            && row.Row.Table.Columns.Contains("Блок") && row["Блок"] is not (null or DBNull)
+                ? Convert.ToInt32(row["Блок"]) : 0;
+        var count = 0;
+        if (block != 0 && vm.View is { } view)
+            foreach (DataRowView item in view)
+            {
+                if (item.Row.Table.Columns.Contains("Блок") && item["Блок"] is not (null or DBNull)
+                    && Convert.ToInt32(item["Блок"]) == block && ++count == 2) break;
+            }
+        vm.SelectedBlock = count > 1 ? block : 0;
     }
 
     private void OnSave(object sender, RoutedEventArgs e) => CurrentObjectsView.SaveReport(DataContext);
@@ -474,6 +446,14 @@ public partial class CurrentOperationsView : UserControl
     {
         if (DataContext is not CurrentOperationsViewModel vm)
         {
+            return;
+        }
+
+        // «3. ВЫБРАТЬ ОПЕРАЦИЮ → ДЕТАЛИЗАЦИЯ» (список операций прежних «Отчётов», 09.10.2026): своего действия нет – кнопка открывает
+        // детализацию выбранной операции.
+        if (!vm.ShowActionButton)
+        {
+            Decode();
             return;
         }
 
@@ -579,7 +559,8 @@ public partial class CurrentOperationsView : UserControl
             return;
         }
 
-        vm.Shell.ShowModal(new CorrectionDetailView { DataContext = detail });
+        // Меню не блокируется (решение пользователя, 20.10.2026): окно только для просмотра, уход по меню его закрывает.
+        vm.Shell.ShowModal(new CorrectionDetailView { DataContext = detail }, blocksMenu: false);
 
         // Вернулись — ставим в списке ТУ операцию, которую смотрели последней. Иначе,
         // полистав детализацию кнопками, пользователь возвращается не туда, откуда ушёл.
@@ -620,14 +601,6 @@ public partial class CurrentOperationsView : UserControl
     {
         var style = new Style(typeof(TextBlock));
         style.Setters.Add(new Setter(FrameworkElement.HorizontalAlignmentProperty, alignment));
-        return style;
-    }
-
-    /// <summary>Стиль заголовка по центру + подсказка при наведении на весь заголовок.</summary>
-    private Style CenterHeaderWithTooltip(string tooltip)
-    {
-        var style = new Style(typeof(DataGridColumnHeader), (Style)FindResource("CenterHeader"));
-        style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, Lang.T(tooltip)));
         return style;
     }
 
@@ -702,6 +675,17 @@ public partial class CurrentOperationsView : UserControl
                 };
                 break;
 
+            case CurrentOperationsViewModel.UndoStatusColumn:
+                e.Column = new DataGridTemplateColumn
+                {
+                    Header = Lang.IsEnglish ? "Undo" : CurrentOperationsViewModel.UndoStatusColumn,
+                    CellTemplate = (DataTemplate)FindResource("UndoStatusIconCell"),
+                    Width = DataGridLength.Auto,
+                    HeaderStyle = CompactCenterHeader("Отменённые операции, операции отмены и исправления"),
+                    SortMemberPath = CurrentOperationsViewModel.UndoStatusColumn
+                };
+                break;
+
             case "Плановая":
                 // Поле-флаг заменяем колонкой со значком, как «Пл» у объектов.
                 e.Column = new DataGridTemplateColumn
@@ -722,10 +706,6 @@ public partial class CurrentOperationsView : UserControl
                 break;
         }
     }
-
-    /// <summary>Значок «Посмотреть цены»: «Архив цен» со строками, записанными блоком операции.</summary>
-    private void OnOpenPrices(object sender, RoutedEventArgs e)
-        => (DataContext as AL.ViewModels.CurrentOperationsViewModel)?.OpenPrices();
 
     private void OnOpenDocument(object sender, RoutedEventArgs e)
     {

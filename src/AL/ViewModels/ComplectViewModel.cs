@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -13,11 +10,13 @@ namespace AL.ViewModels;
 /// <summary>Строка таблицы вложенности — один объект.</summary>
 public sealed class ComplectRow
 {
-    public ComplectRow(ObjectHistoryItem item)
+    /// <param name="measureShown">Показ О, Д, П по правилу окна (этап 6 «новых измерителей», 02.10.2026);
+    /// не задан – показ включён либо величина есть у самой строки.</param>
+    public ComplectRow(ObjectHistoryItem item, Func<Measure, bool>? measureShown = null)
     {
         Item = item;
 
-        FormFields = BuildFormFields(item);
+        FormFields = BuildFormFields(item, measureShown);
     }
 
     /// <summary>
@@ -26,7 +25,7 @@ public sealed class ComplectRow
     /// времени», как и одноимённый столбец таблицы и дерева. Прежде поле «Рв» было только в
     /// таблице, и три режима одного окна показывали разное (то же поправлено в «Истории»).
     /// </summary>
-    private static List<FieldEntry> BuildFormFields(ObjectHistoryItem item)
+    private static List<FieldEntry> BuildFormFields(ObjectHistoryItem item, Func<Measure, bool>? measureShown)
     {
         var fields = new List<FieldEntry>
         {
@@ -35,7 +34,7 @@ public sealed class ComplectRow
             new()
             {
                 Name = "Фт", IconKind = "ObjectType", IsReadOnly = true,
-                IconValue = (item.Quantity ?? 0) != 0 ? 0 : ((item.Mass ?? 0d) != 0d ? 1 : ((item.Sum ?? 0m) != 0m ? 2 : 0))
+                IconValue = TypeCode(item)
             },
             new() { Name = "Сч", IconKind = "Composite", IconValue = item.Composite, IsReadOnly = true },
             new() { Name = "Вщ", IconKind = "Complex", IconValue = item.Complex, IsReadOnly = true },
@@ -68,6 +67,15 @@ public sealed class ComplectRow
             new() { Name = "Номинал", Value = FormatMoney(item.Sum), IsReadOnly = true },
         };
 
+        // О, Д, П – по правилу показа окна (этап 6 «новых измерителей», 02.10.2026).
+        foreach (var m in MeasureDisplay.Hideable)
+        {
+            if (measureShown?.Invoke(m) ?? MeasureDisplay.IsShown(m, new[] { item.Amounts }))
+            {
+                fields.Add(new FieldEntry { Name = m.Field, Value = ObjectHistoryNode.FormatMeasure(item.Amounts[m]), IsReadOnly = true });
+            }
+        }
+
         // Резервирование выключено в «Параметрах системы» – строки «Рз» нет (17.09.2026).
         if (!CurrentObjectsViewModel.ReserveEnabled)
         {
@@ -81,11 +89,12 @@ public sealed class ComplectRow
             {
                 // Имя поля в модели полное; ПОКАЗЫВАЕТСЯ «Рв» с подсказкой, как в таблице (LocField,
                 // решение пользователя, 29.09.2026).
-                Name = "Рабочее время",
+                Name = AL.Data.WorkTimeRule.Column,
                 Value = AL.Data.WorkTimeRule.Text(item.WorkTime),
                 IsReadOnly = true
             });
         }
+
 
         fields.Add(new FieldEntry { Name = "Субъект", Value = item.Subject, IsReadOnly = true });
 
@@ -155,6 +164,11 @@ public sealed class ComplectRow
 
     public string TimeText => IsUnknownRow ? "?" : FormatTime(Item);
 
+    /// <summary>Новый интерфейс величин (05.10.2026): число и единица (см. UnitShow).</summary>
+    public string NumberText => UnitShow.Number(Item.Name, Item.Values, IsUnknownRow);
+
+    public string UnitText => UnitShow.Unit(Item.Name, Item.Values, IsUnknownRow);
+
     /// <summary>Количество (пусто, если у объекта его нет).</summary>
     public string QuantityText => IsUnknownRow ? "?" : FormatNum(Item.Quantity);
 
@@ -164,8 +178,18 @@ public sealed class ComplectRow
     /// <summary>Сумма — денежный формат.</summary>
     public string SumText => IsUnknownRow ? "?" : FormatMoney(Item.Sum);
 
+    /// <summary>Объём, длина, площадь (этап 6 «новых измерителей», 02.10.2026).</summary>
+    public string VolumeText => MeasureText(Measures.Volume);
+
+    public string LengthText => MeasureText(Measures.Length);
+
+    public string AreaText => MeasureText(Measures.Area);
+
+    private string MeasureText(Measure m) => IsUnknownRow ? "?" : ObjectHistoryNode.FormatMeasure(Item.Amounts[m]);
+
     /// <summary>Рабочее время — два знака после запятой (столбец «Рв»).</summary>
     public string WorkText => IsUnknownRow ? "?" : AL.Data.WorkTimeRule.Text(Item.WorkTime);
+
 
     private static string FormatTime(ObjectHistoryItem item)
         => item.EditDate.ToString("dd-MM-yyyy HH:mm", CultureInfo.CurrentCulture);
@@ -174,12 +198,12 @@ public sealed class ComplectRow
         => item.OperationNumber > 0 ? item.OperationNumber.ToString(CultureInfo.CurrentCulture) : string.Empty;
 
     private static string FormatNum(int? value)
-        => value is null or 0 ? string.Empty : value.Value.ToString(CultureInfo.CurrentCulture);
+        => value is null or 0 ? string.Empty : value.Value.ToString("#,##0", CultureInfo.CurrentCulture);
 
     private static string FormatMass(double? value)
         => value is null || value.Value == 0 ? string.Empty
             : Math.Round(value.Value, 4, MidpointRounding.AwayFromZero)
-                .ToString("0.####", CultureInfo.CurrentCulture);
+                .ToString("#,##0.####", CultureInfo.CurrentCulture);
 
     private static string FormatMoney(decimal? value)
         => value is null || value.Value == 0 ? string.Empty
@@ -193,21 +217,14 @@ public sealed class ComplectRow
     public bool HasParts => Item.Children.Count > 0;
 
     /// <summary>
-    /// Тип объекта для значка столбца «Тип»: 0 — штучный (есть количество),
-    /// 1 — весовой (есть масса), 2 — денежный (есть номинал).
+    /// Тип объекта для значка столбца «Фт» – код измерителя: 0 штучный … 5 плоский (этап 6
+    /// «новых измерителей», 02.10.2026; прежде только 0–2).
     /// </summary>
-    public int ObjectType
-    {
-        get
-        {
-            var quantity = Item.Quantity ?? 0;
-            var mass = Item.Mass ?? 0d;
-            var nominal = Item.Sum ?? 0m;
-            // ПО НЕНУЛЕВОМУ ПОЛЮ, а не «> 0»: у планового удаления величина отрицательная,
-            // но тип объекта тот же. Ровно так считают и списки объектов.
-            return quantity != 0 ? 0 : (mass != 0d ? 1 : (nominal != 0m ? 2 : 0));
-        }
-    }
+    public int ObjectType => TypeCode(Item);
+
+    // ПО НЕНУЛЕВОМУ ПОЛЮ, а не «> 0»: у планового удаления величина отрицательная,
+    // но тип объекта тот же. Ровно так считают и списки объектов.
+    private static int TypeCode(ObjectHistoryItem item) => AL.Services.AbstractNames.TypeCode(item.Amounts.FirstNonZero()?.Code ?? 0, item.Name);
 }
 
 /// <summary>
@@ -227,13 +244,6 @@ public partial class ComplectViewModel : ObservableObject
     private readonly IDialogService _dialog;
     private readonly IShellHost _shell;
     private readonly int _objectId;
-
-    /// <summary>
-    /// Операции, на которых иерархия вложенности заканчивается: «Разрезать» (3),
-    /// «Разделить» (4), «Сплавить» (6), «Расплавить» (7) и «Разложить» (8).
-    /// Номера 4 и 7 — новые операции (появятся во 2-м этапе), заранее учтены здесь.
-    /// </summary>
-    private static readonly int[] StopOperations = { 3, 4, 6, 7, 8 };
 
     /// <summary>Корень: выбранный объект со всей его историей происхождения.</summary>
     private ObjectHistoryItem? _root;
@@ -271,7 +281,7 @@ public partial class ComplectViewModel : ObservableObject
     public IShellHost Shell => _shell;
 
     /// <summary>Глава помощи: сам отчёт «Составные части»; во 2-м окне «Разобрать/Вынуть» — переопределяется.</summary>
-    public virtual string HelpTopic => "Составные части";
+    public virtual string HelpTopic => "Разобрать/Вынуть";
 
     protected IReferenceRepository Repo => _repo;
 
@@ -346,6 +356,15 @@ public partial class ComplectViewModel : ObservableObject
 
     /// <summary>Строки таблицы.</summary>
     public ObservableCollection<ComplectRow> Rows { get; } = new();
+
+    /// <summary>
+    /// ПОКАЗЫВАЕМЫЕ ИЗМЕРИТЕЛИ ОКНА (этап 6 «новых измерителей», 02.10.2026): О, Д, П видны, если
+    /// показ включён либо величина есть хотя бы у одного объекта прочитанного состава.
+    /// </summary>
+    public ShownMeasures Shown { get; } = new();
+
+    /// <summary>Строка таблицы с показом О, Д, П по правилу окна.</summary>
+    protected ComplectRow RowOf(ObjectHistoryItem item) => new(item, Shown.Has);
 
     /// <summary>Корень для режима «Дерево» — то же, что видно таблицей, но иерархией.</summary>
     public ObservableCollection<ObjectHistoryNode> TreeRoots { get; } = new();
@@ -511,18 +530,29 @@ public partial class ComplectViewModel : ObservableObject
         NotifyNav();
     }
 
+    /// <summary>
+    /// Состав выбранного объекта целиком — и в отчёте, и в окне частей «Разобрать».
+    /// </summary>
+    protected virtual bool? SingleUnit => false;
+
     public bool Load()
     {
+        using var build = ReportBuild.Scope();
         try
         {
             // Разрезание, разложение и смешение состава не образуют: на них ветвь
-            // обрывается так же, как на добавлении. Глубина — из параметров системы.
-            _root = _repo.GetObjectHistory(_objectId, forward: false,
-                UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth), StopOperations);
+            // обрывается так же, как на добавлении. Глубина обхода не ограничивается.
+            _root = _repo.GetComposition(_objectId, 0, SingleUnit);
+            ReportBuild.Check();
+        }
+        catch (OperationCanceledException)
+        {
+            _dialog.ShowMessage(Lang.T(EscapeCancel.Message));
+            return false;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать вложенность (составные части объекта).\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать вложенность (составные части объекта). {ex.Message}");
             return false;
         }
 
@@ -536,6 +566,16 @@ public partial class ComplectViewModel : ObservableObject
         {
             _root = WithUnknownRows(_root);
         }
+
+        if (PrunesUnderElementary)
+        {
+            _root = WithoutPartsOfElementary(_root);
+        }
+
+        // О, Д, П – по всему прочитанному составу (этап 6 «новых измерителей», 02.10.2026).
+        var amounts = new List<Amounts>();
+        HistoryTree.CollectAmounts(_root, amounts);
+        Shown.Update(amounts);
 
         var truncatedNote = AnyNode(_root, n => n.Truncated) ? " (показано не полностью)" : string.Empty;
         HeaderText = (ShowRootNameInHeader ? $"{HeaderPrefix}: {_root.Name}" : HeaderPrefix) + truncatedNote;
@@ -590,19 +630,19 @@ public partial class ComplectViewModel : ObservableObject
             // Составные разложены: в таблицу попадают только элементарные предки.
             foreach (var item in AllParts(context))
             {
-                Rows.Add(new ComplectRow(item));
+                Rows.Add(RowOf(item));
             }
         }
         else if (_path.Count == 0)
         {
             // Начало: сам объект одной строкой.
-            Rows.Add(new ComplectRow(_root));
+            Rows.Add(RowOf(_root));
         }
         else
         {
             foreach (var child in context.Children)
             {
-                Rows.Add(new ComplectRow(child));
+                Rows.Add(RowOf(child));
             }
         }
 
@@ -622,6 +662,22 @@ public partial class ComplectViewModel : ObservableObject
     /// «Разобрать» её не показывает: вынимать можно только настоящие части.
     /// </summary>
     protected virtual bool ShowsUnknownParts => true;
+
+    /// <summary>
+    /// ПОД ЭЛЕМЕНТАРНОЙ ЧАСТЬЮ – НИЧЕГО (ошибка пользователя, 07.10.2026, тест 171): обход вложенности ведёт и сквозь
+    /// авто-соединение (20), и под «Карамелью» из двух «Карамелей» стояли обе как её части. В «Разобрать» выбор такой
+    /// «части» давал отказ «нет операции соединения»: частей у элементарного объекта нет, вынимать их неоткуда.
+    /// Правки (тот же объект на шаг назад) остаются – путь к части они не удлиняют.
+    /// </summary>
+    protected virtual bool PrunesUnderElementary => false;
+
+    private static ObjectHistoryItem WithoutPartsOfElementary(ObjectHistoryItem node)
+    {
+        var children = node.Composite
+            ? node.Children
+            : node.Children.Where(c => c.IsChange).ToList();
+        return node with { Children = children.Select(WithoutPartsOfElementary).ToList() };
+    }
 
     /// <summary>Под каждым узлом с неустановленным составом — строка вопросов, последней.</summary>
     private static ObjectHistoryItem WithUnknownRows(ObjectHistoryItem node)
@@ -759,10 +815,15 @@ public partial class ComplectViewModel : ObservableObject
             ? context with { Children = AllParts(context) }
             : context;
 
-        var roots = ObjectHistoryTreeViewModel.BuildTree(source, forward: false, out var rows);
+        var roots = HistoryTree.BuildTree(source, forward: false, out var rows);
         var root = roots.Count > 0 ? roots[0] : null;
         _treeRows = rows;
         _treeRoot = root;
+        foreach (var row in rows)
+        {
+            row.MeasureShown = Shown.Has;
+        }
+
 
         if (root is null)
         {

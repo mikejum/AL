@@ -1,9 +1,6 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -22,6 +19,8 @@ namespace AL.Tests;
 ///       а) положительный объект добавлен и зарезервирован целиком;
 ///       б) добавлено больше — зарезервирована часть добавленного;
 ///       в) добавлено меньше — зарезервирована часть отрицательного необязательства.
+/// С 01.10.2026 (решение пользователя) № 36 ПЕРЕВЁРНУТ: необязательство автоматически не резервируется –
+///       добавленное во всех трёх случаях свободно.
 /// № 37: при зарезервированном отрицательном обязательстве добавляют тёзку — повторного
 ///       резервирования нет: добавленное свободно, прежняя пара цела.
 /// № 38: зарезервированный фактический объект — в «Удалить» будущим моментом:
@@ -104,10 +103,6 @@ public sealed class ReserveDragToAddTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -211,86 +206,44 @@ public sealed class ReserveDragToAddTests : IDisposable
     }
 
     // ================= Тест 36 =================
+    //
+    // С 01.10.2026 (решение пользователя) НЕОБЯЗАТЕЛЬСТВО АВТОМАТИЧЕСКИ НЕ РЕЗЕРВИРУЕТСЯ: созданное без
+    // привязки к вещи (Ctrl-Del) живёт само по себе. Прежде добавленный тёзка резервировался под него
+    // (а – целиком, б – часть добавленного, в – часть необязательства); теперь во всех трёх случаях
+    // добавленное свободно, а необязательство – прежнее и тоже свободно.
 
-    [Fact]
-    public void Тест36_добавлено_ровно_столько_же_резервируется_целиком()
+    private void AssertNotReserved(MergeObjectInfo ground, int added)
     {
-        var ground = NegativeByName("Кирпич", 10);
-
-        Assert.True(AddUnderGround(ground, 10), string.Join(" | ", _dialog.Messages));
-        Dump("после «Добавить» под основание:");
-
-        // а) положительный объект добавлен и стал резервом основания. Основание существовало до
-        // операции — в живущий объект резерв не вписывается: его заменило такое же (авто-изменение),
-        // тот же срок и та же величина.
-        var reserve = Assert.Single(LiveOf("Кирпич"), i => !i.Planned);
-        Assert.Equal(10, reserve.Quantity);
+        var factual = LiveOf("Кирпич").Where(i => !i.Planned).ToList();
+        Assert.Equal(added, factual.Sum(i => i.Quantity ?? 0));
+        Assert.DoesNotContain(factual, i => i.Reserved);
         var plan = Assert.Single(LiveOf("Кирпич"), i => i.Planned);
-        Assert.Equal(-10, plan.Quantity);
-        Assert.Equal(_term, plan.ArrivalDate);
-        Assert.Equal(plan.Id, reserve.ReserveKey);
-        Assert.Equal(reserve.Id, plan.ReserveKey);
-        Assert.Equal(9, _db.OperationThatCreated(plan.Id));
+        Assert.Equal(ground.Id, plan.Id);
+        Assert.False(plan.Reserved);
     }
 
     [Fact]
-    public void Тест36б_добавлено_больше_резервируется_часть_добавленного()
+    public void Тест36_добавлено_ровно_столько_же_не_резервируется()
+    {
+        var ground = NegativeByName("Кирпич", 10);
+        Assert.True(AddUnderGround(ground, 10), string.Join(" | ", _dialog.Messages));
+        AssertNotReserved(ground, 10);
+    }
+
+    [Fact]
+    public void Тест36б_добавлено_больше_не_резервируется()
     {
         var ground = NegativeByName("Кирпич", 4);
-
         Assert.True(AddUnderGround(ground, 10), string.Join(" | ", _dialog.Messages));
-        Dump("после «Добавить» 10 под основание −4:");
-
-        // а) добавлено: 10 положительных, из них 4 — резерв, 6 свободны
-        var factual = LiveOf("Кирпич").Where(i => !i.Planned).ToList();
-        Assert.Equal(2, factual.Count);
-        Assert.Equal(10, factual.Sum(i => i.Quantity ?? 0));
-
-        var reserve = Assert.Single(factual, i => i.Reserved);
-        var free = Assert.Single(factual, i => !i.Reserved);
-        Assert.Equal(4, reserve.Quantity);
-        Assert.Equal(6, free.Quantity);
-
-        // б) основание не делилось: целиком, со взаимной ссылкой (заменено такой же — авто-изменение)
-        var plan = Assert.Single(LiveOf("Кирпич"), i => i.Planned);
-        Assert.Equal(-4, plan.Quantity);
-        Assert.Equal(_term, plan.ArrivalDate);
-        Assert.Equal(plan.Id, reserve.ReserveKey);
-        Assert.Equal(reserve.Id, plan.ReserveKey);
-        Assert.Equal(ObjectReserve.Free, free.ReserveKey);
+        AssertNotReserved(ground, 10);
     }
 
     [Fact]
-    public void Тест36в_добавлено_меньше_резервируется_часть_необязательства()
+    public void Тест36в_добавлено_меньше_не_резервируется()
     {
         var ground = NegativeByName("Кирпич", 10);
-
         Assert.True(AddUnderGround(ground, 3), string.Join(" | ", _dialog.Messages));
-        Dump("после «Добавить» 3 под основание −10:");
-
-        // а) добавлен положительный объект целиком — он и есть резерв
-        var reserve = Assert.Single(LiveOf("Кирпич"), i => !i.Planned);
-        Assert.Equal(3, reserve.Quantity);
-        Assert.True(reserve.Reserved);
-
-        // в) делилось необязательство: прежнее выбыло, −3 зарезервировано, −7 свободно, срок тот же
-        Assert.False(Info(ground.Id).Available);
-        var plans = LiveOf("Кирпич").Where(i => i.Planned).ToList();
-        Assert.Equal(2, plans.Count);
-
-        var covered = Assert.Single(plans, i => i.Reserved);
-        var rest = Assert.Single(plans, i => !i.Reserved);
-        Assert.Equal(-3, covered.Quantity);
-        Assert.Equal(-7, rest.Quantity);
-        Assert.All(plans, p =>
-        {
-            Assert.Equal(_term, p.ArrivalDate);
-            Assert.Equal(0, p.CounterpartyId);
-        });
-
-        Assert.Equal(covered.Id, reserve.ReserveKey);
-        Assert.Equal(reserve.Id, covered.ReserveKey);
-        Assert.Equal(ObjectReserve.Free, rest.ReserveKey);
+        AssertNotReserved(ground, 3);
     }
 
     // ================= Тест 37 =================
@@ -353,7 +306,7 @@ public sealed class ReserveDragToAddTests : IDisposable
         var w = new DeleteOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { fact.Id });
         Assert.True(w.Load());
         Named(w.Fields, "Момент операции").Value = Text(secondTerm);
-        Assert.Equal("Создать", w.OkText);
+        Assert.Equal("Удалить", w.OkText);
         Assert.True(w.TryCommit(), string.Join(" | ", _dialog.Messages));
         Dump("после второго «Удалить» будущим моментом:");
 

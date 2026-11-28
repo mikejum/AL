@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -23,6 +20,7 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed partial class DisassembleOperationViewModel : ObservableObject, IBeforeAfterOperation, IWorkTimeAware
 {
+    private readonly OperationInputFeedback _inputFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
@@ -59,6 +57,73 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
     /// <summary>Останется ли после изъятия объект-остаток (строка 0 в «Стало»). Если изъяли
     /// всё — остатка нет, и пустую строку не показываем и не записываем.</summary>
     private bool _hasRemainder = true;
+
+    /// <summary>
+    /// ВЕЛИЧИНЫ ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3 «новых измерителей», 27.09.2026). Дерево вложенности
+    /// (<see cref="ObjectHistoryItem"/>) с этапа 6 несёт все шесть, а окно ещё и дочитывает объекты из базы
+    /// по ключам (<c>GetObjectsInfo</c> отдаёт и выбывшие). Узел дерева может быть ДОЛЕЙ кучи (см.
+    /// <c>Scaled</c> в обходе): тогда прочитанное умножается на ту же долю – по первому измерителю,
+    /// у которого узел и объект расходятся.
+    /// </summary>
+    private Amounts _sourceAmounts;
+
+    /// <summary>Величины изымаемых частей — в порядке <see cref="_parts"/>.</summary>
+    private readonly List<Amounts> _partAmounts = new();
+
+    /// <summary>Прочитанные величины объектов по ключу (см. <see cref="AmountsOf"/>).</summary>
+    private Dictionary<int, MergeObjectInfo> _infos = new();
+
+    /// <summary>Величины узла дерева по всем измерителям — в доле, которую узел показывает.</summary>
+    private Amounts AmountsOf(ObjectHistoryItem item)
+    {
+        if (!_infos.TryGetValue(item.ObjectId, out var info))
+        {
+            // Строки в базе не нашлось – величины узла.
+            return item.Amounts;
+        }
+
+        // ДОЛЯ – ПО ЛЮБОМУ ИЗМЕРИТЕЛЮ (этап 6 «новых измерителей», 02.10.2026): прежде только по
+        // количеству либо массе, и доля объёмной части кучи терялась. Первый измеритель, у которого
+        // величина узла отличается от величины объекта, и даёт долю.
+        var full = info.Amounts;
+        var own = item.Amounts;
+        var share = 1d;
+        foreach (var m in Measures.All)
+        {
+            if (own[m] is decimal v && full[m] is decimal f && Math.Abs(f) > 0.000000001m
+                && Math.Abs(v - f) > 0.000000001m)
+            {
+                share = (double)(v / f);
+                break;
+            }
+        }
+
+        var a = share == 1d ? full : full.Scale((decimal)share);
+        // Количество — как в дереве (оно там уже в доле и целое).
+        return a.With(Measures.Qty, item.Quantity);
+    }
+
+    /// <summary>Показ величины по измерителю: количество целым, номинал с копейками, прочие — четыре знака.</summary>
+    private static string Fmt(Measure m, decimal? v)
+        => m.IsPiece
+            ? FmtInt(v is null ? null : decimal.ToInt32(Math.Round(v.Value, 0, MidpointRounding.AwayFromZero)))
+            : m.IsMoney
+                ? FmtMoney(v)
+                : FmtDouble(v is null ? null : (double)v.Value);
+
+    /// <summary>Показатели не ниже нуля: разность «было минус изъято» легко уходит в минус (как в Rebuild).</summary>
+    private static Amounts FloorZero(Amounts a)
+    {
+        foreach (var m in Measures.All)
+        {
+            if (a[m] is decimal v && v < 0m)
+            {
+                a = a.With(m, 0m);
+            }
+        }
+
+        return a;
+    }
 
     public DisassembleOperationViewModel(IReferenceRepository repo, IDialogService dialog, IShellHost shell,
         ObjectHistoryItem source, IReadOnlyList<(ComplectRow Row, IReadOnlyList<int> Path)> parts)
@@ -100,12 +165,12 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
     }
 
 
-    public string CommitText => "Разобрать";
+    public string CommitText => CorrectionOperationId.HasValue ? "Исправить" : "Выполнить";
 
     /// <summary>Пользовательские столбцы справочника объектов — для столбцов свойств в таблицах.</summary>
     public IReadOnlyList<string> CatalogPropertyColumns => _catalog.PropertyColumns();
 
-    public string HeaderText => "3. Разобрать объект";
+    public string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : "3. Разобрать объект";
 
     /// <summary>3-е окно «Разобрать/Вынуть» — своя глава (не «Изменить»).</summary>
     public string HelpTopic => "Разобрать/Вынуть";
@@ -117,6 +182,11 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
     public ObservableCollection<SplitPartRowViewModel> BeforeRows { get; } = new();
 
     public ObservableCollection<SplitPartRowViewModel> AfterRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures); строки обеих сторон подключены.</summary>
+    public ShownMeasures Shown => _shown ??= new ShownMeasures().Track(BeforeRows).Track(AfterRows);
+
+    private ShownMeasures? _shown;
 
     /// <summary>
     /// Свойства операции и фаз — общей таблицей под ярлыками.
@@ -252,28 +322,46 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         BeforeRows.Clear();
         AfterRows.Clear();
 
-        // Суммы и массы изымаемых частей — по значениям на момент вхождения в объект.
-        var withdrawnSum = _parts.Sum(p => p.Row.Item.Sum ?? 0m);
-        var withdrawnMass = _parts.Sum(p => p.Row.Item.Mass ?? 0d);
+        // Величины исходного и частей — по всем измерителям (этап 3, 27.09.2026), из базы.
+        var ids = _parts.Select(p => p.Row.Item.ObjectId).Append(_source.ObjectId).Distinct().ToList();
+        try
+        {
+            _infos = _repo.GetObjectsInfo(ids).ToDictionary(i => i.Id);
+        }
+        catch (Exception ex)
+        {
+            // Не прочитали — окно покажет прежнюю тройку из дерева.
+            AL.Services.DebugLog.Write($"величины частей разборки не прочитаны: {ex.Message}");
+            _infos = new Dictionary<int, MergeObjectInfo>();
+        }
+
+        _sourceAmounts = AmountsOf(_source);
+        _partAmounts.Clear();
+        _partAmounts.AddRange(_parts.Select(p => AmountsOf(p.Row.Item)));
+        Shown.Update(_partAmounts.Prepend(_sourceAmounts));   // О, Д, П – по правилу показа (MeasureDisplay)
+
+        // Суммы, массы и прочие показатели изымаемых частей — по значениям на момент вхождения в объект.
+        var withdrawn = _partAmounts.Aggregate(Amounts.Empty, (acc, a) => acc.Plus(a));
 
         // «Было»: исходный объект целиком, только просмотр.
-        var before = new SplitPartRowViewModel(_source.Name, editable: false,
-            hasQty: true, hasMass: true, hasSum: true, withFlags: true,
+        var before = new SplitPartRowViewModel(_source.Name, editable: false, Measures.All, withFlags: true,
             // «Рв» — СТРОКОЙ ФОРМЫ. На этой стороне показывается только форма (объект один),
             // и без этого рабочее время не показалось бы нигде: столбец таблицы сюда не попадает.
             withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
         before.SetFlags(_source.Composite, _source.Complex);
+        before.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _source.ObjectId).Value;
         // «Пл» — разряд объекта: тот же расчёт, что во всех списках Системы.
         before.PlannedStatus = ComplectRow.PlannedCode(_source.Planned, _source.Obligation, _source.EditDate);
         // «Рз» — резервирование (решение пользователя, 12.09.2026).
         before.Reserved = _source.Reserved;
         // Рабочее время исходного объекта — для столбца «Рв» (только просмотр).
-        before.WorkField.Value = AL.Data.WorkTimeRule.EditText(_source.WorkTime);
-        before.QtyField.Value = FmtInt(_source.Quantity);
-        before.MassField.Value = FmtDouble(_source.Mass);
-        before.SumField.Value = FmtMoney(_source.Sum);
+        before.ShowLabor(_repo.GetLabors(new[] { _source.ObjectId }).GetValueOrDefault(_source.ObjectId));   // Пв и Ов (16.10.2026)
+        foreach (var m in Measures.All)
+        {
+            before.FieldOf(m).Value = Fmt(m, _sourceAmounts[m]);
+        }
         // Свойства разбираемого объекта из справочника — только просмотр (общий приём).
-        before.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name));
+        before.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name, _source.ObjectId));
         BeforeRows.Add(before);
 
         // «Стало», строка 0 — исходный, уменьшенный на изъятое. Показывается НЕ ВСЕГДА:
@@ -287,8 +375,9 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             // может не совпадать с суммой масс изымаемых частей (как в «Разложить»), и разность
             // уходила в минус. Ниже нуля не опускаем — тогда FmtDouble(0) даёт пусто, и лишнего
             // (второго отрицательного) числового поля не показывается.
-            var srcMass = Math.Max(0d, (_source.Mass ?? 0d) - withdrawnMass);
-            var srcSum = Math.Max(0m, (_source.Sum ?? 0m) - withdrawnSum);
+            // Остаток — исходное минус изъятое по всем измерителям (кроме количества), не ниже нуля.
+            var srcRest = FloorZero(_sourceAmounts.Minus(withdrawn.With(Measures.Qty, null)))
+                .With(Measures.Qty, _sourceAmounts[Measures.Qty]);
             // Если после изъятия остаётся ровно одна исходная часть, остаток — это она сама:
             // по умолчанию предлагаем её имя и признаки (пример: Третий = Первый + Второй;
             // изъяли Первый — остаётся Второй, а не Третий). Имя остаётся редактируемым.
@@ -303,19 +392,17 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             _remainderProposal = remainder?.Name ?? _source.Name;
             AfterRows.Add(MakeAfter(
                 _remainderProposal,
-                remainder?.Quantity ?? _source.Quantity,
-                remainder is null ? srcMass : remainder.Mass ?? 0d,
-                remainder is null ? srcSum : remainder.Sum ?? 0m,
+                remainder is null ? srcRest : AmountsOf(remainder),
                 remainder?.Composite ?? _source.Composite,
                 remainder?.Complex ?? _source.Complex));
         }
 
         // Дальше — по одной строке на изымаемую часть.
-        foreach (var part in _parts)
+        for (var pi = 0; pi < _parts.Count; pi++)
         {
+            var part = _parts[pi];
             var item = part.Row.Item;
-            var row = MakeAfter(item.Name, item.Quantity, item.Mass ?? 0d, item.Sum ?? 0m,
-                item.Composite, item.Complex);
+            var row = MakeAfter(item.Name, _partAmounts[pi], item.Composite, item.Complex);
 
             // КОЛИЧЕСТВО МНОЖЕСТВЕННОЙ ЧАСТИ ПРАВИТСЯ (решение пользователя, 20.09.2026, тест 70):
             // из кучи внутри объекта можно вынуть несколько штук, остальные останутся в нём.
@@ -337,6 +424,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             AfterRows.Add(row);
         }
 
+        _rowsIsFormMode = AfterRows.Count == 1 || UserSettings.Current.GetFormMode(ViewModeKey, fallback: false);
         BuildCharacteristics();
         MoveCurrent(0);
         return true;
@@ -514,12 +602,10 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         return true;
     }
 
-    /// <summary>Строка «Стало»: правятся только название и сумма.</summary>
-    private SplitPartRowViewModel MakeAfter(string name, int? qty, double mass, decimal sum,
-        bool composite, bool complex)
+    /// <summary>Строка «Стало»: правятся только название и сумма. Величины — по всем измерителям.</summary>
+    private SplitPartRowViewModel MakeAfter(string name, Amounts a, bool composite, bool complex)
     {
-        var row = new SplitPartRowViewModel(name, editable: true,
-            hasQty: true, hasMass: true, hasSum: true, withFlags: true,
+        var row = new SplitPartRowViewModel(name, editable: true, Measures.All, withFlags: true,
             nameSuggestions: _repo.GetObjectCatalogNames(),
             // «Рв» СТРОКОЙ ФОРМЫ ЗДЕСЬ НЕ ЗАВОДИМ. Труд изымаемой части никто не считает: ни
             // окно, ни строка — величина осталась бы пустой навсегда, а пустое число читается
@@ -536,7 +622,11 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         var traits = new ObjectTraitFields();
         traits.SetEtalon(new ObjectTraitValues(
             // Порядок — как у «Изменить»: у составного рядом с количеством лежит масса частей.
-            mass > 1e-9 ? 2 : (qty ?? 0) > 0 ? 1 : sum > 0m ? 3 : ObjectTraits.Unknown,
+            // Сохраняющий показатель (масса, объём, длина, площадь) — его формат; иначе штучный,
+            // иначе денежный.
+            Measures.Conserved.FirstOrDefault(m => a.Value(m) > 0.000000001m) is { } conserved
+                ? conserved.Format
+                : (a.Qty ?? 0) > 0 ? 1 : a.Value(Measures.Sum) > 0m ? 3 : ObjectTraits.Unknown,
             composite ? 2 : 1,
             complex ? 2 : 1));
         traits.Editable = false;
@@ -548,15 +638,16 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         row.Reserved = _source.Reserved;
 
         row.NameField.IsReadOnly = false;
-        row.QtyField.IsReadOnly = true;
-        row.MassField.IsReadOnly = true;
-        // Номинал — только для чтения: неденежный объект (а разбираются только неденежные)
-        // нельзя превратить в денежный, задав ему номинал вручную.
-        row.SumField.IsReadOnly = true;
+        // Числа — только для чтения (количество множественной части открывает Load). Номинал тоже:
+        // неденежный объект (а разбираются только неденежные) нельзя превратить в денежный,
+        // задав ему номинал вручную.
+        foreach (var m in Measures.All)
+        {
+            row.FieldOf(m).IsReadOnly = true;
+            row.FieldOf(m).Value = Fmt(m, a[m]);
+        }
 
-        row.QtyField.Value = FmtInt(qty);
-        row.MassField.Value = FmtDouble(mass);
-        row.SumField.Value = FmtMoney(sum);
+        _inputFeedback.Reset(row.SumField);
         row.LastSum = row.SumField.Value;
         row.SumField.PropertyChanged += (_, e) => OnSumChanged(row, e);
 
@@ -584,7 +675,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now , IsReadOnly = true }));
         Fields.Add(new FieldEntry
         {
-            Name = FOpTime, IsDate = true,
+            Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _source.Planned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _source.EditDate, DateFormat, _source.Planned)
         });
         Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(5, FComment) });
@@ -618,7 +709,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields);
+        Labour.AddTo(Fields, 5);
     }
 
     // ==================== Правка суммы ====================
@@ -638,6 +729,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         var text = row.SumField.Value?.Trim() ?? string.Empty;
         if (text.Length == 0)
         {
+            _inputFeedback.Reset(row.SumField);
             row.LastSum = string.Empty;
             return;
         }
@@ -645,42 +737,30 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         var normalized = text.Replace(',', '.');
         if (!double.TryParse(normalized, NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
         {
-            Revert(row, "Номинал должен быть числом.");
+            ReportInvalidSum(row, NumericField.InvalidFormatMessage);
             return;
         }
 
         if (value < 0)
         {
-            Revert(row, "Номинал не может быть отрицательным.");
+            ReportInvalidSum(row, NumericField.PositiveMessage);
             return;
         }
 
         var dot = normalized.IndexOf('.');
         if (dot >= 0 && normalized.Length - dot - 1 > 2)
         {
-            Revert(row, "Номинал – денежное поле: не более двух знаков после запятой.");
+            ReportInvalidSum(row, NumericField.TwoDecimalsMessage);
             return;
         }
 
+        _inputFeedback.Reset(row.SumField);
         row.LastSum = row.SumField.Value ?? string.Empty;
     }
 
-    private void Revert(SplitPartRowViewModel row, string message)
+    private void ReportInvalidSum(SplitPartRowViewModel row, string message)
     {
-        _adjusting = true;
-        try
-        {
-            row.SumField.Value = row.LastSum;
-        }
-        finally
-        {
-            _adjusting = false;
-        }
-
-        _dialog.ShowMessage(message);
-
-        // Общее правило: после сообщения курсор — на неладное значение (см. FieldFocus).
-        FieldFocus.Request(row.SumField);
+        _inputFeedback.RejectLater(_dialog, row.SumField, message);
     }
 
     // ==================== ОШИБКА → КУРСОР НА ОШИБОЧНОЕ ЗНАЧЕНИЕ ====================
@@ -692,7 +772,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
     // Сообщения без пометки называют поле сами.
 
     /// <summary>Сообщение и просьба поставить курсор в поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     private FieldEntry? FieldNamed(string name) => Fields
@@ -714,6 +794,9 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
 
     public bool TryCommit()
     {
+        if (!_inputFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, Fields, BeforeRows.SelectMany(row => row.FormFields), AfterRows.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем (см. InvalidMarks).
         InvalidMarks.Clear(Fields);
         InvalidMarks.ClearRows(BeforeRows);
@@ -742,9 +825,16 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         {
             // Ярлык переключать не нужно: нижняя таблица стои́т ПОД ярлыками и видна
             // всегда — помеченную ячейку пользователь увидит сразу.
-            _dialog.ShowMessage(workError ?? "Ошибочное значение рабочего времени.");
-            return false;
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
         }
+
+        if (!Labour.ToolChanged && CorrectionOperationId is int original && _originalInputs?.IsTextOnly(opTime, addedWork, CorrectionInputs()) == true)
+        {
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original, Get(FComment), Fields, Collect,
+                CorrectionInitiator);
+        }
+
+        if (!OperationTimeRule.ValidateRegistration(_repo, new[] { _source.ObjectId }, regDate, _dialog, FieldNamed(FRegTime))) return false;
 
         if (regDate > now)
         {
@@ -791,8 +881,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             // денежная часть, если она встретится, имя валюты носить вправе.
             var curErr = ObjectNumericRule.ValidateCurrencyName(
                 currencyNames, row.NameField.Value,
-                isMoney: ObjectNumericRule.IsMoneyRow(
-                    row.QtyField.Value, row.MassField.Value, row.SumField.Value));
+                isMoney: ObjectNumericRule.IsMoneyRow(Measures.All.Select(m => row.FieldOf(m).Value).ToList()));
             if (curErr is not null)
             {
                 row.NameField.Invalid = true;
@@ -826,8 +915,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
                     || q < 1 || q > full)
                 {
                     ShowAfter(row);
-                    return Fail(AL.Services.Lang.F(
-                        "Количество изымаемой части – целое число от 1 до {0}.", full), row.QtyField);
+                    return Fail(NumericField.AvailableIntegerMessage, row.QtyField);
                 }
 
                 taken = q;
@@ -866,12 +954,18 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
 
             _repo.DisassembleObject(_source.ObjectId, inputs, topName, topSum,
                 regDate, opTime, commentOrNull,
-                expensePhaseValues, incomePhaseValues, operationValues, addedWork);
+                expensePhaseValues, incomePhaseValues, operationValues, addedWork,
+                CorrectionOperationId, CorrectionInitiator);
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось разобрать объект.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось разобрать объект. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
 
         return true;
@@ -954,8 +1048,9 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         try
         {
             var partStart = _hasRemainder ? 1 : 0;
-            var takenMass = 0d;
-            var takenSum = 0m;
+            // Изъятое — по всем измерителям (этап 3, 27.09.2026): доля каждого показателя, с
+            // округлением до его точности (Scale), как считает и сама операция.
+            var takenAll = Amounts.Empty;
 
             for (var i = partStart; i < AfterRows.Count; i++)
             {
@@ -963,21 +1058,27 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
                 var item = _parts[i - partStart].Row.Item;
                 var full = item.Quantity ?? 0;
                 var taken = TakenQty(row, item);
-                var share = full > 0 ? (double)taken / full : 1d;
+                var share = full > 0 ? (decimal)taken / full : 1m;
 
-                var mass = Math.Round((item.Mass ?? 0d) * share, 4, MidpointRounding.AwayFromZero);
-                var sum = Math.Round((item.Sum ?? 0m) * (decimal)share, 2, MidpointRounding.AwayFromZero);
-                row.MassField.Value = FmtDouble(mass);
-                row.SumField.Value = FmtMoney(sum);
-                row.LastSum = row.SumField.Value;
-                takenMass += mass;
-                takenSum += sum;
+                var a = _partAmounts[i - partStart].Scale(share);
+                foreach (var m in Measures.All.Where(m => !m.IsPiece))
+                {
+                    row.FieldOf(m).Value = Fmt(m, a[m]);
+                }
+
+                _inputFeedback.Reset(row.SumField);
+            row.LastSum = row.SumField.Value;
+                takenAll = takenAll.Plus(a.With(Measures.Qty, null));
             }
 
             if (_hasRemainder)
             {
-                AfterRows[0].MassField.Value = FmtDouble(Math.Max(0d, (_source.Mass ?? 0d) - takenMass));
-                AfterRows[0].SumField.Value = FmtMoney(Math.Max(0m, (_source.Sum ?? 0m) - takenSum));
+                var rest = FloorZero(_sourceAmounts.Minus(takenAll));
+                foreach (var m in Measures.All.Where(m => !m.IsPiece))
+                {
+                    AfterRows[0].FieldOf(m).Value = Fmt(m, rest[m]);
+                }
+
                 AfterRows[0].LastSum = AfterRows[0].SumField.Value;
 
                 // ОСТАТОК МЕНЯЕТ ЛИЦО, КОГДА БЕРУТ НЕ ВСЮ ЧАСТЬ. «Механизм = 5 болтов + 2 гайки»:

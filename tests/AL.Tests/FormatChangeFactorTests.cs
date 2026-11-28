@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -25,9 +22,11 @@ public sealed class FormatChangeWeightToPieceTests : FormatChangeFactorTests
 
 /// <summary>
 /// КОЭФФИЦИЕНТЫ ПЕРЕВОДА ПРИ СМЕНЕ ФОРМАТА В «ИЗМЕНИТЬ».
-/// а) масса при изменении сохраняется: известны и штуки, и масса одного и того же — вес штуки
-///    («К→М» штучного названия) = масса / штуки, штук на единицу массы («М→К» весового) = штуки / масса;
-/// б) запись обоим названиям — в «Справочник объектов» и в «Архив цен»;
+/// (13.10.2026: коэффициенты с количеством – у пар «исходное → итог»: вместо «К↔М» обоих названий – ОДНА пара «прежнее
+/// название → новое», значение – новая величина ÷ взятая прежняя.)
+/// а) масса при изменении сохраняется: известны и штуки, и масса одного и того же — пара «Морковь → Морковь весовая»
+///    К↔М = масса / штуки, пара «Сахар → Сахар кусковой» К↔М = штуки / масса;
+/// б) запись пары — в «Коэффициенты пар» и в «Архив коэффициентов пар» (прежде – обоим названиям в справочник и «Архив цен»);
 /// в) ВОПРОСА БОЛЬШЕ НЕТ (решение пользователя, 19.09.2026): коэффициенты пишутся, если включён
 ///    параметр системы «Высчитывать коэффициенты перевода автоматически»; выключен — операция без записи.
 /// Коэффициенты уже такие же либо результат плановый — ничего не пишется.
@@ -104,10 +103,6 @@ public abstract class FormatChangeFactorTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -124,10 +119,6 @@ public abstract class FormatChangeFactorTests : IDisposable
 
     /// <summary>Новое название — другой формат требует другого названия.</summary>
     private string TargetName => _pieceToWeight ? "Морковь весовая" : "Сахар кусковой";
-
-    private string PieceName => _pieceToWeight ? SourceName : TargetName;
-
-    private string WeightName => _pieceToWeight ? TargetName : SourceName;
 
     private int CatalogRef(string name)
         => _db.Repo.FindId("Справочник объектов", "Название", name) is { } id
@@ -189,19 +180,25 @@ public abstract class FormatChangeFactorTests : IDisposable
     }
 
 
-    /// <summary>Строки «Архива цен» названия: (К→М, М→К).</summary>
-    private List<(double? ToMass, double? ToQty)> Archive(string name)
+    /// <summary>Пара «прежнее → новое» К↔М (13.10.2026: коэффициенты с количеством – у пар).</summary>
+    private double? PairValue() => _db.Repo.PairFactor(SourceName, TargetName, Factors.QtyMass);
+
+    /// <summary>Строки «Архива коэффициентов пар» пары «прежнее → новое»: значение и блок.</summary>
+    private List<(double? Value, int? Block)> Archive()
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(
-            $"SELECT [{PriceCatalog.ToMass}], [{PriceCatalog.ToQty}] FROM [{PriceCatalog.Archive}] WHERE [{PriceCatalog.Owner}] = ?", conn);
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = name;
+            $"SELECT [{PairFactors.Value}], [{PairFactors.Block}] FROM [{PairFactors.Archive}] WHERE [{PairFactors.Kind}] = ? "
+            + $"AND [{PairFactors.Source}] = ? AND [{PairFactors.Result}] = ? ORDER BY [ID]", conn);
+        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = Factors.QtyMass.Column;
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = CatalogRef(SourceName);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = CatalogRef(TargetName);
         using var r = cmd.ExecuteReader();
-        var rows = new List<(double?, double?)>();
+        var rows = new List<(double?, int?)>();
         while (r.Read())
         {
-            rows.Add((r[0] is null or DBNull ? null : Convert.ToDouble(r[0]), r[1] is null or DBNull ? null : Convert.ToDouble(r[1])));
+            rows.Add((r[0] is null or DBNull ? null : Convert.ToDouble(r[0]), r[1] is null or DBNull ? null : Convert.ToInt32(r[1])));
         }
 
         return rows;
@@ -209,22 +206,22 @@ public abstract class FormatChangeFactorTests : IDisposable
 
     private static bool Near(double? a, double b) => a is double x && Math.Abs(x - b) <= 1e-9 * Math.Max(1d, Math.Abs(b));
 
+    /// <summary>Значение пары: новая величина ÷ взятая прежняя (штучный → весовой – масса штуки, весовой → штучный – штук на массу).</summary>
+    private double Expected(int count, double mass) => _pieceToWeight ? mass / count : count / mass;
+
     private void AssertWritten(int count, double mass)
     {
-        var toMass = mass / count;
-        var toQty = count / mass;
-        _out.WriteLine($"ожидается: К→М «{PieceName}» = {toMass}, М→К «{WeightName}» = {toQty}");
+        var expected = Expected(count, mass);
+        _out.WriteLine($"ожидается: К↔М «{SourceName}» → «{TargetName}» = {expected}");
 
-        Assert.True(Near(_db.Repo.FactorsOfName(PieceName)?.ToMass, toMass), "К→М в справочнике");
-        Assert.True(Near(_db.Repo.FactorsOfName(WeightName)?.ToQty, toQty), "М→К в справочнике");
-        Assert.Contains(Archive(PieceName), a => Near(a.ToMass, toMass));
-        Assert.Contains(Archive(WeightName), a => Near(a.ToQty, toQty));
+        Assert.True(Near(PairValue(), expected), "К↔М пары");
+        Assert.Contains(Archive(), a => Near(a.Value, expected));
     }
 
     // ================= Параметр включён — запись обоим без вопроса =================
 
     [Fact]
-    public void Запись_обоих_коэффициентов_без_вопроса()
+    public void Запись_коэффициента_пары_без_вопроса()
     {
         var source = AddSource();
         var w = Open(source);
@@ -235,18 +232,11 @@ public abstract class FormatChangeFactorTests : IDisposable
         Assert.DoesNotContain(source, _db.LiveObjectIds());                   // операция выполнена
         AssertWritten(count, mass);
 
-        // Строки архива с новыми коэффициентами ссылаются на блок операции (решение пользователя, 13.09.2026).
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        // Строка журнала с новой парой ссылается на блок операции (решение пользователя, 13.09.2026).
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var block = new OleDbCommand("SELECT MAX([ID]) FROM [Операционные блоки]", conn);
-        var lastBlock = Convert.ToInt32(block.ExecuteScalar());
-        foreach (var name in new[] { PieceName, WeightName })
-        {
-            using var last = new OleDbCommand(
-                "SELECT TOP 1 [Блок] FROM [Архив цен] WHERE [Название] = ? ORDER BY [ID] DESC", conn);
-            last.Parameters.AddWithValue("?", name);
-            Assert.Equal(lastBlock, Convert.ToInt32(last.ExecuteScalar()));
-        }
+        Assert.Equal(Convert.ToInt32(block.ExecuteScalar()), Archive()[^1].Block);
     }
 
     [Fact]
@@ -276,8 +266,7 @@ public abstract class FormatChangeFactorTests : IDisposable
             Assert.True(Commit(w));
             Assert.Empty(_dialog.Questions);
             Assert.DoesNotContain(source, _db.LiveObjectIds());               // операция выполнена
-            Assert.Null(_db.Repo.FactorsOfName(PieceName)?.ToMass);
-            Assert.Null(_db.Repo.FactorsOfName(WeightName)?.ToQty);
+            Assert.Null(PairValue());
         }
         finally
         {
@@ -294,10 +283,9 @@ public abstract class FormatChangeFactorTests : IDisposable
         var result = _pieceToWeight ? 1.5d : 10d;
         var (count, mass) = _pieceToWeight ? (10, result) : ((int)result, 2.5d);
 
-        // Оба коэффициента уже такие, какие выйдут из операции.
+        // Пара уже такая, какая выйдет из операции (13.10.2026: прежде – «К↔М» обоих названий).
         CatalogRef(TargetName);
-        Assert.True(_db.Repo.SetNameFactor(PieceName, true, mass / count));
-        Assert.True(_db.Repo.SetNameFactor(WeightName, false, count / mass));
+        Assert.Null(_db.Repo.SavePairFactor(null, Factors.QtyMass, SourceName, TargetName, Expected(count, mass)));
 
         var w = Open(source);
         Fill(w, result);
@@ -316,7 +304,6 @@ public abstract class FormatChangeFactorTests : IDisposable
 
         Assert.True(Commit(w));
         Assert.Empty(_dialog.Questions);
-        Assert.Null(_db.Repo.FactorsOfName(PieceName)?.ToMass);
-        Assert.Null(_db.Repo.FactorsOfName(WeightName)?.ToQty);
+        Assert.Null(PairValue());
     }
 }

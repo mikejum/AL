@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -28,6 +25,7 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed partial class DecomposeOperationViewModel : ObservableObject, IWorkTimeAware
 {
+    private readonly OperationInputFeedback _inputFeedback = new();
     public const string DateFormat = "dd-MM-yyyy HH:mm";
     public const string FRegTime = "Момент регистрации";
     public const string FOpTime = "Момент операции";
@@ -56,7 +54,6 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         _repo.GetObjectsInfo(new[] { _sourceId }).FirstOrDefault()?.Reserved ?? false;
 
     private bool? _sourceReserved;
-    private readonly IReadOnlyList<DecomposePartInput> _substances;
 
     /// <summary>
     /// ВЕЩЕСТВА ВЗЯТЫХ ШТУК (просьба 10.09.2026). У кучи вопрос «сколько какого вещества» имеет
@@ -91,6 +88,15 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
     private SplitSource _source = null!;
 
     /// <summary>
+    /// ИЗМЕРИТЕЛЬ ВЕЩЕСТВ — ИЗМЕРИТЕЛЬ ИСХОДНОГО ОБЪЕКТА (решение пользователя, 26.09.2026; этап 3
+    /// «новых измерителей», 27.09.2026): первый заполненный сохраняющий показатель исходного —
+    /// масса, объём, длина либо площадь. Нет ни одного (штучный источник) — масса, как прежде:
+    /// всё, что вышло из расплава, учитывается массой. В этом измерителе правятся извлечённые
+    /// вещества и остаток, в нём же проверяется, что извлечённое не больше взятого.
+    /// </summary>
+    private Measure _measure = Measures.Mass;
+
+    /// <summary>
     /// <paramref name="substances"/> — ВЕСЬ вещественный состав объекта с пометкой, что
     /// выбрано ко извлечению (приходит из окна выбора). Раскладывается объект на весь
     /// состав, иначе у собранного обратно объекта не была бы известна вещественность.
@@ -102,7 +108,6 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         _dialog = dialog;
         _shell = shell;
         _sourceId = sourceId;
-        _substances = substances;
         _parts.AddRange(substances);
         _catalog = new ObjectCatalogFields(repo, dialog);
 
@@ -143,7 +148,9 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
     }
 
 
-    public string HeaderText => "3. " + "Разложить объект";
+    public string HeaderText => CorrectionOperationId.HasValue ? "2. Исправить" : "3. Разложить объект";
+
+    public string CommitText => CorrectionOperationId.HasValue ? "Исправить" : "Выполнить";
 
     /// <summary>Пользовательские столбцы справочника объектов — для столбцов свойств.</summary>
     public IReadOnlyList<string> CatalogPropertyColumns => _catalog.PropertyColumns();
@@ -156,6 +163,9 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
     /// берут. Остаток в окне не показывается: он не тронут, как и при удалении части.
     /// </summary>
     public ObservableCollection<MergePartRowViewModel> BeforeRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures).</summary>
+    public ShownMeasures Shown { get; } = new();
 
     /// <summary>
     /// Ярлык «Стало»: восстановленный объект (взятое минус извлечённое) и извлечённые
@@ -372,7 +382,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось считать информацию об объекте.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось считать информацию об объекте. {ex.Message}");
             return false;
         }
 
@@ -382,7 +392,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             return false;
         }
 
-        if (!src.Available)
+        if (!src.Available && CorrectionOperationId is null)
         {
             _dialog.ShowMessage("Объект выбыл: операция с ним невозможна.");
             return false;
@@ -390,6 +400,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
 
         _source = src;
         _sourcePlanned = src.Planned;
+        _measure = Measures.Conserved.FirstOrDefault(m => src.Amounts.Value(m) != 0m) ?? Measures.Mass;
 
         // Проверок «нашлась ли плавка», «сколько у неё исходных объектов» и «нет ли среди
         // них составных» здесь БОЛЬШЕ НЕТ. Они остались от прежней операции, которая
@@ -400,8 +411,11 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         BuildBeforeFields();
         BuildCharacteristics();
         BuildParts();
+        _partsIsFormMode = Parts.Count == 1 || UserSettings.Current.GetFormMode(ViewModeKey, fallback: false);
         MovePart(0);
         MoveBefore(0);
+        // ВВОД НАЧИНАЕТСЯ С «БЫЛО», ЕСЛИ ТАМ ЕСТЬ ЧТО ПРАВИТЬ (запрос пользователя, 08.10.2026), иначе – «Станет».
+        ActiveTab = BeforeRows.Any(r => r.HasEditableNumber) ? 0 : 1;
         return true;
     }
 
@@ -412,15 +426,22 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
     /// </summary>
     private void BuildBeforeFields()
     {
+        Shown.Update(new[] { _source.Amounts });   // О, Д, П – по правилу показа (MeasureDisplay)
         BeforeRows.Clear();
 
+        // Величины исходного — по всем измерителям (этап 3, 27.09.2026): взятая часть задаётся и
+        // объёмом, длиной, площадью.
         var row = new MergePartRowViewModel(_sourceId, _source.Name,
-            _source.Quantity, _source.Mass, _source.Sum, Recalc,
+            _source.Amounts, Recalc,
+            onInvalid: (field, _, message) => _inputFeedback.RejectLater(_dialog, field, message),
             // Рабочее время раскладываемого объекта — для столбца «Рв» (только просмотр).
             // Только при включённом показе (см. прочие окна): иначе в форме стояла бы пустая
             // строка «Рабочее время».
             workTime: _source.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
         row.SetFlags(_source.Composite, _source.Complex);
+        row.ValidNumber = _inputFeedback.Reset;
+        row.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _sourceId).Value;
+        row.SourceLabor = _repo.GetLabors(new[] { _sourceId }).GetValueOrDefault(_sourceId);   // Пв и Ов вместо Труда (16.10.2026)
         row.ForbidCutIfComposite();   // составной при изъятии части не режется
         // «Пл» — разряд объекта: тот же расчёт, что во всех списках (у планового объекта
         // «Дата создания» — это СРОК, и прошедший срок означает просрочку).
@@ -429,8 +450,8 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         // «Рз» — резервирование (решение пользователя, 12.09.2026).
         row.Reserved = SourceReserved;
         // Свойства раскладываемого объекта из справочника — только просмотр (общий приём).
-        row.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name));
-        BeforeRows.Add(row);
+        row.SetCatalogProps(_catalog.BuildReadOnlyFields(_source.Name, _source.ObjectId));
+        BeforeRows.Add(Shown.Attach(row));
     }
 
     private void BuildCharacteristics()
@@ -443,7 +464,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now , IsReadOnly = true }));
         Fields.Add(new FieldEntry
         {
-            Name = FOpTime, IsDate = true,
+            Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _sourcePlanned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _latestArrival, DateFormat, _sourcePlanned)
         });
         Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(8, FComment) });
@@ -465,7 +486,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields);
+        Labour.AddTo(Fields, 8);
     }
 
     /// <summary>
@@ -500,8 +521,9 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // У СОСТАВНОГО ИСТОЧНИКА прежнего названия остатку не предлагаем: остаток-сплав
             // элементарный, а название закреплено за составным (решение пользователя, 11.09.2026).
             var restName = rest.Count == 1 ? rest[0].Name : (_source.Composite ? string.Empty : _source.Name);
-            _restored = new SplitPartRowViewModel(restName, editable: true,
-                hasQty: false, hasMass: true, hasSum: false, withFlags: true,
+            _restDefaultName = restName;
+            // Правится величина в измерителе исходного (масса у весового, объём у объёмного …).
+            _restored = new SplitPartRowViewModel(restName, editable: true, new[] { _measure }, withFlags: true,
                 nameSuggestions: nameSuggestions,
                 // «Рв» — СПРАВОЧНО и со знаком вопроса (см. ниже, ShowUnknownWork).
                 withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false, currencyNames: CurrencyNames, withPlanned: true);
@@ -516,7 +538,9 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // «Рз» — резервирование (решение пользователя, 12.09.2026).
             _restored.Reserved = SourceReserved;
             WireCatalogProps(_restored);
-            Parts.Add(_restored);
+            WireKnownLocks(_restored);
+            AttachSourceUnits(_restored);
+            Parts.Add(Shown.Attach(_restored));
         }
 
         // ИЗВЛЕЧЁННЫЕ ВЕЩЕСТВА — ВСЕГДА ВЕСОВЫЕ (правило пользователя): разложение есть
@@ -530,8 +554,8 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // превращать в денежные — вручную задать номинал у физического вещества нельзя).
             // Значение по-прежнему заполняется распределением из исходного объекта (у сложного
             // объекта, а он всегда неденежный, номинала нет — то есть 0).
-            var row = new SplitPartRowViewModel(v.Name, editable: true,
-                hasQty: false, hasMass: true, hasSum: false, withFlags: true,
+            // Правится величина в измерителе исходного (масса у весового, объём у объёмного …).
+            var row = new SplitPartRowViewModel(v.Name, editable: true, new[] { _measure }, withFlags: true,
                 nameSuggestions: nameSuggestions,
                 // «Рв» — СПРАВОЧНО и со знаком вопроса (см. ниже, ShowUnknownWork).
                 withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false,
@@ -542,6 +566,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // «Рз» — резервирование (решение пользователя, 12.09.2026).
             row.Reserved = SourceReserved;
             WireCatalogProps(row);
+            WireKnownLocks(row);
             row.SumField.PropertyChanged += (_, e) =>
             {
                 // Правка суммы меняет только остаток. Пересчитывать здесь доли веществ
@@ -551,7 +576,33 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                     RecalcRest();
                 }
             };
-            Parts.Add(row);
+            if (_measure != Measures.Mass)
+            {
+                // У ОБЪЁМНОГО (протяжённого, плоского) источника остаток считается сам: взятое минус
+                // извлечённое (этап 3, 27.09.2026) — пересчитывается по правке величины вещества.
+                // У весового прежний порядок: остаток предлагается по составу и правкой не трогается.
+                // Номинал веществ у такого источника идёт по их величине (см. RecalcSums) – и он тоже.
+                row.FieldOf(_measure).PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(FieldEntry.Value) && !_recalculating)
+                    {
+                        _recalculating = true;
+                        try
+                        {
+                            RecalcSums();
+                        }
+                        finally
+                        {
+                            _recalculating = false;
+                        }
+
+                        RecalcRest();
+                    }
+                };
+            }
+
+            AttachSourceUnits(row);
+            Parts.Add(Shown.Attach(row));
         }
 
         ShowUnknownWork();
@@ -573,7 +624,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         // (Shift+Ctrl+W), и тогда клетка «Рв» оказалась бы пустой — то есть соврала бы нулём.
         foreach (var part in Parts)
         {
-            part.WorkField.Value = WorkTimeRule.Unknown;
+            part.WorkField.Value = part.ConsumedField.Value = part.SpentField.Value = WorkTimeRule.Unknown;
         }
     }
 
@@ -612,16 +663,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // состав уже посчитан по партиям взятых штук, доля равна единице: иначе взятое
             // уменьшилось бы дважды.
             var share = _partsByLots ? 1d : Fraction(taken);
-            var totalMass = _parts.Sum(v => v.Mass ?? 0d);
             var offset = Parts.Count - chosen.Count;
-
-            // ВЫБРАНЫ ВСЕ ВЕЩЕСТВА — остатка не будет, и поглотить невязку округления нечем.
-            // (Список веществ — тот же, что и в окне выбора; меняются только их массы.)
-            // Тогда последнему выбранному достаётся ОСТАТОК суммы, как это давно сделано для
-            // невыбранных: иначе сумма 100,00 на три равных вещества давала 33,33 × 3 = 99,99,
-            // и копейка исчезала из учёта вовсе.
-            var noRest = _parts.All(v => v.Chosen);
-            var givenSum = 0m;
 
             for (var i = 0; i < chosen.Count && i + offset < Parts.Count; i++)
             {
@@ -638,25 +680,20 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 // только если в нём стоит то, что мы сами и предложили в прошлый раз: иначе
                 // взвешенная пользователем масса молча возвращалась бы к расчётной, а теперь
                 // именно она и уходит в базу.
-                var suggested = FmtDouble((chosen[i].Mass ?? 0d) * share);
-                if (string.IsNullOrWhiteSpace(row.MassField.Value)
-                    || string.Equals(row.MassField.Value, row.LastMass, StringComparison.Ordinal))
+                // ВЕЩЕСТВО — В ИЗМЕРИТЕЛЕ ИСХОДНОГО (решение пользователя, 26.09.2026): у весового —
+                // масса долей по составу; у объёмного (протяжённого, плоского) состав долей обычно
+                // не знает (он считан по массам) — поле пусто, величину задаёт пользователь.
+                var field = row.FieldOf(_measure);
+                var suggested = FmtDouble(WeightOf(chosen[i]) * share);
+                if (string.IsNullOrWhiteSpace(field.Value)
+                    || string.Equals(field.Value, row.LastOf(_measure), StringComparison.Ordinal))
                 {
-                    row.MassField.Value = suggested;
-                    row.LastMass = suggested;
+                    field.Value = suggested;
+                    row.SetLast(_measure, suggested);
                 }
-
-                // Сумма — подсказка: доля суммы ВЗЯТОЙ ЧАСТИ по массе вещества.
-                var isLast = i == chosen.Count - 1;
-                var sum = noRest && isLast
-                    ? (taken.TakenSum ?? 0m) - givenSum
-                    : totalMass > 1e-9
-                        ? Math.Round((taken.TakenSum ?? 0m) * (decimal)((chosen[i].Mass ?? 0d) / totalMass), 2)
-                        : 0m;
-
-                givenSum += sum;
-                row.SumField.Value = FmtMoney(sum);
             }
+
+            RecalcSums();
         }
         finally
         {
@@ -664,6 +701,199 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         }
 
         RecalcRest();
+        ApplyKnownLocks();
+    }
+
+    // ==================== Величины, известные по составу (решения пользователя, 15.10.2026) ====================
+    //
+    // ПРАВИЛА «РАЗЛОЖИТЬ» ДЛЯ ВЫХОДОВ – ОСТАТКА И ВЫБРАННЫХ ВЕЩЕСТВ (весовой источник; у объёмного, протяжённого, плоского состав долей
+    // обычно не знает – величину вписывает пользователь):
+    //   а) выход под ПРЕЖНИМ названием – тот же объект: величина известна по составу, «Число» заперто;
+    //   б) выход ПЕРЕИМЕНОВАН (возможно – было расплавление): сохраняется общая величина переименованных; их «Числа» правятся, кроме
+    //      последнего – оно заперто и равно остатку суммы (переименован один – заперт и он);
+    //   величина неизвестна (вещество было штучным, у остатка-сплава – и штучные) – «Число» пусто и правится.
+    // «Число» перенимает запирание поля измерителя (SplitPartRowViewModel.Units). Тест 295.
+
+    /// <summary>Название остатка, предложенное окном (правило «а» для остатка).</summary>
+    private string? _restDefaultName;
+
+    /// <summary>Идёт расстановка правил – собственные правки полей их не перезапускают.</summary>
+    private bool _locking;
+
+    /// <summary>Правило перезапускается при смене названия выхода и правке его величины.</summary>
+    private void WireKnownLocks(SplitPartRowViewModel row)
+    {
+        row.NameField.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FieldEntry.Value))
+            {
+                ApplyKnownLocks();
+            }
+        };
+        row.FieldOf(_measure).PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FieldEntry.Value) && !_recalculating)
+            {
+                ApplyKnownLocks();
+            }
+        };
+    }
+
+    /// <summary>Расставить правила «а» и «б» по выходам: остаток – первым, затем выбранные вещества (порядок таблицы).</summary>
+    private void ApplyKnownLocks()
+    {
+        if (_locking || _measure != Measures.Mass || BeforeRows.Count == 0 || _source is null)
+        {
+            return;
+        }
+
+        _locking = true;
+        try
+        {
+            var share = _partsByLots ? 1d : Fraction(BeforeRows[0]);
+            var chosen = _parts.Where(v => v.Chosen).ToList();
+            var rest = _parts.Where(v => !v.Chosen).ToList();
+            var outputs = new List<(SplitPartRowViewModel Row, string Default, double? Known)>();
+            if (_restored is not null)
+            {
+                // Остаток известен, только если известна масса каждого оставшегося вещества.
+                double? known = rest.Count > 0 && rest.All(v => v.Mass is > 0d) ? rest.Sum(v => v.Mass!.Value) * share : null;
+                outputs.Add((_restored, _restDefaultName ?? string.Empty, known));
+            }
+
+            var offset = Parts.Count - chosen.Count;
+            for (var i = 0; i < chosen.Count && i + offset < Parts.Count; i++)
+            {
+                var w = WeightOf(chosen[i]) * share;
+                outputs.Add((Parts[i + offset], chosen[i].Name, w > 1e-12 ? w : null));
+            }
+
+            static bool Same(string? a, string? b)
+                => string.Equals((a ?? string.Empty).Trim(), (b ?? string.Empty).Trim(), StringComparison.CurrentCultureIgnoreCase);
+
+            static void Put(FieldEntry field, string value)
+            {
+                if (!string.Equals(field.Value, value, StringComparison.Ordinal))
+                {
+                    field.Value = value;
+                }
+            }
+
+            static string Fmt(double v) => v <= 0d ? "0" : FmtDouble(v);
+
+            var renamed = new List<(SplitPartRowViewModel Row, double Known)>();
+            foreach (var (row, name, known) in outputs)
+            {
+                var field = row.FieldOf(_measure);
+                if (known is not { } k)
+                {
+                    field.IsReadOnly = false;   // неизвестна – вписывает пользователь
+                    field.LockTip = null;
+                }
+                else if (Same(row.NameField.Value, name))
+                {
+                    Put(field, Fmt(k));         // а) тот же объект – величина по составу
+                    field.IsReadOnly = true;
+                    field.LockTip = AL.Services.Lang.T("Величина вещества известна по составу.");
+                }
+                else
+                {
+                    renamed.Add((row, k));
+                }
+            }
+
+            if (renamed.Count > 0)
+            {
+                // б) сумма переименованных сохраняется: правятся все, кроме последнего – он остаток суммы.
+                var total = renamed.Sum(r => r.Known);
+                var others = 0d;
+                for (var i = 0; i < renamed.Count - 1; i++)
+                {
+                    var field = renamed[i].Row.FieldOf(_measure);
+                    field.IsReadOnly = false;
+                    field.LockTip = null;
+                    others += ParseDouble(field.Value);
+                }
+
+                var last = renamed[^1].Row.FieldOf(_measure);
+                Put(last, Fmt(Math.Round(total - others, 4)));
+                last.IsReadOnly = true;
+                last.LockTip = AL.Services.Lang.T(renamed.Count == 1
+                    ? "Величина вещества известна по составу."
+                    : "Общая величина переименованных веществ сохраняется: последнее число – остаток.");
+            }
+        }
+        finally
+        {
+            _locking = false;
+        }
+    }
+
+    /// <summary>
+    /// «ЕД.» ВЕЩЕСТВА – ЕДИНИЦЫ ИЗМЕРИТЕЛЯ ИСХОДНОГО (ошибка пользователя, 15.10.2026; тест 295): вещество извлекается в измерителе
+    /// исходного (у сплава – масса), а единицы по умолчанию (ShownMeasures) – по формату названия: у штучного «Кабачка» – «штуки», и
+    /// «Число» показывало пустое количество, хотя масса в строке была. Подключаем сами, до ShownMeasures (он подключённое не трогает).
+    /// </summary>
+    private void AttachSourceUnits(SplitPartRowViewModel row)
+    {
+        if (Shown.UnitInput)
+        {
+            row.AttachUnits(new[] { _measure }, "Ед.");
+        }
+    }
+
+    /// <summary>
+    /// Величина вещества состава в измерителе исходного: у весового — масса, у объёмного
+    /// (протяжённого, плоского) — его показатель, если состав его знает (иначе ноль).
+    /// </summary>
+    private double WeightOf(DecomposePartInput v) => WeightIn(_measure, v);
+
+    /// <summary>
+    /// НОМИНАЛ ИЗВЛЕЧЁННЫХ — ДОЛЯ НОМИНАЛА ВЗЯТОЙ ЧАСТИ. У весового источника — по массе вещества в
+    /// составе (прежний расчёт); у объёмного (протяжённого, плоского) — по величине вещества В
+    /// ИЗМЕРИТЕЛЕ ИСХОДНОГО, вписанной в строку, к взятой величине (этап 6 «новых измерителей»,
+    /// 02.10.2026): прежде доля шла по массам состава, и у такого источника номинал веществ выходил
+    /// нулём, а весь уходил в остаток. Поэтому у него пересчёт идёт и при правке величины вещества.
+    /// </summary>
+    private void RecalcSums()
+    {
+        if (BeforeRows.Count == 0)
+        {
+            return;
+        }
+
+        var taken = BeforeRows[0];
+        var takenSum = taken.TakenSum ?? 0m;
+        var chosen = _parts.Where(v => v.Chosen).ToList();
+        var offset = Parts.Count - chosen.Count;
+        var totalMass = _parts.Sum(v => v.Mass ?? 0d);
+        var takenValue = (double)(taken.TakenOf(_measure) ?? 0m);
+
+        // ВЫБРАНЫ ВСЕ ВЕЩЕСТВА — остатка не будет, и поглотить невязку округления нечем.
+        // (Список веществ — тот же, что и в окне выбора; меняются только их массы.)
+        // Тогда последнему выбранному достаётся ОСТАТОК суммы, как это давно сделано для
+        // невыбранных: иначе сумма 100,00 на три равных вещества давала 33,33 × 3 = 99,99,
+        // и копейка исчезала из учёта вовсе.
+        var noRest = _parts.All(v => v.Chosen);
+        var givenSum = 0m;
+
+        for (var i = 0; i < chosen.Count && i + offset < Parts.Count; i++)
+        {
+            var row = Parts[i + offset];
+            var isLast = i == chosen.Count - 1;
+            var sum = noRest && isLast
+                ? takenSum - givenSum
+                : _measure != Measures.Mass
+                    ? takenValue > 1e-9
+                        ? Math.Round(takenSum * (decimal)(ParseDouble(row.FieldOf(_measure).Value) / takenValue), 2)
+                        : 0m
+                    : totalMass > 1e-9
+                        ? Math.Round(takenSum * (decimal)((chosen[i].Mass ?? 0d) / totalMass), 2)
+                        : 0m;
+
+            givenSum += sum;
+            row.SumField.Value = FmtMoney(sum);
+        }
     }
 
     /// <summary>
@@ -733,6 +963,30 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         var share = _partsByLots ? 1d : Fraction(taken);
         _restored.SumField.Value = FmtMoney((taken.TakenSum ?? 0m) - sumTaken);
 
+        // ОСТАТОК В ИЗМЕРИТЕЛЕ ИСХОДНОГО (этап 3, 27.09.2026): у объёмного (протяжённого, плоского)
+        // источника состав долей не знает — остаток предлагается как взятое минус извлечённое,
+        // пока поле не тронуто пользователем. У весового — прежний расчёт по составу (ниже).
+        if (_measure != Measures.Mass)
+        {
+            var valueTaken = 0d;
+            for (var i = 0; i < chosen.Count && i + offset < Parts.Count; i++)
+            {
+                valueTaken += ParseDouble(Parts[i + offset].FieldOf(_measure).Value);
+            }
+
+            var field = _restored.FieldOf(_measure);
+            var suggested = FmtDouble(Math.Max(0d, (double)(taken.TakenOf(_measure) ?? 0m) - valueTaken));
+            _restored.QtyField.Value = string.Empty;
+            if (string.IsNullOrWhiteSpace(field.Value)
+                || string.Equals(field.Value, _restored.LastOf(_measure), StringComparison.Ordinal))
+            {
+                field.Value = suggested;
+                _restored.SetLast(_measure, suggested);
+            }
+
+            return;
+        }
+
         if (rest.Count == 1)
         {
             // Остаток — само единственное невыбранное вещество, но и оно выходит из расплава
@@ -777,9 +1031,11 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             return 1d;
         }
 
-        if (_source!.Mass is double whole && whole > 1e-9 && taken.TakenMass is double part)
+        // По измерителю исходного (масса у весового, объём у объёмного …; этап 3, 27.09.2026).
+        var whole = _source!.Amounts.Value(_measure);
+        if (whole > 0.000000001m && taken.TakenOf(_measure) is decimal part)
         {
-            return part / whole;
+            return (double)(part / whole);
         }
 
         if (_source.Quantity is int wholeQty && wholeQty > 0 && taken.TakenQty is int partQty)
@@ -808,7 +1064,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
     // не трогаем. Ниже — для сообщений нижней таблицы, у которых пометки не было.
 
     /// <summary>Сообщение и просьба поставить курсор в поле. Всегда false — для «return Fail(…)».</summary>
-    private bool Fail(string message, FieldEntry? field) => FieldFocus.Fail(_dialog, message, field);
+    private bool Fail(string message, FieldEntry? field) => OperationInputFeedback.Fail(_dialog, message, field);
 
     /// <summary>Поле нижней таблицы по имени (null — нет такого).</summary>
     private FieldEntry? FieldNamed(string name) => Fields
@@ -816,6 +1072,9 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
 
     public bool TryCommit()
     {
+        if (!_inputFeedback.CanCommit(_dialog)) return false;
+        if (!TextLengthRule.Validate(_dialog, Fields, BeforeRows.SelectMany(row => row.FormFields), Parts.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем — у веществ (ClearInvalid), у
         // исходного и у свойств операции (см. InvalidMarks). Окно зовёт ClearInvalid и само,
         // но проверка не должна зависеть от окна.
@@ -844,9 +1103,16 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         {
             // Ярлык переключать не нужно: нижняя таблица стои́т ПОД ярлыками и видна
             // всегда — помеченную ячейку пользователь увидит сразу.
-            _dialog.ShowMessage(workError ?? "Ошибочное значение рабочего времени.");
-            return false;
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
         }
+
+        if (!Labour.ToolChanged && CorrectionOperationId is int original && _originalInputs?.IsTextOnly(opTime, addedWork, CorrectionInputs()) == true)
+        {
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original, Get(FComment), Fields, Collect,
+                CorrectionInitiator);
+        }
+
+        if (!OperationTimeRule.ValidateRegistration(_repo, new[] { _sourceId }, regDate, _dialog, FieldNamed(FRegTime))) return false;
 
         if (regDate > now)
         {
@@ -872,22 +1138,24 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         // раскладывался целиком. «Станет»: сообщение говорило «укажите массу», а не о формате.
         foreach (var row in BeforeRows)
         {
-            if (ObjectNumericRule.FirstBad(row.QtyField, row.MassField, row.SumField) is { } badBefore)
+            if (ObjectNumericRule.FirstBad(Measures.All.Select(row.FieldOf).ToArray()) is { } badBefore)
             {
                 ActiveTab = 0;
                 badBefore.Invalid = true;
-                return Fail($"Объект «{row.Name}»: " + ObjectNumericRule.FormatMessage(badBefore.Name), badBefore);
+                var message = ObjectNumericRule.FormatMessage(badBefore.Name, badBefore.Value);
+                return Fail(message == NumericField.InvalidFormatMessage
+                    ? message : $"Объект «{row.Name}»: " + message, badBefore);
             }
         }
 
         for (var i = 0; i < Parts.Count; i++)
         {
-            if (ObjectNumericRule.FirstBad(Parts[i].QtyField, Parts[i].MassField, Parts[i].SumField) is { } badAfter)
+            if (ObjectNumericRule.FirstBad(Measures.All.Select(Parts[i].FieldOf).ToArray()) is { } badAfter)
             {
                 MovePart(i);
                 ActiveTab = 1;
                 badAfter.Invalid = true;
-                return Fail(ObjectNumericRule.FormatMessage(badAfter.Name), badAfter);
+                return Fail(ObjectNumericRule.FormatMessage(badAfter.Name, badAfter.Value), badAfter);
             }
         }
 
@@ -900,15 +1168,18 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         try
         {
             // Взятая часть и суммы, заданные пользователем.
+            // Взятое — по всем измерителям (этап 3, 27.09.2026).
             var taken = BeforeRows.Count > 0
-                ? new MergePartInput(_sourceId, BeforeRows[0].IsWhole,
-                    BeforeRows[0].TakenQty, BeforeRows[0].TakenMass, BeforeRows[0].TakenSum)
+                ? MergePartInput.Of(_sourceId, BeforeRows[0].IsWhole, BeforeRows[0].Taken)
                 : null;
 
             // МАССА ВЕЩЕСТВА НЕИЗВЕСТНА — ИЗВЛЕКАТЬ НЕЛЬЗЯ. Прежде неизвестная масса молча
             // становилась нулём, и весовое вещество записывалось ШТУЧНЫМ: отчёт показывал
-            // «Олово — ?», а в базе появлялось «Олово, 1 шт».
-            var unknownMass = _parts.FirstOrDefault(v => v.Chosen && v.Mass is null && v.Quantity <= 0);
+            // «Олово — ?», а в базе появлялось «Олово, 1 шт». Только у весового источника: у
+            // объёмного (протяжённого, плоского) величины веществ задаёт пользователь.
+            var unknownMass = _measure == Measures.Mass
+                ? _parts.FirstOrDefault(v => v.Chosen && v.Mass is null && v.Quantity <= 0)
+                : null;
             if (unknownMass is not null)
             {
                 _dialog.ShowMessage(
@@ -938,7 +1209,13 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             }
 
             var restList = _parts.Where(x => !x.Chosen).ToList();
-            var restMassTotal = restList.Sum(x => x.Mass ?? 0d);
+            // Доли – в измерителе исходного (этап 6 «новых измерителей», 02.10.2026), а если состав
+            // его не знает (объёмный источник, состав по массам) – по массам, как прежде: эти вещества
+            // тут же сплавляются обратно, и важна только их общая сумма – она сходится точно.
+            Func<DecomposePartInput, double> restWeight = restList.Sum(WeightOf) > 1e-9
+                ? WeightOf
+                : x => x.Mass ?? 0d;
+            var restMassTotal = restList.Sum(restWeight);
             var restSumLeft = (BeforeRows[0].TakenSum ?? 0m) - chosenSum;
             var restGiven = 0m;
 
@@ -950,7 +1227,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 {
                     var isLast = ReferenceEquals(v, restList.Count > 0 ? restList[^1] : null);
                     var part = restMassTotal > 1e-9 && !isLast
-                        ? Math.Round(restSumLeft * (decimal)((v.Mass ?? 0d) / restMassTotal), 2)
+                        ? Math.Round(restSumLeft * (decimal)(restWeight(v) / restMassTotal), 2)
                         : restSumLeft - restGiven; // последнему — остаток, чтобы сошлось точно
 
                     restGiven += part;
@@ -971,14 +1248,21 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                     // из строки остатка, количества нет. Когда невыбранных несколько, они
                     // мгновенно поглощаются обратным сплавом и остаются такими, как в составе.
                     var soleRest = restList.Count == 1;
+                    // ОСТАТОК ИЗ ОДНОГО ВЕЩЕСТВА — В ИЗМЕРИТЕЛЕ ИСХОДНОГО (этап 3, 27.09.2026): величина
+                    // из строки остатка по всем измерителям (Values); у весового это та же масса.
+                    var soleOut = soleRest && _restored is not null;
+                    var soleValue = soleOut ? ParseDouble(_restored!.FieldOf(_measure).Value) : (v.Mass ?? 0d) * share;
                     substances.Add(v with
                     {
                         Name = soleName,
-                        Mass = soleRest && _restored is not null
-                            ? ParseDouble(_restored.MassField.Value)
+                        Mass = soleOut
+                            ? (_measure == Measures.Mass ? soleValue : 0d)
                             : (v.Mass ?? 0d) * share,
                         Sum = part,
                         Quantity = soleRest ? 0 : ScaleQty(v.Quantity, share),
+                        Values = soleOut
+                            ? Amounts.Empty.With(_measure, (decimal)soleValue).With(Measures.Sum, part)
+                            : default,
                     });
                     continue;
                 }
@@ -991,12 +1275,18 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 // МАССА — ИЗ СТРОКИ, а не из доли: она редактируема (см. BuildParts), и у
                 // вещества, бывшего в составе штучным, доли попросту нет. Количество не
                 // передаём вовсе: всё, что вышло из расплава, учитывается массой.
+                // ВЕЩЕСТВО — В ИЗМЕРИТЕЛЕ ИСХОДНОГО (решение пользователя, 26.09.2026; этап 3,
+                // 27.09.2026): величина из строки идёт в Values по измерителю исходного; у
+                // весового это та же масса.
+                var rowValue = row is null ? (v.Mass ?? 0d) * share : ParseDouble(row.FieldOf(_measure).Value);
+                var rowSum = row is null ? (decimal?)null : ParseMoney(row.SumField.Value);
                 substances.Add(v with
                 {
                     Name = string.IsNullOrWhiteSpace(row?.NameField.Value) ? v.Name : row!.NameField.Value.Trim(),
-                    Mass = row is null ? (v.Mass ?? 0d) * share : ParseDouble(row.MassField.Value),
-                    Sum = row is null ? null : ParseMoney(row.SumField.Value),
+                    Mass = _measure == Measures.Mass ? rowValue : 0d,
+                    Sum = rowSum,
                     Quantity = 0,
+                    Values = Amounts.Empty.With(_measure, (decimal)rowValue).With(Measures.Sum, rowSum),
                 });
             }
 
@@ -1087,12 +1377,14 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                         continue;
                     }
 
-                    if (ParseDouble(rowM.MassField.Value) <= 0d)
+                    if (ParseDouble(rowM.FieldOf(_measure).Value) <= 0d)
                     {
-                        rowM.MassField.Invalid = true;
-                        _dialog.ShowMessage(
-                            $"Укажите массу извлекаемого вещества «{rowM.NameField.Value}»: "
-                                + "всё, что вышло из расплава, учитывается массой.");
+                        rowM.FieldOf(_measure).Invalid = true;
+                        _dialog.ShowMessage(_measure == Measures.Mass
+                            ? $"Укажите массу извлекаемого вещества «{rowM.NameField.Value}»: "
+                                + "всё, что вышло из расплава, учитывается массой."
+                            : $"Укажите {Accusative(_measure)} извлекаемого вещества «{rowM.NameField.Value}»: "
+                                + "вещества выходят в измерителе исходного объекта.");
                         return false;
                     }
 
@@ -1114,6 +1406,33 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                                 + "прежнее название ему не подходит. Дайте новое.");
                         return false;
                     }
+                }
+
+                // ИЗВЛЕЧЁННОЕ В СУММЕ НЕ БОЛЬШЕ ВЗЯТОГО — по измерителю исходного (этап 3,
+                // 27.09.2026): из десяти метров провода нельзя извлечь двенадцать метров стали.
+                // У взятой части без этого показателя (штучный источник, массы веществ задаёт
+                // пользователь) сравнивать не с чем.
+                var takenValue = (double)(BeforeRows[0].TakenOf(_measure) ?? 0m);
+                var chosenTotal = 0d;
+                FieldEntry? firstChosen = null;
+                var kt = 0;
+                foreach (var v in _parts.Where(x => x.Chosen))
+                {
+                    var rowT = kt + shiftM < Parts.Count ? Parts[kt + shiftM] : null;
+                    kt++;
+                    if (rowT is null)
+                    {
+                        continue;
+                    }
+
+                    chosenTotal += ParseDouble(rowT.FieldOf(_measure).Value);
+                    firstChosen ??= rowT.FieldOf(_measure);
+                }
+
+                if (takenValue > 1e-9 && chosenTotal > takenValue + 1e-6 && firstChosen is not null)
+                {
+                    firstChosen.Invalid = true;
+                    return Fail(NumericField.ExceedsOriginalMessage, firstChosen);
                 }
             }
 
@@ -1154,9 +1473,6 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // имя валюты носить вправе — его и пропускаем. Названия валют берём одним запросом.
             var currencyNames = _repo.GetCurrencyObjectNames();
 
-            static bool IsMoney(int? qty, double? mass, decimal? sum)
-                => (sum ?? 0m) != 0m && (qty ?? 0) == 0 && Math.Abs(mass ?? 0d) < 1e-9;
-
             // Только ВЫБРАННЫЕ вещества: строки в «Стало» заводятся лишь для них (BuildParts),
             // у невыбранных названия правит не пользователь — их отвергать нельзя, иначе
             // «Разложить» намертво заблокировалось бы объектом, в составе которого лежит
@@ -1172,7 +1488,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 kc++;
 
                 var curErr = ObjectNumericRule.ValidateCurrencyName(
-                    currencyNames, v.Name, IsMoney(v.Quantity, v.Mass, v.Sum));
+                    currencyNames, v.Name, ObjectNumericRule.IsMoneyAmounts(v.Amounts));
                 if (curErr is not null)
                 {
                     if (rowC is not null)
@@ -1193,8 +1509,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 // номинала не становится.
                 var restErr = ObjectNumericRule.ValidateCurrencyName(
                     currencyNames, restName,
-                    ObjectNumericRule.IsMoneyRow(_restored.QtyField.Value,
-                        _restored.MassField.Value, _restored.SumField.Value));
+                    ObjectNumericRule.IsMoneyRow(Measures.All.Select(m => _restored.FieldOf(m).Value).ToList()));
                 if (restErr is not null)
                 {
                     _restored.NameField.Invalid = true;
@@ -1219,14 +1534,19 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // и оставить массу равной весовым нельзя.
             double? restMass = null;
 
+            // ВЕЛИЧИНЫ ОСТАТКА ПО ВСЕМ ИЗМЕРИТЕЛЯМ (этап 3, 27.09.2026) — у объёмного (протяжённого,
+            // плоского) источника; у весового прежний путь через restMass.
+            Amounts? restValues = null;
+
             // ОСТАТОК ИЗ ОДНОГО ВЕЩЕСТВА тоже обязан иметь массу: он и есть выход операции.
             if (_restored is not null && restList.Count == 1)
             {
-                if (ParseDouble(_restored.MassField.Value) <= 0d)
+                if (ParseDouble(_restored.FieldOf(_measure).Value) <= 0d)
                 {
-                    _restored.MassField.Invalid = true;
-                    _dialog.ShowMessage(
-                        "Укажите массу остатка: всё, что вышло из расплава, учитывается массой.");
+                    _restored.FieldOf(_measure).Invalid = true;
+                    _dialog.ShowMessage(_measure == Measures.Mass
+                        ? "Укажите массу остатка: всё, что вышло из расплава, учитывается массой."
+                        : $"Укажите {Accusative(_measure)} остатка: он выходит в измерителе исходного объекта.");
                     return false;
                 }
 
@@ -1248,39 +1568,45 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
 
             if (_restored is not null && restList.Count > 1)
             {
-                var m = ParseDouble(_restored.MassField.Value);
-                var restWeightMass = restList.Sum(v => (v.Mass ?? 0d) * share);
-                var restHasPiece = restList.Any(v =>
-                    (v.Mass ?? 0d) <= 0d && (v.Sum ?? 0m) <= 0m && v.Quantity > 0);
-
+                var m = ParseDouble(_restored.FieldOf(_measure).Value);
                 if (m <= 0d)
                 {
-                    _restored.MassField.Invalid = true;
-                    _dialog.ShowMessage(
-                        "Масса должна быть положительной.");
-                    return false;
+                    _restored.FieldOf(_measure).Invalid = true;
+                    return Fail(NumericField.PositiveMessage, _restored.FieldOf(_measure));
                 }
 
-                if (restHasPiece && m <= restWeightMass + 1e-9)
+                if (RestFloorError(_measure, m, restList, share) is { } floorError)
                 {
-                    _restored.MassField.Invalid = true;
-                    _dialog.ShowMessage(
-                        $"Масса остатка, при наличии штучных веществ, должна превышать "
-                            + $"массу оставшихся весовых веществ ({FmtDouble(restWeightMass)}).");
-                    return false;
+                    _restored.FieldOf(_measure).Invalid = true;
+                    return Fail(floorError, _restored.FieldOf(_measure));
                 }
 
-                restMass = m;
+                if (_measure == Measures.Mass)
+                {
+                    restMass = m;
+                }
+                else
+                {
+                    // Остаток-сплав — в измерителе исходного, номинал — что осталось от взятой части
+                    // после извлечённого (то же, что раздаётся невыбранным веществам).
+                    restValues = Amounts.Empty.With(_measure, (decimal)m).With(Measures.Sum, restSumLeft);
+                }
             }
 
             _repo.DecomposeObject(_sourceId, substances, taken, restName, regDate, opTime, commentOrNull,
-                expensePhaseValues, incomePhaseValues, operationValues, restMass, addedWork);
+                expensePhaseValues, incomePhaseValues, operationValues, restMass, addedWork, restValues,
+                CorrectionOperationId, CorrectionInitiator);
             return true;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось разложить объект на вещества.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось разложить объект на вещества. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            // Отложенное (названия, Рв на полученное) – только этой попытке записи (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            _repo.DiscardStaged();
         }
     }
 
@@ -1301,6 +1627,42 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         var scaled = (int)Math.Round(qty * share, MidpointRounding.AwayFromZero);
         return scaled > 0 ? scaled : 1;
     }
+
+    /// <summary>Измеритель в винительном падеже для сообщений («массу», «объём», «длину», «площадь»).</summary>
+    private static string Accusative(Measure m) => m.Code switch
+    {
+        3 => "объём",
+        4 => "длину",
+        5 => "площадь",
+        _ => "массу",
+    };
+
+    /// <summary>
+    /// ОСТАТОК-СПЛАВ ПРИ ШТУЧНЫХ ВЕЩЕСТВАХ: его величина в измерителе исходного обязана ПРЕВЫШАТЬ
+    /// величину оставшихся веществ этого измерителя – штучные добавляют величину, которой у них ещё
+    /// нет. Прежде правило было только у массы; с этапа 6 «новых измерителей» (02.10.2026) – у
+    /// всякого сохраняющего (масса, объём, длина, площадь), сообщение – с родом слова. null – годно.
+    /// </summary>
+    public static string? RestFloorError(Measure measure, double rest, IReadOnlyList<DecomposePartInput> restList,
+        double share)
+    {
+        // Величина оставшихся – по составу; состав, считанный по массам, у объёмного (протяжённого,
+        // плоского) источника её не знает – нуль, и правило сводится к «положительна».
+        var floor = restList.Sum(v => WeightIn(measure, v) * share);
+        var hasPiece = restList.Any(v => (v.Mass ?? 0d) <= 0d
+            && v.Amounts.FirstNonZero(Measures.Conserved.ToArray()) is null
+            && (v.Sum ?? 0m) <= 0m && v.Quantity > 0);
+        if (!hasPiece || rest > floor + 1e-9)
+        {
+            return null;
+        }
+
+        return NumericField.InsufficientResultMessage;
+    }
+
+    /// <summary>Величина вещества состава в измерителе: масса – из тройки, прочие – из величин (иначе ноль).</summary>
+    private static double WeightIn(Measure measure, DecomposePartInput v)
+        => measure == Measures.Mass ? v.Mass ?? 0d : (double)v.Amounts.Value(measure);
 
     private static string FmtDouble(double? v) => v is null || v.Value == 0
         ? string.Empty : Math.Round(v.Value, 4).ToString(CultureInfo.CurrentCulture);

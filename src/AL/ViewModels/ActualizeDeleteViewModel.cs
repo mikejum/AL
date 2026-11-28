@@ -1,9 +1,6 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -16,21 +13,67 @@ namespace AL.ViewModels;
 /// одно числовое поле может быть правимым (плановый расход). Числа хранятся в
 /// <see cref="FieldEntry"/> — как в остальных окнах, чтобы столбцы привязывались одинаково.
 /// </summary>
-public sealed class DeleteActualizeRow : IFieldRow
+public sealed class DeleteActualizeRow : IFieldRow, IMeasureRow, IUnitRow
 {
+    public FieldEntry CounterpartyField { get; } = new() { Name = "Контрагент", IsReadOnly = true, IsObjectLevel = true };
+
+    private readonly int _typeField;
+    private UnitProxy? _unit;
+
+    /// <summary>Новый интерфейс величин (05.10.2026): «Число» и «Ед.» – по определяющему измерителю строки.</summary>
+    public FieldEntry? UnitNumberField => _unit?.Number;
+
+    public FieldEntry? UnitField => _unit?.Unit;
+
+    public bool HasUnit => _unit is not null;
+
+    public bool AttachDefaultUnit()
+    {
+        _unit = UnitProxy.Attach(NameField.Value, Measures.ByCode(_typeField), FieldOf, FormFields);
+        return _unit is not null;
+    }
+
+    private readonly FieldEntry[] _fields = new FieldEntry[Measures.Count];
+
+    /// <summary>Прежняя подпись тройкой — обёртка над перечнем (этап 3, 27.09.2026).</summary>
     public DeleteActualizeRow(int objectType, bool composite, bool complex, int futureStatus,
         string name, string qty, string mass, string sum, bool editableField, int typeField,
         string? work = null)
+        : this(objectType, composite, complex, futureStatus, name, ValuesOf(qty, mass, sum), editableField, typeField, work)
     {
+    }
+
+    private static string[] ValuesOf(string qty, string mass, string sum)
+    {
+        var v = Enumerable.Repeat(string.Empty, Measures.Count).ToArray();
+        v[Measures.Qty.Code] = qty;
+        v[Measures.Mass.Code] = mass;
+        v[Measures.Sum.Code] = sum;
+        return v;
+    }
+
+    /// <param name="values">Показанные числа в порядке перечня измерителей (пусто — показателя нет).</param>
+    /// <param name="typeField">Код определяющего измерителя — единственное правимое поле (при <paramref name="editableField"/>).</param>
+    public DeleteActualizeRow(int objectType, bool composite, bool complex, int futureStatus,
+        string name, IReadOnlyList<string> values, bool editableField, int typeField,
+        string? work = null)
+    {
+        _typeField = typeField;
         ObjectType = objectType;
         Composite = composite;
         Complex = complex;
         PlannedStatus = futureStatus;
 
         NameField = new FieldEntry { Name = "Название", Value = name, IsReadOnly = true };
-        QtyField = new FieldEntry { Name = "Количество", Value = qty, IsReadOnly = !(editableField && typeField == 0) };
-        MassField = new FieldEntry { Name = "Масса", Value = mass, IsReadOnly = !(editableField && typeField == 1) };
-        SumField = new FieldEntry { Name = "Номинал", Value = sum, IsReadOnly = !(editableField && typeField == 2) };
+        foreach (var m in Measures.All)
+        {
+            _fields[m.Code] = new FieldEntry
+            {
+                Name = m.Field,
+                Value = m.Code < values.Count ? values[m.Code] : string.Empty,
+                IsReadOnly = !(editableField && typeField == m.Code)
+            };
+        }
 
         // РАБОЧЕЕ ВРЕМЯ — СПРАВОЧНО и только для чтения. Значение задаёт окно: где оно
         // известно — число, где нет — знак вопроса (пустая ячейка означала бы ноль).
@@ -58,14 +101,20 @@ public sealed class DeleteActualizeRow : IFieldRow
             FormFields.Add(ReserveField);
         }
         FormFields.Add(NameField);
-        FormFields.Add(QtyField);
-        FormFields.Add(MassField);
-        FormFields.Add(SumField);
+        foreach (var m in Measures.All)
+        {
+            FormFields.Add(_fields[m.Code]);
+        }
+
         if (UserSettings.Current.ShowWorkTime)
         {
-            FormFields.Add(WorkField);
+            FormFields.Add(ConsumedField);   // Пв и Ов вместо Труда (16.10.2026)
+            FormFields.Add(SpentField);
         }
+        FormFields.Add(CounterpartyField);
+
     }
+
 
 
     /// <summary>
@@ -77,8 +126,26 @@ public sealed class DeleteActualizeRow : IFieldRow
     /// </summary>
     public ObservableCollection<FieldEntry> FormFields { get; } = new();
 
+    /// <summary>Строка «Место хранения» (21.10.2026; null – не показывается) – в форме после «Названия», в таблице – столбцом (CatalogProps).</summary>
+    public FieldEntry? PlaceField { get; private set; }
+
+    /// <summary>Свойства объекта для столбцов таблицы (Views.CatalogPropColumns): здесь – только место хранения.</summary>
+    public IReadOnlyList<FieldEntry> CatalogProps => PlaceField is { } p ? new[] { p } : Array.Empty<FieldEntry>();
+
+    /// <summary>Показать место хранения объекта (решение пользователя, 21.10.2026; прежде окно о нём молчало).</summary>
+    public void SetPlace(string column, string value)
+    {
+        PlaceField = new FieldEntry { Name = column, Value = value, IsReadOnly = true, IsObjectLevel = true };
+        FormFields.Insert(FormFields.IndexOf(NameField) + 1, PlaceField);
+    }
+
     /// <summary>«Рв» строки — справочно (см. конструктор).</summary>
     public FieldEntry WorkField { get; }
+
+    /// <summary>Пв и Ов строки – справочно (решение пользователя, 16.10.2026: Труд – расчётный); окну неизвестны – «?».</summary>
+    public FieldEntry ConsumedField { get; } = new() { Name = AL.Data.Labor.ConsumedShort, Value = AL.Data.WorkTimeRule.Unknown, IsReadOnly = true };
+
+    public FieldEntry SpentField { get; } = new() { Name = AL.Data.Labor.SpentShort, Value = AL.Data.WorkTimeRule.Unknown, IsReadOnly = true };
 
     /// <summary>0 — штучный, 1 — весовой, 2 — денежный (для значка «Тип»); задаётся явно.</summary>
     public int ObjectType { get; }
@@ -111,29 +178,34 @@ public sealed class DeleteActualizeRow : IFieldRow
     public FieldEntry? ReserveField { get; }
 
     public FieldEntry NameField { get; }
-    public FieldEntry QtyField { get; }
-    public FieldEntry MassField { get; }
-    public FieldEntry SumField { get; }
+    public FieldEntry QtyField => FieldOf(Measures.Qty);
+    public FieldEntry MassField => FieldOf(Measures.Mass);
+    public FieldEntry SumField => FieldOf(Measures.Sum);
+    // Новые измерители (этап 3, 27.09.2026) — те же поля перечня, для привязок разметки.
+    public FieldEntry VolumeField => FieldOf(Measures.Volume);
+    public FieldEntry LengthField => FieldOf(Measures.Length);
+    public FieldEntry AreaField => FieldOf(Measures.Area);
 
-    /// <summary>Правимое числовое поле строки (тип-определяющее) — или null, если строка только для показа.</summary>
-    public FieldEntry? TypeField(int typeField) => typeField switch
-    {
-        0 => QtyField,
-        1 => MassField,
-        _ => SumField
-    };
+    /// <summary>Поле показателя по измерителю.</summary>
+    public FieldEntry FieldOf(Measure m) => _fields[m.Code];
+
+    /// <summary>Строки формы – по показываемым измерителям окна (см. ShownMeasures).</summary>
+    public void ApplyShownMeasures(Func<Measure, bool> shown) => ShownMeasures.Sync(FormFields, FieldOf, shown);
+
+    /// <summary>Правимое числовое поле строки (тип-определяющее) — по коду измерителя.</summary>
+    public FieldEntry? TypeField(int typeField) => FieldOf(Measures.ByCode(typeField));
 
     /// <summary>Поле за ячейкой столбца — для общего механизма правки (<see cref="IFieldRow"/>):
     /// зелёная обводка редактируемой ячейки и запрет правки нередактируемых.</summary>
     public FieldEntry? FieldForColumn(string? columnHeader) => columnHeader switch
     {
         "Название" => NameField,
-        // КОРОТКИЕ ЗАГОЛОВКИ таблицы («К», «М», «Н») — те же поля: в режиме таблицы столбцы
-        // подписаны буквами, в форме остаются полные названия.
-        "Количество" or "К" => QtyField,
-        "Масса" or "М" => MassField,
-        "Номинал" or "Н" => SumField,
-        _ => null
+        "Контрагент" => CounterpartyField,
+        "Число" => UnitNumberField,
+        "Ед." or "Единица измерения" or "Ед. измерения" => UnitField, // список единиц – в рамке, как прочие правимые (06.10.2026)
+        // КОРОТКИЕ ЗАГОЛОВКИ таблицы («К», «М», «Н», «О», «Д», «П») и полные — те же поля: в режиме
+        // таблицы столбцы подписаны буквами, в форме остаются полные названия.
+        _ => Measures.ByShortOrField(columnHeader) is { } m ? FieldOf(m) : null
     };
 }
 
@@ -151,12 +223,32 @@ public sealed class DeleteActualizeRow : IFieldRow
 /// </summary>
 public sealed partial class ActualizeDeleteViewModel : ObservableObject
 {
+    private readonly OperationInputFeedback _signFeedback = new();
     private readonly IReferenceRepository _repo;
     private readonly IDialogService _dialog;
     private readonly IShellHost _shell;
 
     private readonly int _planId;
-    private readonly int _typeField;      // 0 — количество, 1 — масса, 2 — номинал
+    private readonly int _factId;
+
+    /// <summary>Места хранения строк «Было» (21.10.2026): пусто – основное место.</summary>
+    public IReadOnlyList<string> CatalogPropertyColumns { get; private set; } = Array.Empty<string>();
+
+    private void SetPlace(DeleteActualizeRow row, int objectId)
+    {
+        try
+        {
+            var place = AL.Data.ObjectStorage.Norm(_repo.GetObjectPlaces(new[] { objectId }).TryGetValue(objectId, out var p) ? p : null);
+            row.SetPlace(_repo.StorageColumn, place.Length > 0 ? place : _repo.MainStorageName);
+            CatalogPropertyColumns = new[] { _repo.StorageColumn };
+        }
+        catch
+        {
+            // не прочиталось – строки места нет (сведения справочные)
+        }
+    }
+    private readonly int _typeField;      // код измерителя: 0 — количество, 1 — масса, 2 — номинал, дальше по перечню
+    private readonly Measure _measure;    // определяющий измеритель планового расхода (по коду)
     private readonly string _name;
 
     private readonly decimal _storedMagnitude; // всё запланированное к списанию (положительное)
@@ -168,8 +260,8 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
     private DeleteActualizeRow? _factRow;
 
     private decimal _magnitude;               // текущая списываемая величина (по правке плана)
-    private string _lastPlanText = string.Empty;
     private bool _adjusting;
+    private (int OperationId, int Subject, DateTime Moment, decimal Amount, double Work)? _correction;
 
     private ActualizeDeleteViewModel(IReferenceRepository repo, IDialogService dialog, IShellHost shell,
         NegativePlanPreview preview)
@@ -180,33 +272,40 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
 
         _planId = preview.PlanId;
         _typeField = preview.TypeField;
+        _measure = Measures.ByCode(_typeField);
         _name = string.IsNullOrWhiteSpace(preview.Name) ? "без названия" : preview.Name;
         _composite = preview.Composite;
         _complex = preview.Complex;
         HasFactual = preview.HasFactual;
+        _factId = preview.FactId;
 
-        _storedMagnitude = _typeField switch
-        {
-            0 => preview.PlanQty ?? 0,
-            1 => (decimal)(preview.PlanMass ?? 0d),
-            _ => preview.PlanSum ?? 0m
-        };
-
-        _factAvail = _typeField switch
-        {
-            0 => preview.FactQty ?? 0,
-            1 => (decimal)(preview.FactMass ?? 0d),
-            _ => preview.FactSum ?? 0m
-        };
+        // Величины — по всем измерителям (этап 3, 27.09.2026): берём показатель определяющего.
+        _storedMagnitude = preview.PlanAmounts.Value(_measure);
+        _factAvail = preview.FactAmounts.Value(_measure);
 
         _magnitude = _storedMagnitude;
 
         // РЕЖИМ — ПОСЛЕДНИЙ, С КОТОРОГО ВЫШЛИ (тест пользователя № 33, 15.09.2026).
-        _isFormMode = AL.Services.UserSettings.Current.GetFormMode(ViewModeKey, fallback: false);
+        _isFormMode = true; // На стороне всегда один объект.
         Build();
     }
 
     private const string ViewModeKey = "op:actualize-delete";
+
+    internal static ActualizeDeleteViewModel CreateCorrection(IReferenceRepository repo, IDialogService dialog,
+        IShellHost shell, NegativePlanPreview preview, TemplateSample sample, DateTime moment, decimal taken, int subject)
+    {
+        var editor = new ActualizeDeleteViewModel(repo, dialog, shell, preview);
+        TemplateReplay.FillProperties(editor.Fields, sample, sample.Main with { FutureOffset = null }, editor.Labour,
+            FOpTime, DateFormat);
+        var time = editor.Fields.First(f => f.Name == FOpTime);
+        time.Value = moment.ToString(DateFormat, CultureInfo.CurrentCulture);
+        TryParseDate(time.Value, out var displayedMoment);
+        editor._planRow.TypeField(editor._typeField)!.Value = editor.Fmt(-taken);
+        editor.Labour.TryRead(out var work, out _);
+        editor._correction = (sample.Main.Id, subject, displayedMoment, taken, work);
+        return editor;
+    }
 
     /// <summary>
     /// Открыть окно для планового расхода. null — объект не подходит (не плановый расход),
@@ -223,7 +322,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            dialog.ShowError($"Не удалось прочитать плановый расход.\n{ex.Message}");
+            dialog.ShowError($"Не удалось прочитать плановый расход. {ex.Message}");
             return null;
         }
 
@@ -243,13 +342,10 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
 
     public IShellHost Shell => _shell;
 
-    public string HeaderText => "2. Актуализировать плановый расход";
+    public string HeaderText => _correction.HasValue ? "Исправить" : "2. Актуализировать плановый расход";
     public string BeforeHeader => "Было";
     public string AfterHeader => "Станет";
-    public string CommitText => "Актуализировать";
-
-    /// <summary>Заголовок секции нижней таблицы.</summary>
-    public string FieldsSectionHeader => "Свойства операции и фазы расхода";
+    public string CommitText => _correction.HasValue ? "Исправить" : "Актуализировать";
 
     /// <summary>
     /// Нижняя таблица: время операции, комментарий, свойства операции и свойства РАСХОДНОЙ
@@ -263,9 +359,14 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
     /// <summary>Название правимого числового поля — для СООБЩЕНИЙ (в них буквы «К»/«М»/«Н»
     /// ничего не скажут). Со столбцами таблицы его не сверяют: правку разрешает
     /// <see cref="FieldEntry.IsReadOnly"/> самой строки.</summary>
-    public string EditableHeader => _typeField switch { 0 => "Количество", 1 => "Масса", _ => "Номинал" };
+    public string EditableHeader => _measure.Field;
 
     public ObservableCollection<DeleteActualizeRow> BeforeRows { get; } = new();
+
+    /// <summary>Показываемые измерители окна: О, Д, П – по правилу показа (см. ShownMeasures); строки подключены.</summary>
+    public ShownMeasures Shown => _shown ??= new ShownMeasures().Track(BeforeRows);
+
+    private ShownMeasures? _shown;
 
     // AfterRows ЗДЕСЬ БОЛЬШЕ НЕТ. Ярлык «Станет» у этой операции пуст всегда — актуализация
     // планового расхода ничего нового не создаёт, — и вместо вечно пустой таблицы объектов
@@ -356,12 +457,12 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
 
     private void Build()
     {
+        // Участник – плановый объект своего измерителя (О, Д, П – по правилу показа, MeasureDisplay).
+        Shown.Update(new[] { Amounts.Single(Measures.ByCode(_typeField), 1m) });
+
         // Плановый расход: отрицательное число (красным), значок «Пл», тип-поле правится.
         _planRow = new DeleteActualizeRow(_typeField, _composite, _complex, futureStatus: 1, _name,
-            _typeField == 0 ? Fmt(-_storedMagnitude) : string.Empty,
-            _typeField == 1 ? Fmt(-_storedMagnitude) : string.Empty,
-            _typeField == 2 ? Fmt(-_storedMagnitude) : string.Empty,
-            editableField: true, _typeField);
+            ValuesAt(Fmt(-_storedMagnitude)), editableField: true, _typeField);
 
         // «Рз» (решение пользователя, 12.09.2026): отложена ли вещь под это основание. Значок
         // обязан быть виден и здесь — в форме и в таблице, как в списках объектов.
@@ -376,9 +477,10 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         }
 
         _planRow.Reserved = groundReserved;
+        SetPlace(_planRow, _planId);
+        _planRow.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _planId).Value;
 
         var typeField = _planRow.TypeField(_typeField)!;
-        _lastPlanText = typeField.Value;
         typeField.PropertyChanged += OnPlanFieldChanged;
         BeforeRows.Add(_planRow);
 
@@ -387,13 +489,12 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         {
             var writeoff = Math.Min(_storedMagnitude, _factAvail);
             _factRow = new DeleteActualizeRow(_typeField, _composite, _complex, futureStatus: 0, _name,
-                _typeField == 0 ? Fmt(writeoff) : string.Empty,
-                _typeField == 1 ? Fmt(writeoff) : string.Empty,
-                _typeField == 2 ? Fmt(writeoff) : string.Empty,
-                editableField: false, _typeField);
+                ValuesAt(Fmt(writeoff)), editableField: false, _typeField);
             // Фактическая строка — ЭТО И ЕСТЬ РЕЗЕРВ, когда основание отложено: актуализация
             // сперва ищет свой резерв и только потом подходящего тёзку (п. 15 ТЗ).
             _factRow.Reserved = groundReserved;
+            SetPlace(_factRow, _factId);
+            _factRow.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _factId).Value;
             BeforeRows.Add(_factRow);
         }
 
@@ -407,13 +508,16 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
     /// свойства операции и свойства РАСХОДНОЙ фазы. Приходной фазы у планового расхода нет,
     /// поэтому свойства прихода не показываем — их некуда записать.
     /// </summary>
+    /// <summary>«Работа выполнена» – на списываемый фактический объект (решение пользователя, 18.10.2026).</summary>
+    public LabourField Labour { get; } = new();
+
     private void BuildBottomFields()
     {
         Fields.Clear();
 
         var now = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now, IsReadOnly = true }));
-        Fields.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = now });
+        Fields.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = now, AllowsFutureMoment = () => false });
         // Запасной текст — заводской «10 · Комментарий», тот же, которым подставляется запись
         // операции, если окно комментария не дало: иначе поле показывало бы пусто, а в журнал
         // уходило бы «[Актуализировали]» — и пользователь видел бы в журнале не то, что вводил.
@@ -440,6 +544,10 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
                 FieldGroup = "phaseExpense", Suggestions = _repo.GetFieldSuggestions(pf.Name, true)
             });
         }
+
+        // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на списываемый фактический
+        // объект, затем он выбывает.
+        Labour.AddTo(Fields, 10);
     }
 
     private void OnPlanFieldChanged(object? sender, PropertyChangedEventArgs e)
@@ -455,7 +563,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         var field = _planRow.TypeField(_typeField)!;
         if (ValidatePlan((field.Value ?? string.Empty).Trim(), out var magnitude) is null)
         {
-            _lastPlanText = field.Value ?? string.Empty;
+            _signFeedback.Reset(field);
             _magnitude = magnitude;
             UpdateFact();
         }
@@ -467,34 +575,34 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         magnitude = 0m;
         if (string.IsNullOrWhiteSpace(text))
         {
-            return "Укажите списываемую величину (отрицательным числом – это расход).";
+            return NumericField.EmptyMessage;
         }
 
         var norm = text.Replace(',', '.');
         if (!double.TryParse(norm, NumberStyles.Any, CultureInfo.InvariantCulture, out var v))
         {
-            return $"«{EditableHeader}»: введите число.";
-        }
-
-        if (_typeField == 0 && Math.Abs(v - Math.Round(v)) > 1e-9)
-        {
-            return "«Количество» должно быть целым числом.";
+            return NumericField.InvalidFormatMessage;
         }
 
         if (v >= 0)
         {
-            return "Плановый расход указывается ОТРИЦАТЕЛЬНЫМ числом (со знаком минус).";
+            return OperationInputFeedback.Negative;
+        }
+
+        if (_measure.IsInteger && Math.Abs(v - Math.Round(v)) > 1e-9)
+        {
+            return NumericField.IntegerMessage;
         }
 
         var mag = (decimal)(-v);
         if (mag <= 0m)
         {
-            return "Списываемая величина должна быть больше нуля.";
+            return NumericField.GreaterThanZeroMessage;
         }
 
         if (mag > _storedMagnitude + 0.0000001m)
         {
-            return $"Нельзя списать больше запланированного ({Fmt(_storedMagnitude)}).";
+            return OperationInputFeedback.ExceedsOriginal;
         }
 
         magnitude = mag;
@@ -522,6 +630,8 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
     /// <summary>Выполнить актуализацию планового расхода. true — окно можно закрыть.</summary>
     public bool TryCommit()
     {
+        if (!TextLengthRule.Validate(_dialog, Fields, BeforeRows.SelectMany(row => row.FormFields))) return false;
+        using var tool = Labour.UseTool();
         // С ЧИСТОГО ЛИСТА: старые пометки «неверно» снимаем (см. InvalidMarks).
         InvalidMarks.Clear(Fields);
         InvalidMarks.ClearRows(BeforeRows);
@@ -541,7 +651,8 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
             // первая на ярлыке «Было», и форма должна показывать именно её.
             MoveBefore(0);
             ActiveTab = 0;
-            return FieldFocus.Fail(_dialog, err, field);
+            _signFeedback.Show(_dialog, field, err);
+            return false;
         }
 
         _magnitude = magnitude;
@@ -553,16 +664,27 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
 
         if (!TryParseDate(Get(FOpTime), out var opTime))
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 "Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", Field(FOpTime));
         }
 
+        if (!TryParseDate(Get(FRegTime), out var regDate))
+            return OperationInputFeedback.Fail(_dialog,
+                "Ошибочный формат «Момента регистрации»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", Field(FRegTime));
+        if (!OperationTimeRule.ValidateRegistration(_repo, new[] { _planId, _factId },
+                regDate, _dialog, Field(FRegTime))) return false;
+
         // Актуализация не бывает плановой (будущей): время операции не может быть больше
         // времени регистрации. Иначе получилась бы «запланированная актуализация» — бессмыслица.
-        if (TryParseDate(Get(FRegTime), out var regDate) && opTime > regDate)
+        if (opTime > regDate)
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 "Плановая актуализация запрещена.", Field(FOpTime));
+        }
+
+        if (!Labour.TryRead(out var addedWork, out var workError))
+        {
+            return OperationInputFeedback.Fail(_dialog, workError ?? "Ошибочное значение трудового времени.", Labour.Field);
         }
 
         var comment = Get(FComment).Trim();
@@ -576,6 +698,14 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
             .Where(f => f.FieldGroup == "operation" && f.SourceFieldId is int && !string.IsNullOrWhiteSpace(f.Value))
             .Select(f => new PhaseValueData(f.SourceFieldId!.Value, f.Value.Trim()))
             .ToList();
+
+        if (_correction is { } original && opTime == original.Moment
+            && magnitude == original.Amount && addedWork == original.Work)
+        {
+            return LatestOperationEdit.TrySaveText(_repo, _dialog, original.OperationId, comment, Fields,
+                group => group == "operation" ? operationValues : group == "phaseExpense"
+                    ? phaseValues : Array.Empty<PhaseValueData>(), original.Subject);
+        }
 
         // Всё запланированное списываем целиком (null → репозиторий возьмёт запланированную
         // величину); иначе — затребованную часть, остаток остаётся плановым.
@@ -599,7 +729,8 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
             // ДОЛГ ПЕРЕД ЧУЖИМ ГАСИТСЯ КАК СВОЕМУ, только половина контрагента не пишется
             // (извещений о погашении с 07.09.2026 нет — решение пользователя).
             _repo.ActualizeNegativePlan(_planId, out var counterpartyPairMissing, requested,
-                opTime, comment.Length == 0 ? null : comment, phaseValues, operationValues);
+                opTime, comment.Length == 0 ? null : comment, phaseValues, operationValues, addedWork,
+                _correction?.OperationId, _correction?.Subject);
 
             // Пара у контрагента не найдена (изменил/удалил): факт получателю всё равно создан —
             // просто сообщаем инициатору.
@@ -615,7 +746,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось актуализировать плановый расход.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось актуализировать плановый расход. {ex.Message}");
             return false;
         }
     }
@@ -630,11 +761,18 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         return DateTime.TryParse(s, CultureInfo.CurrentCulture, DateTimeStyles.None, out value);
     }
 
-    /// <summary>Формат числа по типу поля (количество — целое, масса — до 4 знаков, номинал — 0.00).</summary>
-    private string Fmt(decimal value) => _typeField switch
+    /// <summary>Формат числа по измерителю (целое — количество; денежное — 0.00; прочие — до хранимой точности).</summary>
+    private string Fmt(decimal value) => _measure.IsInteger
+        ? decimal.ToInt32(_measure.Round(value)).ToString(CultureInfo.CurrentCulture)
+        : _measure.IsMoney
+            ? value.ToString("0.00", CultureInfo.CurrentCulture)
+            : _measure.Round(value).ToString(CultureInfo.CurrentCulture);
+
+    /// <summary>Показанные числа строки: значение в определяющем измерителе, прочие пусты.</summary>
+    private string[] ValuesAt(string text)
     {
-        0 => decimal.ToInt32(decimal.Round(value, 0, MidpointRounding.AwayFromZero)).ToString(CultureInfo.CurrentCulture),
-        1 => decimal.Round(value, 4, MidpointRounding.AwayFromZero).ToString(CultureInfo.CurrentCulture),
-        _ => value.ToString("0.00", CultureInfo.CurrentCulture)
-    };
+        var v = Enumerable.Repeat(string.Empty, Measures.Count).ToArray();
+        v[_measure.Code] = text;
+        return v;
+    }
 }

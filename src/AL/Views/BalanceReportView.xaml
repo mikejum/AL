@@ -10,6 +10,11 @@
              Background="{DynamicResource App.Background}"
              PreviewKeyDown="OnViewKeyDown">
     <UserControl.Resources>
+        <ResourceDictionary>
+        <!-- Режим «Форма» – общий словарь повёрнутой таблицы (15.10.2026). -->
+        <ResourceDictionary.MergedDictionaries>
+            <ResourceDictionary Source="TransposedForm.xaml" />
+        </ResourceDictionary.MergedDictionaries>
 
         <Style x:Key="SquareButton" TargetType="Button">
             <Setter Property="Width" Value="42" />
@@ -36,64 +41,6 @@
             </Setter>
         </Style>
 
-        <!-- Подписи в форме: первый столбец — обычный чёрный (жирная у него только шапка),
-             второй — МАЛИНОВЫЙ ЖИРНЫЙ (как в таблице), третий — обычный. На выделенной (синей)
-             строке — белым, иначе свой цвет перекрыл бы белый цвет ячейки. -->
-        <Style x:Key="FormNameCell" TargetType="TextBlock">
-            <Setter Property="Padding" Value="8,0,8,0" />
-            <Style.Triggers>
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Value="True"
-                                   Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
-                        <Condition Value="True"
-                                   Binding="{Binding (Selector.IsSelectionActive), RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Foreground" Value="White" />
-                </MultiDataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <!-- То же, но по ПРАВОМУ краю: «Цена» — число, притворяющееся текстом. -->
-        <Style x:Key="FormNameCellRight" TargetType="TextBlock" BasedOn="{StaticResource FormNameCell}">
-            <Setter Property="TextAlignment" Value="Right" />
-        </Style>
-
-        <Style x:Key="FormPhaseCell" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#C71585" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Padding" Value="8,0,8,0" />
-            <Style.Triggers>
-                <MultiDataTrigger>
-                    <MultiDataTrigger.Conditions>
-                        <Condition Value="True"
-                                   Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
-                        <Condition Value="True"
-                                   Binding="{Binding (Selector.IsSelectionActive), RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
-                    </MultiDataTrigger.Conditions>
-                    <Setter Property="Foreground" Value="White" />
-                </MultiDataTrigger>
-            </Style.Triggers>
-        </Style>
-
-        <Style x:Key="FormPlainCell" TargetType="TextBlock">
-            <Setter Property="Padding" Value="8,0,8,0" />
-        </Style>
-
-        <!-- Шапка формы: жирная чёрная (в отличие от малиновой шапки таблицы), фон — тот же
-             светло-серый, что и у шапки таблицы (см. ReportColHeader). -->
-        <Style x:Key="GridHeaderBlack" TargetType="DataGridColumnHeader">
-                <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="Black" />
-            <Setter Property="Background" Value="#F0F0F0" />
-            <!-- Разделители столбцов и черта под шапкой — того же цвета, что в таблице: с
-                 непрозрачным фоном штатная шапка рисует себя простой рамкой и линий не ставит. -->
-            <Setter Property="BorderBrush" Value="#E0E0E0" />
-            <Setter Property="BorderThickness" Value="0,0,1,1" />
-            <Setter Property="Padding" Value="8,6" />
-        </Style>
 
         <!-- «Гриппер» изменения ширины столбца: узкая прозрачная полоска у края шапки,
              курсор ↔. Штатный шаблон DataGridColumnHeader содержит его сам; наш свой шаблон
@@ -145,6 +92,7 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        </ResourceDictionary>
     </UserControl.Resources>
     <Grid Margin="28,16,28,24">
         <Grid.RowDefinitions>
@@ -161,7 +109,7 @@
 
         <!-- Значок помощи: один элемент на все окна, своя страница у каждого. -->
 
-        <views:HelpButton Grid.Row="0" Topic="Остатки и обороты (третье окно)" />
+        <views:HelpButton Grid.Row="0" Topic="Остатки и обороты (четвертое окно)" />
 
         <!-- ВОЗВРАТ В ПРЕДЫДУЩЕЕ ОКНО — левее помощи, как везде. Это окно рисует свою строку
              заголовка (оно встроенное, поверх настройки), и значок оболочки до него не доставал:
@@ -181,8 +129,8 @@
 
             <Border Grid.Column="0" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="1"
                     Padding="8,0" Height="30" VerticalAlignment="Center">
-                <ItemsControl ItemsSource="{Binding Path}" VerticalAlignment="Center" ClipToBounds="True"
-                              Opacity="{Binding NavDim}">
+                <DockPanel LastChildFill="True">
+                <ItemsControl ItemsSource="{Binding Path}" VerticalAlignment="Center" ClipToBounds="True">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
                             <WrapPanel Orientation="Horizontal" />
@@ -207,6 +155,7 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                </DockPanel>
             </Border>
 
             <Grid Grid.Column="1" Width="228" Height="30" VerticalAlignment="Center" Margin="10,0,0,0">
@@ -232,8 +181,15 @@
             </Button>
         </Grid>
 
+        <!-- ТАБЛИЦА (ФОРМА) И ДИАГРАММА РЯДОМ (решение пользователя, 23.10.2026): столбцы раскладывает ChartPane, граница тянется. -->
+        <Grid Grid.Row="2" x:Name="ReportBody">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="0" />
+                <ColumnDefinition Width="0" />
+            </Grid.ColumnDefinitions>
         <!-- Таблица -->
-        <Border Grid.Row="2" Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
+        <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
                 Visibility="{Binding IsTableMode, Converter={StaticResource BoolToVis}}">
             <!-- Сортировка по клику на шапку — СВОЯ (обработчик Sorting отменяет штатную):
                  штатная сортировала DataView по пути привязки «[char]»/«[close_qty]» и падала
@@ -278,7 +234,7 @@
         </Border>
 
         <!-- Форма -->
-        <Border Grid.Row="2" Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
+        <Border Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
                 Visibility="{Binding IsFormMode, Converter={StaticResource BoolToVis}}">
             <!-- ФОРМА — ПОВЁРНУТАЯ ТАБЛИЦА. Строки формы — столбцы отчёта (название из шапки,
                  измеритель, числовое поле), столбцы формы — строки отчёта: первым итог, за ним
@@ -291,9 +247,7 @@
                  белело пустое место. Полосе прокрутки место у нижнего края — там её и ищут. -->
             <DataGrid x:Name="FormGrid" ItemsSource="{Binding FormView}" AutoGenerateColumns="False"
                       CanUserSortColumns="False" EnableColumnVirtualization="True"
-                      CurrentCellChanged="OnFormCurrentCellChanged"
                       SelectedIndex="{Binding FormRowIndex, Mode=TwoWay}"
-                      SelectionChanged="OnFormSelectionChanged"
                       IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column"
                       GridLinesVisibility="All" VerticalGridLinesBrush="#E0E0E0"
                       HorizontalGridLinesBrush="#E0E0E0" Background="White" RowBackground="White"
@@ -313,35 +267,29 @@
                 </DataGrid>
         </Border>
 
+            <GridSplitter x:Name="ChartSplitter" Grid.Column="1" Width="8" Background="Transparent" ShowsPreview="False"
+                          HorizontalAlignment="Stretch" ResizeDirection="Columns" Visibility="Collapsed" />
+            <views:ReportChartView x:Name="ChartView" Grid.Column="2" DataContext="{Binding Chart}" Visibility="Collapsed" />
+        </Grid>
+
         <!-- Кнопки -->
         <DockPanel Grid.Row="3" Margin="0,12,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="110" Padding="0,7"
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="110" Padding="0,7"
                     Command="{Binding CloseCommand}" />
 
             <!-- Навигация/уровни — СЛЕВА (единый шаблон). -->
             <StackPanel DockPanel.Dock="Left" Margin="16,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
-                <ToggleButton Style="{StaticResource ModeToggleButton}" Margin="0,0,16,0"
-                              IsChecked="{Binding IsFormMode, Mode=TwoWay}"
+                <views:ViewModeBox Margin="0,0,16,0"
+                              IsForm="{Binding IsFormMode, Mode=TwoWay}"
                               ToolTip="{views:Loc Режим просмотра: таблица/форма}" />
 
-                <!-- Уровни иерархии: ▼ провалиться ниже / счётчик уровней / ▲ вернуться выше.
-                     Счётчик «текущий / всего» — по образцу позиции в панели навигации справа. -->
-                <Button Style="{StaticResource SquareButton}" Margin="0,0,6,0" Command="{Binding DownCommand}"
-                        IsEnabled="{Binding CanGoDown}" ToolTip="{views:Loc Перейти на уровень ниже}">
-                    <Viewbox Width="20" Height="20"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M12,18 L5,7 H19 Z" /></Canvas></Viewbox>
-                </Button>
-                <TextBlock Text="{Binding LevelText}" VerticalAlignment="Center"
-                           Margin="0,0,6,0" MinWidth="44" TextAlignment="Center"
-                           FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource App.Foreground}"
-                           Opacity="{Binding NavDim}"
-                           ToolTip="{views:Loc Текущий уровень/Всего уровней}" />
-                <Button Style="{StaticResource SquareButton}" Margin="0,0,20,0" Command="{Binding UpCommand}"
-                        IsEnabled="{Binding CanGoUp}" ToolTip="{views:Loc Перейти на уровень выше}">
-                    <Viewbox Width="20" Height="20"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M12,6 L19,17 H5 Z" /></Canvas></Viewbox>
-                </Button>
-
+                <!-- ДЕРЕВО (решение пользователя, 15.10.2026): «Развернуть/свернуть все ветви» – одна кнопка в двух положениях,
+                     как в «Вещественном составе»; провала в дереве нет – ▼ ▲ спрятаны. -->
+                <ToggleButton Style="{StaticResource IconToggleButton}" Margin="0,0,20,0"
+                              IsChecked="{Binding AllExpanded, Mode=TwoWay}"
+                              ToolTip="{views:Loc Развернуть/свернуть все ветви}">
+                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ExpandIcons}" />
+                </ToggleButton>
                 <!-- Навигация по строкам (стандартная): притухает на границах списка. -->
                 <Button Style="{StaticResource IconButton}" Command="{Binding MoveFirstCommand}"
                         IsEnabled="{Binding CanMovePrev}" ToolTip="{views:Loc Первая}">
@@ -370,28 +318,20 @@
                         <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                               Data="M6,6 L6,18 L15,12 Z M17,6 H19 V18 H17 Z" /></Canvas></Viewbox>
                 </Button>
+                <!-- ДИАГРАММА РЯДОМ С ТАБЛИЦЕЙ (решение пользователя, 23.10.2026): ветвь и столбец – по текущей ячейке. -->
+                <ToggleButton x:Name="ChartToggle" Style="{StaticResource IconToggleButton}" Margin="20,0,0,0"
+                              IsChecked="{Binding ChartShown, Mode=TwoWay}"
+                              ToolTip="{views:Loc Показать/скрыть диаграмму}">
+                    <ContentControl Template="{StaticResource ChartIcon}" />
+                </ToggleButton>
             </StackPanel>
 
-            <!-- Листание по ВЕРХНЕМУ списку (◄ N/M ►) — как в «Детализации»: на нижних уровнях
-                 перелистывает пункты родительского уровня, не возвращаясь в таблицу. Притушено,
-                 пока не провалились хотя бы на уровень. -->
-            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding PagePrevCommand}"
-                        IsEnabled="{Binding CanPagePrev}" ToolTip="{views:Loc Предыдущий пункт верхнего списка}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M16,5 L6,12 L16,19 Z" /></Canvas></Viewbox>
-                </Button>
-                <TextBlock Text="{Binding PageText}" VerticalAlignment="Center"
-                           Margin="10,0" MinWidth="56" TextAlignment="Center"
-                           FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource App.Foreground}"
-                           Opacity="{Binding PageDim}"
-                           ToolTip="{views:Loc Пункт верхнего списка: текущий/всего}" />
-                <Button Style="{StaticResource ArrowButton}" Command="{Binding PageNextCommand}"
-                        IsEnabled="{Binding CanPageNext}" ToolTip="{views:Loc Следующий пункт верхнего списка}">
-                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
-                        <Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" /></Canvas></Viewbox>
-                </Button>
-            </StackPanel>
+            <!-- ПЕРИОД И ОТБОРЫ ОТЧЁТА (решения пользователя, 19.10.2026; BalanceReportStatus) – внизу справа, в строке кнопок и значков
+                 (решение пользователя, 20.10.2026; прежде – в полосе пути сверху). -->
+            <TextBlock DockPanel.Dock="Right" Text="{Binding StatusText}" ToolTip="{Binding StatusText}"
+                       VerticalAlignment="Center" FontSize="13" Foreground="{DynamicResource App.Foreground}" Margin="16,0,0,0"
+                       TextTrimming="CharacterEllipsis" MaxWidth="700" />
+
         </DockPanel>
     </Grid>
 </UserControl>

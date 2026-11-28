@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -75,10 +72,6 @@ public sealed class MeltMenuMergeTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -134,7 +127,7 @@ public sealed class MeltMenuMergeTests : IDisposable
         Add("Шайба", 1);
 
         var vm = new MixObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-        Assert.Equal("6. Расплавить/Смешать", vm.MenuTitle);
+        Assert.Equal("5. Расплавить/Смешать", vm.MenuTitle);   // с 07.10.2026 – номер в списке «2. Выбрать объект»
         Assert.Equal(1, vm.MinChosen);
 
         // Составной объект в первом окне ЕСТЬ: отбор – прежний отбор «Сплавить», составность не навязана.
@@ -175,23 +168,22 @@ public sealed class MeltMenuMergeTests : IDisposable
     [Fact]
     public void Пункты_меню_перенумерованы_а_Поставщики_перед_Историей()
     {
+        // С 28.10.2026 отчёты находятся в отдельном разделе, а кнопка «Объекты» предлагает пять сгруппированных действий.
         var reports = new ReportsViewModel(_db.Repo, NewState(), _dialog, _shell);
-        var titles = reports.Children.Select(c => c.MenuTitle).ToList();
-        _out.WriteLine(string.Join(" | ", titles));
-        Assert.Equal("9. Поставщики объекта", titles[8]);
-        Assert.Equal("10. История объекта", titles[9]);
-
         var ops = new OperationsViewModel(
             new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, _dialog, _shell),
-            _db.Repo, NewState(), _dialog, _shell);
-        var menu = ops.Children.Select(c => c.MenuTitle).ToList();
+            _db.Repo, NewState(), _dialog, _shell, reports);
+        Assert.Equal(new[] { "1. Принять", "2. Соединить", "3. Разделить", "4. Изменить", "5. Отправить" },
+            ops.Objects.Entries.Select(e => e.ListText));
+        var menu = ops.Objects.Entries.Select(e => e.ListText).ToList();
         _out.WriteLine(string.Join(" | ", menu));
-        Assert.DoesNotContain(menu, t => t.Contains("7. Расплавить"));
-        Assert.Equal("6. Расплавить/Смешать", menu[5]);
-        Assert.Equal("7. Разложить на вещества", menu[6]);
-        Assert.Equal("17. Одобрить/Отклонить", menu[^1]);
+        Assert.Same(reports.SavedReports, reports.Children[0]);
+        Assert.Equal(3, reports.Children.Count);
+        Assert.Equal(new[] { "1. Объекты", "2. Операции", "3. Извещения" },
+                // (12.10.2026: «Отчёты пользователя» – первое окно «Остатков и оборотов», пунктом их нет; 13.10.2026: «4. Трассировка»)
+            ops.Children.Select(c => c.MenuTitle).ToArray());
 
-        // Номера пунктов – подряд, без пропусков: «N. …» у каждого.
+        // Номера действий в компактном списке – подряд.
         for (var i = 0; i < menu.Count; i++)
         {
             Assert.StartsWith($"{i + 1}. ", menu[i]);
@@ -201,8 +193,10 @@ public sealed class MeltMenuMergeTests : IDisposable
     [Fact]
     public void Подсказки_к_сокращениям_полей()
     {
-        Assert.Equal("Количество→Масса", AL.Views.TraitTooltipConverter.FullNameOf("К→М"));
-        Assert.Equal("Масса→Количество", AL.Views.TraitTooltipConverter.FullNameOf("М→К"));
+        // С этапа 4 «новых измерителей» – один «К↔М» и пары с объёмом, длиной, площадью.
+        Assert.Equal("Количество ↔ Масса", AL.Views.TraitTooltipConverter.FullNameOf("К↔М"));
+        Assert.Equal("Масса ↔ Объём", AL.Views.TraitTooltipConverter.FullNameOf("М↔О"));
+        Assert.Null(AL.Views.TraitTooltipConverter.FullNameOf("М→К"));
         Assert.Equal("Формат", AL.Views.TraitTooltipConverter.FullNameOf("Фт"));
         Assert.Equal("Составные части", AL.Views.TraitTooltipConverter.FullNameOf("Сч"));
         Assert.Equal("Вещественный состав", AL.Views.TraitTooltipConverter.FullNameOf("Вщ"));

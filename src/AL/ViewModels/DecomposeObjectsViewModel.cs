@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -13,6 +11,9 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed class DecomposeObjectsViewModel : CurrentObjectsViewModel
 {
+    /// <summary>Абстрактный не раскладывают (решение пользователя, 04.10.2026).</summary>
+    protected override bool AllowsAbstract => false;
+
     private readonly IShellHost _shell;
 
     public DecomposeObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
@@ -33,10 +34,7 @@ public sealed class DecomposeObjectsViewModel : CurrentObjectsViewModel
     protected override int? LockedPlanned => PlannedNotObligation;
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
-    public override string MenuTitle => "7. Разложить на вещества";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
+    public override string MenuTitle => "6. Разложить на вещества";
 
     // Денежные объекты (правила г/д): раскладывать нельзя (к тому же они всегда простые).
     protected override bool AllowsMoney => false;
@@ -104,6 +102,9 @@ public sealed class DecomposeObjectsViewModel : CurrentObjectsViewModel
     /// <summary>Раскладывается ровно один объект — в выбор больше одного не добавить.</summary>
     public override int MaxChosen => 1;
 
+    /// <summary>Переключатель «Разделить» новой кнопки (ставит и снимает ObjectMenuViewModel; 27.10.2026) – окну выбора.</summary>
+    public DivideSwitch? Switch { get; set; }
+
     public override bool RunSelectionAction(IReadOnlyList<DataRowView> rows)
     {
         var ids = new List<int>();
@@ -149,12 +150,18 @@ public sealed class DecomposeObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new DecomposeSelectViewModel(Repo, AppState, Dialog, _shell, ids[0], name);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        DecomposeSelectViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = Switch?.Editor as DecomposeSelectViewModel ?? new DecomposeSelectViewModel(Repo, AppState, Dialog, _shell, ids[0], name) { Switch = Switch };
+            if (Switch?.Editor is null && !editor.Load())
+            {
+                return false;
+            }
         }
 
+        if (Switch is { } sw) sw.Editor = editor;
         var ok = _shell.ShowModal(editor);
         if (ok == true)
         {

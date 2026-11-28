@@ -1,9 +1,9 @@
-﻿using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 
@@ -60,6 +60,15 @@ public partial class MainWindow : Window
         Closed += (_, _) => Lang.Changed -= OnLanguageSwitched;
     }
 
+    /// <summary>
+    /// ЗАГОЛОВОК ОКНА – «Оператор: [Логин]» рядом со значком программы (решение пользователя, 26.10.2026): ставится после входа и
+    /// при смене языка; до входа (и без входа – тесты) заголовок пуст.
+    /// </summary>
+    private void ShowOperatorTitle()
+        => Title = Operators.SignInEnabled && !string.IsNullOrEmpty(Operators.CurrentLogin)
+            ? $"{Lang.T("Оператор:")} {Operators.CurrentLogin}"
+            : string.Empty;
+
     /// <summary>Список языков готов принимать выбор (после первичной установки).</summary>
     private bool _languageReady;
 
@@ -80,6 +89,7 @@ public partial class MainWindow : Window
     /// </summary>
     private void OnLanguageSwitched()
     {
+        ShowOperatorTitle();
         if (DataContext is not MainViewModel vm)
         {
             return;
@@ -110,12 +120,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnWindowPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (UiBusy.SuppressRepeatedMouseDown(e))
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowPreviewMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (UiBusy.SuppressRepeatedMouseUp(e))
+        {
+            e.Handled = true;
+        }
+    }
+
     /// <summary>
-    /// Вспышка блока «Текущий субъект»: ободок светлеет и вчетверо утолщается, и так
-    /// трижды. Утолщение идёт ВОВНУТРЬ — внешние границы блока не меняются, а поле
-    /// вокруг текста ужимается ровно на столько же, поэтому надписи не дёргаются.
-    /// Все анимации по завершении отпускают свойства (FillBehavior.Stop), чтобы
-    /// значения вернулись к заданным в разметке.
+    /// Вспышка блока «Текущий субъект»: ободок светлеет до белого и обратно, трижды; толщина
+    /// прежняя. Анимация по завершении отпускает свойство (FillBehavior.Stop).
     /// </summary>
     private void FlashSubjectBox()
     {
@@ -136,24 +159,7 @@ public partial class MainWindow : Window
             FillBehavior = FillBehavior.Stop
         });
 
-        // 2 → 8 по всем сторонам; отступ 16,12 → 10,6, чтобы содержимое осталось на месте.
-        CurrentSubjectBox.BeginAnimation(Border.BorderThicknessProperty, new ThicknessAnimation
-        {
-            To = new Thickness(8),
-            Duration = beat,
-            AutoReverse = true,
-            RepeatBehavior = times,
-            FillBehavior = FillBehavior.Stop
-        });
-
-        CurrentSubjectBox.BeginAnimation(Border.PaddingProperty, new ThicknessAnimation
-        {
-            To = new Thickness(10, 6, 10, 6),
-            Duration = beat,
-            AutoReverse = true,
-            RepeatBehavior = times,
-            FillBehavior = FillBehavior.Stop
-        });
+        // Толщина ободка не меняется (решение пользователя, 26.10.2026; прежде 2 → 8 с ужатием отступа).
     }
 
     /// <summary>
@@ -211,15 +217,52 @@ public partial class MainWindow : Window
     /// сохранённая прокрутка ставится ПОЗЖЕ него (приоритет ContextIdle ниже), иначе он её
     /// перебил бы.
     /// </summary>
+    /// <summary>Окно входа при запуске (App.ShowStartupGate); false – не вошли, программа закрывается.</summary>
+    public static Func<bool>? StartupGate { get; set; }
+
     private void OnFirstLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnFirstLoaded;
-        if (DataContext is not MainViewModel main || UserSettings.Current.Menu is not { } memory)
+        if (DataContext is not MainViewModel main)
         {
             return;
         }
 
+        // ВХОД В СИСТЕМУ – ДО ВСЕГО ПРОЧЕГО (замечание пользователя, 24.10.2026): прежде окно входа открывалось после восстановления
+        // страницы прошлого сеанса, и сперва мелькала её таблица. Окно – СРАЗУ ПОСЛЕ ПОКАЗА главного окна, до первой отрисовки
+        // (Normal выше Render), но НЕ внутри Loaded: вложенный цикл посреди показа оставлял окно свёрнутым, а заставку – открытой.
+        // Страница прошлого сеанса восстанавливается только после входа; не вошли – программа закрывается.
+        if (StartupGate is { } gate)
+        {
+            StartupGate = null;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (gate())
+                {
+                    ContinueFirstLoad(main);
+                }
+            }), System.Windows.Threading.DispatcherPriority.Normal);
+            return;
+        }
+
+        ContinueFirstLoad(main);
+    }
+
+    /// <summary>Заготовка запоминаемых окон и восстановление меню прошлого сеанса.</summary>
+    private void ContinueFirstLoad(MainViewModel main)
+    {
+        ShowOperatorTitle();
+
+        // ЗАПОМИНАЕМЫЕ ОКНА СТРОЯТСЯ ЗАРАНЕЕ, в простое после запуска (решение пользователя, 08.10.2026, этап 2; см. PageCache).
+        PageHost.Prebuild(main.PrebuildOrder(), TimeSpan.FromSeconds(2));
+
+        var memory = UserSettings.Current.Menu;
         main.RestoreMenu(memory);
+        if (memory is null)
+        {
+            return;
+        }
+
         Dispatcher.BeginInvoke(new Action(() =>
             FindChild<ScrollViewer>(Menu)?.ScrollToVerticalOffset(memory.Scroll)),
             System.Windows.Threading.DispatcherPriority.ContextIdle);
@@ -263,17 +306,130 @@ public partial class MainWindow : Window
         s.Save();
     }
 
-    /// <summary>
-    /// Горячая клавиша, действующая на любом экране: Ctrl+Shift+S переключает
-    /// «Показывать служебные операции (в таблицах)» — ту же галочку, что в
-    /// «Настройка → Параметры системы». Обрабатывается на предпросмотре (туннель),
-    /// поэтому срабатывает и внутри таблиц, и во встроенных окнах операций.
-    /// Сочетание не участвует в наборе текста, так что правке полей не мешает.
-    /// </summary>
+    /// <summary>Видимое окно объектов для общих горячих клавиш.</summary>
+    private CurrentObjectsView? ZeroObjectView => VisibleObjects(PageHost) is { IsVisible: true } view
+        && view.DataContext is CurrentObjectsViewModel { ShowsZeroObject: true } ? view : null;
+
+    private static CurrentObjectsView? VisibleObjects(DependencyObject parent)
+    {
+        if (parent is UIElement { IsVisible: false }) return null;
+        if (parent is CurrentObjectsView view && view.DataContext is CurrentObjectsViewModel { ShowsZeroObject: true }) return view;
+        for (var i = VisualTreeHelper.GetChildrenCount(parent) - 1; i >= 0; i--)
+            if (VisibleObjects(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+        return null;
+    }
+
+    private static HelpButton? VisibleHelp(DependencyObject parent)
+    {
+        if (parent is UIElement { IsVisible: false }) return null;
+        if (parent is HelpButton help) return help;
+        for (var i = VisualTreeHelper.GetChildrenCount(parent) - 1; i >= 0; i--)
+            if (VisibleHelp(VisualTreeHelper.GetChild(parent, i)) is { } found) return found;
+        return null;
+    }
+
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Keyboard.Modifiers == ModifierKeys.Alt
+            && (e.Key == Key.System ? e.SystemKey : e.Key) == Key.Left)
+        {
+            DependencyObject host = ModalHost is { IsVisible: true } ? ModalHost : PageHost;
+            e.Handled = e.IsRepeat || BackNavigation.Press(host);
+            return;
+        }
+
         if (DataContext is not MainViewModel vm)
         {
+            return;
+        }
+
+        // Ctrl+Alt+F – ЖУРНАЛ КОНТРОЛЯ БАЗЫ (недокументированная возможность, решение пользователя, 24.10.2026; DbGuard). С Alt клавиша
+        // приходит как Key.System.
+        if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Alt)
+            && (e.Key == Key.System ? e.SystemKey : e.Key) == Key.F)
+        {
+            StopSecondDigitWait();
+            e.Handled = true;
+            vm.Shell.ShowModal(new DbJournalPanel(vm.Shell, vm.Repo.ResolvedDbPath), blocksMenu: false);
+            return;
+        }
+
+        // ПОКА ОПЕРАТОР НЕ ВОШЁЛ (окно «Войти в Систему», 24.10.2026) – горячих клавиш нет: клавиши – окну входа.
+        if (vm.Shell.Overlays.Any(o => o is LoginPanel))
+        {
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Escape
+            && vm.Shell.OverlayContent is HelpView { DataContext: HelpViewModel helpViewModel })
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) helpViewModel.CloseCommand.Execute(null);
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F1)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat)
+            {
+                var help = VisibleHelp(vm.Shell.IsModalActive ? ModalHost : PageHost)
+                    ?? VisibleHelp(this);
+                (help ?? new HelpButton { Topic = vm.SelectedContent?.HelpTopic ?? string.Empty }).OpenHelp();
+            }
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F2
+            && vm.Shell.OverlayContent is null && ZeroObjectView is not null
+            && vm.FindPage<ObjectChooserViewModel>()?.ObjectMenu is { } zeroMenu)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) zeroMenu.IsZeroSelected = !zeroMenu.IsZeroSelected;
+            return;
+        }
+
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.F7
+            && vm.Shell.OverlayContent is null
+            && FindChild<CurrentObjectsView>(PageHost) is { IsVisible: true } templateObjects
+            && templateObjects.FindName("TemplatesButton") is Button { IsVisible: true, IsEnabled: true } templatesButton)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat)
+            {
+                templatesButton.Focus();
+                templatesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, templatesButton));
+            }
+            return;
+        }
+
+        // Клавиши списков работают и при сером выделении: фокус может оставаться в меню или поиске.
+        // Верхнее встроенное окно перекрывает страницу; его клавиши не выполняют действий под ним.
+        if (ListActionKeys.TryRunIn(vm.Shell.IsModalActive ? ModalHost : PageHost,
+                e.Key, Keyboard.Modifiers, e.OriginalSource as DependencyObject, e.IsRepeat))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Клавиши действий — только в «Объектах», вне полей ввода и открытых окон операций.
+        if (Keyboard.Modifiers == ModifierKeys.None
+            && e.Key is Key.Insert or Key.Delete or Key.F4 or Key.F5 or Key.F6
+            && vm.Shell.OverlayContent is null
+            && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or PasswordBox)
+            && FindChild<CurrentObjectsView>(PageHost) is { IsVisible: true } objectsView
+            && objectsView.DataContext is CurrentObjectsViewModel { Host: ObjectChooserViewModel })
+        {
+            if (e.IsRepeat || objectsView.RunObjectActionKey(e.Key))
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        // Ctrl+№, Ctrl+↓/↑ – пункт списка кнопки в окне выбора (07.10.2026, с 11.10.2026 – Ctrl; см. MainWindow.ActionKeys).
+        if (TryActionKey(e, vm))
+        {
+            e.Handled = true;
             return;
         }
 
@@ -400,6 +556,35 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Ctrl+P / Ctrl+O / Ctrl+I / Ctrl+U – РЕЖИМ ПРОСМОТРА показанного окна: таблица, форма, иконки, сеть (решение пользователя, 18.10.2026;
+        // ViewModeBox.SwitchIn – первый видимый переключатель, где режим есть).
+        if (Keyboard.Modifiers == ModifierKeys.Control && ViewModeBox.CodeOfKey(e.Key) is { } viewMode)
+        {
+            if (ViewModeBox.SwitchIn(ModalHost.Visibility == Visibility.Visible ? ModalHost : PageHost, viewMode))
+            {
+                StopSecondDigitWait();
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        // INSERT — «ДОБАВИТЬ ЗАПИСЬ» ПОКАЗАННОГО СПРАВОЧНИКА, ГДЕ БЫ НИ СТОЯЛ КУРСОР (решение пользователя, 04.10.2026):
+        // выделенная запись добавлению не нужна, а без неё фокус часто вне таблицы (в меню) и до справочника клавиша
+        // не доходила. В поле ввода Insert остаётся полю. F4 и Delete – у самой таблицы: им нужна строка.
+        if (Keyboard.Modifiers == ModifierKeys.None && e.Key == Key.Insert
+            && e.OriginalSource is not (System.Windows.Controls.Primitives.TextBoxBase or ComboBox or PasswordBox)
+            && ReferenceTableView.FindShown(ModalHost.Visibility == Visibility.Visible ? ModalHost : PageHost) is { } table
+            && table.TryAddRecordByKey())
+        {
+            StopSecondDigitWait();
+            e.Handled = true;
+            return;
+        }
+
+        // Ctrl+O, Ctrl+D, Ctrl+P (показ полей «Объём», «Длина», «Площадь») СНЯТЫ (решение пользователя, 06.10.2026):
+        // поля показываются всегда, их галочки в «Параметрах системы» скрыты.
+
         // ГОРЯЧИЕ КЛАВИШИ ОКНА ОТЧЁТА («Остатки и обороты», третье окно): Ctrl+0 — строки с
         // нулевыми значениями, Ctrl+Пробел — строки с пустым текстовым значением.
         //
@@ -430,16 +615,28 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Shift+0 — ТА ЖЕ ГАЛОЧКА «Не показывать строки и столбцы с нулевыми значениями» (решение
-        // пользователя, 25.09.2026), только в окне отчёта. Shift+0 – это ввод «)», поэтому в поле
-        // ввода (строка поиска) клавиша остаётся за полем.
+        // Shift+Пробел — ГАЛОЧКА «Не показывать ветви с пустым значением» (решение пользователя, 12.10.2026), только в окне отчёта; в поле
+        // ввода (строка поиска) клавиша остаётся за полем – там это пробел.
+        if (Keyboard.Modifiers == ModifierKeys.Shift
+            && e.Key == Key.Space
+            && vm.Shell.OverlayContent is AL.ViewModels.BalanceReportViewModel branchReport
+            && Keyboard.FocusedElement is not TextBox)
+        {
+            e.Handled = true;
+            branchReport.ToggleHideEmptyBranchesCommand.Execute(null);
+            return;
+        }
+
+        // Shift+0 — ГАЛОЧКА «Не показывать нули» (решение пользователя, 30.09.2026; с 25.09.2026 была
+        // запасной клавишей Ctrl+0 – «строки и столбцы с нулевыми значениями»), только в окне отчёта.
+        // Shift+0 – это ввод «)», поэтому в поле ввода (строка поиска) клавиша остаётся за полем.
         if (Keyboard.Modifiers == ModifierKeys.Shift
             && e.Key is Key.D0 or Key.NumPad0
             && vm.Shell.OverlayContent is AL.ViewModels.BalanceReportViewModel zeroReport
             && Keyboard.FocusedElement is not TextBox)
         {
             e.Handled = true;
-            zeroReport.ToggleHideZeroRowsCommand.Execute(null);
+            zeroReport.ToggleHideZeroValuesCommand.Execute(null);
             return;
         }
 
@@ -460,17 +657,33 @@ public partial class MainWindow : Window
         // вводит символ по коду — тем же приёмом набирают тире) и, кроме того, Alt в WPF
         // открывает доступ к подписям окна. Свободны только сочетания с Ctrl, поэтому разделы
         // различаются добавочной клавишей: Shift — отчёты, Alt — настройка.
-        if (Keyboard.Modifiers is (ModifierKeys.Control)
-                or (ModifierKeys.Control | ModifierKeys.Shift)
-                or (ModifierKeys.Control | ModifierKeys.Alt)
-            && DigitOf(e) is int position)
+        // РАЗДЕЛОВ ДВА (решение пользователя, 09.10.2026: «Действия» и «Отчёты» объединены): Ctrl+№ – «I. Действия», Ctrl+Alt+№ –
+        // «II. Настройка»; Ctrl+Shift+№ (прежде «Отчёты») раздела больше не открывает.
+        // CTRL И ALT ПОМЕНЯНЫ МЕСТАМИ (решение пользователя, 11.10.2026: «Ctrl удобнее» – им ходят внутри пункта): «I. Действия» –
+        // Alt+№, «II. Настройка» – по-прежнему Ctrl+Alt+№. Alt с дополнительной клавиатурой – ввод знака по коду (тире), поэтому
+        // у одного Alt – только цифры основного ряда.
+        // SHIFT+№ – ТОЖЕ «II. НАСТРОЙКА» (решение пользователя, 11.10.2026; Ctrl+Alt+№ остаётся). Shift+цифра – ввод знака (!, ", №…),
+        // поэтому в поле ввода клавиша остаётся полю (ShiftDigitFree), и только цифры основного ряда.
+        if ((Keyboard.Modifiers == ModifierKeys.Alt ? MainRowDigitOf(e)
+                : Keyboard.Modifiers == ModifierKeys.Shift && ShiftDigitFree() ? MainRowDigitOf(e)
+                : Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Alt) ? DigitOf(e)
+                : Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) ? DigitOf(e)   // «II. Отчёты» (28.10.2026)
+                : null) is int position)
         {
             var section = Keyboard.Modifiers switch
             {
-                ModifierKeys.Control => 0,                                  // I. Операции
-                ModifierKeys.Control | ModifierKeys.Shift => 1,             // II. Отчёты
+                ModifierKeys.Alt => 0,                                      // I. Действия
+                ModifierKeys.Control | ModifierKeys.Shift => 1,             // II. Отчёты (решение пользователя, 28.10.2026)
                 _ => 2                                                      // III. Настройка
             };
+
+            // Автоповтор удержанной цифры – не новое нажатие (иначе Alt+1, удержанный дольше полсекунды, становился «11»;
+            // ошибка пользователя с Ctrl+№, 26.10.2026, – см. DigitSequence).
+            if (e.IsRepeat)
+            {
+                e.Handled = true;
+                return;
+            }
 
             // Правка в ячейке доводится до конца ПЕРЕД переходом — как при щелчке мышью.
             // Иначе набранное в ячейке значение не успевало уйти в привязку, и переход по
@@ -499,8 +712,11 @@ public partial class MainWindow : Window
                 // С 7 НА 9 — с пунктами «18. Корреспонденция» и «19. Принять решение»: они
                 // стоят в том же разделе, и Ctrl+1, 8 / Ctrl+1, 9 должны вести на них. С
                 // 19.09.2026 пункт один – «18. Одобрить/Отклонить» (Ctrl+1, 8); девятки нет.
-                var target = position is >= 1 and <= 9 ? 10 + position
-                    : position == 10 ? 10                      // «0» после единицы — пункт 10
+                // ДВОЙКА ТОЖЕ ЖДЁТ ВТОРУЮ ЦИФРУ, где пунктов больше девятнадцати (05.10.2026: «20. Одобрить/Отклонить» –
+                // Ctrl+2, затем 0); у единицы – пункты 10…19, у двойки – 20…29.
+                var first = _secondDigitFirst;
+                var target = position is >= 1 and <= 9 ? first * 10 + position
+                    : position == 10 ? first * 10              // «0» после первой цифры — пункт 10 (20)
                     : 0;
 
                 if (target > 0 && OpenMenuItem(vm, pending, target))
@@ -509,7 +725,7 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                if (OpenMenuItem(vm, pending, 1))
+                if (OpenMenuItem(vm, pending, first))
                 {
                     e.Handled = true;
                 }
@@ -520,9 +736,9 @@ public partial class MainWindow : Window
             // ПЕРВАЯ ЕДИНИЦА В РАЗДЕЛЕ С ДВУЗНАЧНЫМИ НОМЕРАМИ: не переходим, а ждём вторую
             // цифру, пока держат Ctrl (у операций — с давних пор, у отчётов — с 10.09.2026:
             // Ctrl+Shift+1, затем 0 ведёт на «10. Поставщики объекта»).
-            if (position == 1 && HasSecondDigit(vm, section))
+            if (position is 1 or 2 && HasSecondDigit(vm, section, position))
             {
-                StartSecondDigitWait(vm, section);
+                StartSecondDigitWait(vm, section, position);
                 e.Handled = true;
                 return;
             }
@@ -535,31 +751,6 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (Keyboard.Modifiers != (ModifierKeys.Control | ModifierKeys.Shift))
-        {
-            return;
-        }
-
-        // Ctrl+Shift+S — служебные операции, с любого экрана.
-        if (e.Key == Key.S)
-        {
-            vm.ToggleServiceRecords();
-            e.Handled = true;
-            return;
-        }
-
-        // Ctrl+Shift+W — показ поля «Рабочее время», с любого экрана (W — work; буква Р
-        // занята русской раскладкой, а сочетания берутся по латинице).
-        if (e.Key == Key.W)
-        {
-            // ПРАВКУ ДОВОДИМ ДО КОНЦА ВО ВСЕХ ТАБЛИЦАХ ОКНА — не только в той, где курсор.
-            // Показ «Рв» добавляет и убирает СТРОКИ, а таблица с открытым редактором менять
-            // состав строк не даёт (см. EditFlow.CommitAllEdits).
-            EditFlow.CommitAllEdits(this);
-
-            vm.ToggleWorkTime();
-            e.Handled = true;
-        }
     }
 
     // ==================== Двузначный набор операции (Ctrl+1 и ещё цифра) ====================
@@ -581,16 +772,20 @@ public partial class MainWindow : Window
     /// 1 — отчёты, 2 — настройка (просьба 10.09.2026: у отчётов пунктов стало десять, и до
     /// последнего нужно добираться так же — Ctrl+Shift+1, затем 0).
     /// </summary>
-    private static bool HasSecondDigit(MainViewModel vm, int section)
-        => vm.Nodes.Count > section && vm.Nodes[section].Children.Count > 9;
+    /// <summary>Первая цифра двузначного набора: 1 (пункты 10…19) либо 2 (20…29).</summary>
+    private int _secondDigitFirst = 1;
 
-    private void StartSecondDigitWait(MainViewModel vm, int section)
+    private static bool HasSecondDigit(MainViewModel vm, int section, int first = 1)
+        => vm.Nodes.Count > section && vm.Nodes[section].Children.Count > first * 10 - 1;
+
+    private void StartSecondDigitWait(MainViewModel vm, int section, int first = 1)
     {
         StopSecondDigitWait();
 
         _awaitingSecondDigit = true;
         _secondDigitOwner = vm;
         _secondDigitSection = section;
+        _secondDigitFirst = first;
         _secondDigitTimer = new System.Windows.Threading.DispatcherTimer
         {
             // ЧЕТЫРЕ СЕКУНДЫ (было одна). Пунктов с двузначными номерами много (10–19), и
@@ -602,12 +797,13 @@ public partial class MainWindow : Window
         {
             var owner = _secondDigitOwner;
             var pending = _secondDigitSection;
+            var first = _secondDigitFirst;
             StopSecondDigitWait();
 
             // Время вышло — набранное считаем законченным: это первый пункт раздела.
             if (owner is not null)
             {
-                OpenMenuItem(owner, pending, 1);
+                OpenMenuItem(owner, pending, first);
             }
         };
 
@@ -627,23 +823,38 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Ctrl отпустили — двузначного набора не будет: исполняем то, что набрано (первый пункт раздела).
-    /// Ждать дольше нечего: продолжение набирают, НЕ ОТПУСКАЯ Ctrl.
+    /// Alt отпустили (пункты меню с 11.10.2026 – Alt+№) — двузначного набора не будет: исполняем то, что набрано (первый
+    /// пункт раздела). Ждать дольше нечего: продолжение набирают, НЕ ОТПУСКАЯ Alt.
     /// </summary>
     private void OnWindowPreviewKeyUp(object sender, KeyEventArgs e)
     {
-        if (!_awaitingSecondDigit || e.Key is not (Key.LeftCtrl or Key.RightCtrl))
+        OnActionKeyUp(e);
+
+        if (!_awaitingSecondDigit || (e.Key == Key.System ? e.SystemKey : e.Key) is not (Key.LeftAlt or Key.RightAlt))
         {
             return;
         }
 
         var owner = _secondDigitOwner;
         var pending = _secondDigitSection;
+        var first = _secondDigitFirst;
         StopSecondDigitWait();
         if (owner is not null)
         {
-            OpenMenuItem(owner, pending, 1);
+            OpenMenuItem(owner, pending, first);
         }
+    }
+
+    /// <summary>Shift+цифра не нужна набору: курсор не в поле ввода (текст, пароль, редактируемый список).</summary>
+    private static bool ShiftDigitFree()
+        => Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or PasswordBox)
+           && Keyboard.FocusedElement is not ComboBox { IsEditable: true };
+
+    /// <summary>Номер пункта – только по цифрам основного ряда (для одного Alt).</summary>
+    private static int? MainRowDigitOf(KeyEventArgs e)
+    {
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        return key is >= Key.D0 and <= Key.D9 ? DigitOf(e) : null;
     }
 
     /// <summary>
@@ -709,7 +920,8 @@ public partial class MainWindow : Window
     /// страница, первое окно всё равно проступало своим заголовком.
     ///
     /// Прозрачность, а не Visibility: разметка остаётся построенной, и возврат не стоит ничего —
-    /// панель просто проступает. Встроенному окну (ModalHost) это не мешает: оно лежит рядом,
+    /// панель просто проступает. На время перехода её закрывает снимок прежнего кадра, чтобы не было чёрной паузы.
+    /// Встроенному окну (ModalHost) это не мешает: оно лежит рядом,
     /// а не внутри панели.
     ///
     /// Метод статический: зовут его представления страниц, которым до окна не дотянуться иначе.
@@ -722,7 +934,24 @@ public partial class MainWindow : Window
             // просьбы могут перекрыться (удержанная Ctrl+«+» повторяется, пока её держат).
             // С простым признаком первый же возврат отпускал бы панель, хотя другой путь ещё
             // ждёт своего окна, — и первое окно проступило бы ровно там, где его прячут.
+            if (on && window._dimDepth == 0 && window.RightPane.ActualWidth > 0 && window.RightPane.ActualHeight > 0)
+            {
+                var dpi = VisualTreeHelper.GetDpi(window.RightPane);
+                var snapshot = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    (int)Math.Ceiling(window.RightPane.ActualWidth * dpi.DpiScaleX),
+                    (int)Math.Ceiling(window.RightPane.ActualHeight * dpi.DpiScaleY),
+                    dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+                snapshot.Render(window.RightPane);
+                snapshot.Freeze();
+                window.TransitionPreview.Source = snapshot;
+                window.TransitionPreview.Visibility = Visibility.Visible;
+            }
             window._dimDepth = on ? window._dimDepth + 1 : Math.Max(0, window._dimDepth - 1);
+            if (window._dimDepth == 0)
+            {
+                window.TransitionPreview.Visibility = Visibility.Collapsed;
+                window.TransitionPreview.Source = null;
+            }
 
             var dim = window._dimDepth > 0;
             window.RightPane.Opacity = dim ? 0d : 1d;
@@ -744,19 +973,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void QuickJump(MainViewModel vm, bool adding)
     {
-        if (adding)
-        {
-            if (vm.Nodes.Count > 0 && vm.Nodes[0].Children.Count > 0
-                && vm.Nodes[0].Children[0] is AL.ViewModels.AddOperationViewModel add
-                && OpenMenuItem(vm, 0, 1))
-            {
-                add.RequestEmptyForm();
-            }
-        }
-        else
-        {
-            OpenManualDeparture(vm);
-        }
+        // «Добавить» – действие «1. Выбрать объект» (09.10.2026): пустая форма – тем же путём, что ручное выбытие.
+        OpenManualDeparture(vm, adding);
     }
 
     /// <summary>Просьба открыть окно ручного выбытия уже стои́т в очереди (см. ниже).</summary>
@@ -771,90 +989,53 @@ public partial class MainWindow : Window
     /// «Рабочего времени» сдвинуло «Исправить» и «Отменить»), и вписанная сюда четырнадцатая
     /// позиция при следующем таком добавлении молча открывала бы чужую операцию.
     /// </summary>
-    private void OpenManualDeparture(MainViewModel vm)
+    private void OpenManualDeparture(MainViewModel vm, bool adding = false)
     {
         // ОДНА ПРОСЬБА ЗА РАЗ. Клавиша повторяется, пока её держат, а окно открывается
         // отложенно: без этого запора каждое повторение ставило бы в очередь своё окно, и
-        // пользователю пришлось бы закрывать их стопкой (у Ctrl+«+» ту же роль играет
-        // одноразовый признак PendingEmptyForm).
+        // пользователю пришлось бы закрывать их стопкой.
         if (_manualDepartureQueued || vm.Nodes.Count == 0)
         {
             return;
         }
 
-        var children = vm.Nodes[0].Children;
-        DeleteObjectsViewModel? deletion = null;
-        var position = 0;
-        for (var i = 0; i < children.Count; i++)
-        {
-            if (children[i] is DeleteObjectsViewModel found)
-            {
-                deletion = found;
-                position = i + 1;
-                break;
-            }
-        }
-
-        if (deletion is null)
+        // «Добавить» и «Удалить» живут в окне выбора «1. Объекты» – ищем по типу там же.
+        CurrentObjectsViewModel? action = adding ? vm.FindPage<AddObjectsViewModel>() : vm.FindPage<DeleteObjectsViewModel>();
+        if (action is null || vm.Shell.IsMenuBlocked)
         {
             return;
         }
 
-        // ПЕРВОЕ ОКНО НЕ ПОКАЗЫВАЕМ С САМОГО НАЖАТИЯ (замечание пользователя): по Ctrl+«−»
-        // человек ждёт окно ручного выбытия, а видел сначала список объектов — вместе с
-        // заголовком раздела, — и лишь потом окно поверх него. Гасим ДО перехода по меню:
-        // после перехода список уже прорисован, и гасить поздно.
-        DimShellPage(true);
-        if (!OpenMenuItem(vm, 0, position))
-        {
-            DimShellPage(false);
-            return;
-        }
-
+        // ОКНО – СРАЗУ ПОВЕРХ ТЕКУЩЕГО ЭКРАНА, БЕЗ ПЕРЕХОДА В «1. ОБЪЕКТЫ» (решение пользователя, 15.10.2026): прежде окно выбора
+        // сперва переключалось на «Добавить»/«Удалить», и под пригашенной панелью перечитывался и перестраивался список (~1 с на
+        // нажатие). Теперь пользователь остаётся там, где был.
+        CommitOpenEditor();
         _manualDepartureQueued = true;
-
-        // ЧЕРЕЗ ОЧЕРЕДЬ СООБЩЕНИЙ: переход по меню ещё идёт, и показывать встроенное окно
-        // поверх недостроенного экрана нельзя (тем же приёмом открывается пустая форма
-        // «Добавить» — см. AddOperationView.OpenEmptyRequested).
         Dispatcher.BeginInvoke(new Action(() =>
         {
             _manualDepartureQueued = false;
-
-            // За время ожидания пользователь мог уйти с пункта или открыть другое окно —
-            // тогда своего не показываем, а панель возвращаем: своего окна не будет.
-            if (DataContext is not MainViewModel now
-                || !ReferenceEquals(now.SelectedContent, deletion)
-                || now.Shell.IsModalActive)
+            // ПОВЕРХ ВСТРОЕННЫХ ОКОН, НЕ БЛОКИРУЮЩИХ МЕНЮ, – тоже («Трассировка», «Формы», отчёты; ошибка пользователя, 15.10.2026):
+            // окно ввода встаёт в стопку над ними, закрыв его, пользователь возвращается туда же. Окно действия (меню заблокировано) –
+            // нет: о нём спрашивает «Операция не завершена. Выйти?» до сюда.
+            if (DataContext is not MainViewModel now || now.Shell.IsMenuBlocked)
             {
-                DimShellPage(false);
                 return;
             }
 
-            // Песочные часы на время открытия — как и у того же действия кнопкой.
-            UiBusy.UntilRendered();
+            UiBusy.UntilRendered();   // песочные часы на время открытия – как у того же действия кнопкой
+            var menu = now.FindPage<ObjectChooserViewModel>()?.ObjectMenu;
+            var ran = menu is not null
+                ? menu.Run(null, System.Array.Empty<System.Data.DataRowView>(), blank: true,
+                    menu.EntryFor(adding ? ObjectMenuKind.Add : ObjectMenuKind.Delete))
+                : action.RunSelectionAction(System.Array.Empty<System.Data.DataRowView>());
+            if (!ran)
+            {
+                return;
+            }
 
-            // ПОСЛЕ ВЫБЫТИЯ ЭКРАН ОБНОВЛЯЕТСЯ — как и после того же действия кнопкой (см.
-            // CurrentObjectsView): отбор возвращается к текущему моменту, и список
-            // перечитывается. Иначе только что списанный объект остался бы на экране.
-            //
-            // НИЖНЮЮ ТАБЛИЦУ ВЫБОРА ЗДЕСЬ НЕ ЧИСТИМ, в отличие от пути кнопкой: там Ctrl
-            // нажимают ВМЕСТО отбора, уже сделанного в таблице, и оставлять его было бы
-            // странно. Клавишу же нажимают с любого экрана, отбора она не отменяет, а ручное
-            // выбытие отобранных объектов и не касается — они остаются на месте.
-            //
-            // Панель уже скрыта (выше, до перехода по меню); возвращаем её в любом случае —
-            // иначе после ошибки пользователь остался бы перед пустым местом.
-            try
-            {
-                if (deletion.RunSelectionAction(System.Array.Empty<System.Data.DataRowView>()))
-                {
-                    deletion.RefreshAfterOperation();
-                }
-            }
-            finally
-            {
-                DimShellPage(false);
-            }
+            // ПОСЛЕ ЗАПИСИ – как после всякого действия (в «1. Объекты» – на «Текущие объекты»; см. MainViewModel.AfterManualEntry).
+            // Нижнюю таблицу выбора не чистим: клавишу нажимают с любого экрана, отбора она не отменяет.
+            now.AfterManualEntry(action);
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
@@ -903,6 +1084,7 @@ public partial class MainWindow : Window
         FromActionKey = true;
         try
         {
+            EditFlow.ArmIfOkButton(button);   // ошибка поля – сперва без сообщения (07.10.2026)
             button.RaiseEvent(new RoutedEventArgs(
                 System.Windows.Controls.Primitives.ButtonBase.ClickEvent, button));
 
@@ -1335,7 +1517,8 @@ public partial class MainWindow : Window
     /// </summary>
     private void RestoreMenuSelection(MainViewModel vm)
     {
-        if (vm.SelectedContent is not { } current || current.IsSelected)
+        // Окно действия подсвечивается своим окном выбора (07.10.2026).
+        if ((vm.SelectedContent?.Host ?? vm.SelectedContent?.MenuOwner ?? vm.SelectedContent) is not { } current || current.IsSelected)
         {
             return;
         }
@@ -1389,20 +1572,10 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Одинарный клик по пункту с ветвями раскрывает/сворачивает его.</summary>
-    // ==================== Быстрый переход перетаскиванием ====================
+    // ==================== Быстрый переход на пункт меню ====================
 
     /// <summary>
-    /// Пункт меню принимает записи, если это экран выбора объектов и он согласен взять
-    /// столько строк, сколько тащат. Ветви («Операции», «Отчёты») ничего не принимают.
-    /// </summary>
-    private static CurrentObjectsViewModel? DropTarget(object sender, DragEventArgs e,
-        out System.Collections.Generic.List<System.Data.DataRowView> rows,
-        out System.Collections.Generic.List<DraggedObject> objects)
-        => DropTargetFor((sender as TreeViewItem)?.DataContext, e.Data, out rows, out objects);
-
-    /// <summary>
-    /// ТО ЖЕ, ЧТО <see cref="DropTarget"/>, НО БЕЗ МЫШИ: пункт задан своей моделью, перенос – его
+    /// ПУНКТ МЕНЮ ПРИНИМАЕТ ПЕРЕНОС: пункт задан своей моделью, перенос – его
     /// данными. Так же спрашивает и правое меню окон объектов (решение пользователя, 22.09.2026):
     /// оно дублирует перетаскивание, и правила у них обязаны быть одни.
     /// </summary>
@@ -1410,6 +1583,8 @@ public partial class MainWindow : Window
         out System.Collections.Generic.List<System.Data.DataRowView> rows,
         out System.Collections.Generic.List<DraggedObject> objects)
     {
+        target = Unhost(target);
+
         // Тащить можно из таблицы (строки списка) и с дерева (сами объекты) — форматы
         // разные, дальше всё общее.
         // Строки из ВЕРХНЕЙ таблицы (DragFormat) и из НИЖНЕЙ таблицы выбора
@@ -1431,8 +1606,9 @@ public partial class MainWindow : Window
             return null;
         }
 
-        // Операция берёт только один объект — несколько на неё не бросить.
-        if (vm.MaxChosen > 0 && count > vm.MaxChosen)
+        // Операция берёт только один объект — несколько на неё не бросить. Кроме окна выбора (решение пользователя, 09.10.2026):
+        // брошенное ложится в нижнюю таблицу, лишнее отклоняет кнопка при нажатии.
+        if (!vm.IsHosted && vm.MaxChosen > 0 && count > vm.MaxChosen)
         {
             return null;
         }
@@ -1452,14 +1628,11 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            // ВЫБЫВШИЙ ОБЪЕКТ принимают только СМОТРОВЫЕ экраны (История, Составные части,
-            // Вещественный состав) — им прошлое и интересно. Операции работают с тем, что есть
-            // в наличии, и такой объект в их списке не найдётся: раньше пункт зеленел, а после
+            // ВЫБЫВШИЙ ОБЪЕКТ не принимается: операции работают с тем, что есть в наличии, и такой объект в их списке не найдётся: раньше пункт зеленел, а после
             // броска приходило «объект не подходит или уже выбыл». Столбец «Дата выбытия» есть
             // не у всякого списка (его добавляют «Все объекты» и перетаскивание операции) —
             // нет столбца, значит и выбывших там быть не может.
-            if (!vm.OpensObjectViewer
-                && row.Row.Table.Columns.Contains("Дата выбытия")
+            if (row.Row.Table.Columns.Contains("Дата выбытия")
                 && row["Дата выбытия"] is not (null or DBNull))
             {
                 return null;
@@ -1477,7 +1650,7 @@ public partial class MainWindow : Window
             // списка это уже проверено в AcceptsRow, а узел дерева шёл мимо, и пункт зеленел
             // там, где бросок заведомо не пройдёт.
             if (vm.LockedPlannedKind is { } lp
-                && !CurrentObjectsViewModel.PlannedChoiceAccepts(lp, obj.Planned, obj.Obligation))
+                && !CurrentObjectsViewModel.PlannedChoiceAccepts(lp, obj.Planned, obj.Obligation, operationRestriction: true))
             {
                 return null;
             }
@@ -1491,53 +1664,42 @@ public partial class MainWindow : Window
                 return null;
             }
 
-            // ВЫБЫВШИЙ УЗЕЛ ДЕРЕВА («История объекта», «Составные части») – как выбывшая строка списка:
-            // только смотровые окна (решение пользователя, 25.09.2026). Прежде правое меню узла с
-            // потомками предлагало и действия, хотя объекта в наличии уже нет.
-            if (obj.Departed && !vm.OpensObjectViewer)
+            // ВЫБЫВШИЙ УЗЕЛ ДЕРЕВА («Сеть» «Трассировки») – как выбывшая строка списка: действиям не годится.
+            if (obj.Departed)
+            {
+                return null;
+            }
+
+            // ФОРМАТ (абстрактный, субъектный – 04–05.10.2026): «Я сам» и прочие люди, абстрактные – только туда,
+            // куда вступают (замечание пользователя: «Я сам» предлагался всем действиям).
+            if (!vm.AcceptsObjectName(obj.Name))
             {
                 return null;
             }
         }
 
-        return vm;
-    }
-
-    /// <summary>ОТРИЦАТЕЛЬНЫЙ ли объект в строке: плановое выбытие либо обязательство отдать.</summary>
-    private static bool RowIsNegative(System.Data.DataRowView r)
-    {
-        double N(params string[] names)
+        // ОБЪЕКТ ДОЛЖЕН БЫТЬ ВИДЕН В ОКНЕ ДЕЙСТВИЯ (решение пользователя, 08.10.2026): не проходит его фильтрацию – пункта нет.
+        // Проверки выше – быстрые, по памяти; здесь – сам список окна по навязанным отборам (CurrentObjectsViewModel.ShowsObjects).
+        var ids = new System.Collections.Generic.List<int>();
+        foreach (var r in rows)
         {
-            foreach (var c in names)
+            if (r.Row.Table.Columns.Contains("ID") && r["ID"] is not (null or DBNull))
             {
-                if (r.Row.Table.Columns.Contains(c) && r[c] is not (null or DBNull))
-                {
-                    return Convert.ToDouble(r[c]);
-                }
+                ids.Add(Convert.ToInt32(r["ID"]));
             }
-
-            return 0;
         }
 
-        return N("Количество", "К") < 0 || N("Масса", "М") < 0 || N("Сумма", "Н") < 0;
-    }
-
-    /// <summary>
-    /// ПРИНИМАЕТ ЛИ «ДОБАВИТЬ» ЭТОТ БРОСОК. Отрицательный (плановое выбытие, обязательство
-    /// отдать) объект — не образец для нового, а предполагаемое выбытие, и «Добавить» его не
-    /// принимает. Резерв под него через «Добавить» больше не создаётся (решение пользователя,
-    /// 17.09.2026): отрицательный и одноимённый положительный резервируются сами, при появлении
-    /// любого из них (см. AccessReferenceRepository.AutoReserveOfBlock).
-    /// </summary>
-    private static bool AddAcceptsDrop(IDataObject data)
-    {
-        if (data.GetData(ChosenTableController.DragFormat)
-            is not System.Collections.Generic.List<System.Data.DataRowView> rows || rows.Count == 0)
+        foreach (var o in objects)
         {
-            return false;
+            ids.Add(o.Id);
         }
 
-        return !rows.Any(RowIsNegative);
+        if (!vm.ShowsObjects(ids))
+        {
+            return null;
+        }
+
+        return vm;
     }
 
     /// <summary>Пункт, обведённый сейчас рамкой приёмника.</summary>
@@ -1561,6 +1723,7 @@ public partial class MainWindow : Window
     private static CurrentOperationsViewModel? OperationTarget(object? target, IDataObject data,
         out DraggedOperation? dragged)
     {
+        target = Unhost(target);
         dragged = data.GetData(DraggedOperation.DragFormat) as DraggedOperation;
 
         if (dragged is null
@@ -1570,61 +1733,7 @@ public partial class MainWindow : Window
             return null;
         }
 
-        return vm.Accepts(dragged.Number) ? vm : null;
-    }
-
-    /// <summary>
-    /// Пункт-приёмник для перетащенного ОБЪЕКТА в список операций («Текущие операции»):
-    /// курсор встанет на операцию, которой объект создан. Объект тащат из таблицы (строки)
-    /// или с дерева (сам объект).
-    /// </summary>
-    private static CurrentOperationsViewModel? OperationLocateTarget(object? target, IDataObject data)
-        => target is CurrentOperationsViewModel { LocatesDroppedObject: true } vm
-           // Тащат ОПЕРАЦИЮ (в переносе есть и её объекты) — искать по объекту создавшую его
-           // операцию незачем: она и есть то, что тащат.
-           && !data.GetDataPresent(DraggedOperation.DragFormat)
-           && (data.GetDataPresent(ChosenTableController.DragFormat)
-               || data.GetDataPresent(DraggedObject.DragFormat))
-            ? vm
-            : null;
-
-    /// <summary>
-    /// Пункт-приёмник для перетащенного ОБЪЕКТА в «Отменить»: определяется операция, которой
-    /// объект создан, и сразу предлагается к отмене. От предыдущего отличается тем, что
-    /// операция идёт В ДЕЙСТВИЕ экрана, а не просто под курсор.
-    /// </summary>
-    private static CurrentOperationsViewModel? OperationUndoTarget(object? target, IDataObject data)
-        => target is CurrentOperationsViewModel { UndoesDroppedObject: true } vm
-           // Тащат ОПЕРАЦИЮ — её отменяют напрямую (см. OperationTarget), а не через объект.
-           && !data.GetDataPresent(DraggedOperation.DragFormat)
-           && (data.GetDataPresent(ChosenTableController.DragFormat)
-               || data.GetDataPresent(DraggedObject.DragFormat))
-            ? vm
-            : null;
-
-    /// <summary>Идентификатор ПЕРВОГО перетаскиваемого объекта (из строки списка или с дерева).</summary>
-    private static bool TryGetDroppedObjectId(IDataObject data, out int id)
-    {
-        id = 0;
-
-        if (data.GetData(ChosenTableController.DragFormat)
-                is System.Collections.Generic.List<System.Data.DataRowView> rows
-            && rows.Count > 0 && rows[0].Row.Table.Columns.Contains("ID")
-            && rows[0]["ID"] is not (null or DBNull))
-        {
-            id = Convert.ToInt32(rows[0]["ID"]);
-            return true;
-        }
-
-        if (data.GetData(DraggedObject.DragFormat)
-                is System.Collections.Generic.List<DraggedObject> objects
-            && objects.Count > 0)
-        {
-            id = objects[0].Id;
-            return true;
-        }
-
-        return false;
+        return (!dragged.HasUndoMark || !vm.ShowActionButton) && vm.Accepts(dragged.Number) ? vm : null;
     }
 
     /// <summary>Щелчок по названию программы — страница помощи «О программе».</summary>
@@ -1636,79 +1745,28 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnNodeDragOver(object sender, DragEventArgs e)
-    {
-        // Операции и объекты тащат по-разному, но пункт меню принимает и то и другое.
-        //
-        // ОПЕРАЦИЮ разбираем здесь ТОЛЬКО на экранах операций («Исправить», «Отменить»): там она
-        // и есть предмет работы. Больше её не принимает никто (решение пользователя, 22.09.2026):
-        // созданных ею объектов в переносе больше нет, и общая ветка ниже откажет.
-        if (e.Data.GetDataPresent(DraggedOperation.DragFormat)
-            && sender is TreeViewItem { DataContext: CurrentOperationsViewModel })
-        {
-            var okOp = OperationTarget((sender as TreeViewItem)?.DataContext, e.Data, out _) is not null;
-            e.Effects = okOp ? DragDropEffects.Copy : DragDropEffects.None;
-            e.Handled = true;
-
-            var opItem = sender as TreeViewItem;
-            var isOpTarget = opItem?.DataContext is CurrentOperationsViewModel { AcceptsDroppedOperations: true };
-            Highlight(isOpTarget ? opItem : null, okOp);
-            ArmExpand(opItem);
-            AutoScroll(e);
-            return;
-        }
-
-        var node = (sender as TreeViewItem)?.DataContext;
-        var locateTarget = OperationLocateTarget(node, e.Data) ?? OperationUndoTarget(node, e.Data);
-        var ok = AcceptsDropOf(node, e.Data);
-        e.Effects = ok ? DragDropEffects.Copy : DragDropEffects.None;
-        e.Handled = true;
-
-        // Обводим пункт под курсором — как в проводнике. Недоступный обводим ТОЖЕ, но
-        // другим цветом: иначе непонятно, где находишься, и кажется, что программа не
-        // отвечает. Событие DragOver приходит непрерывно, пока мышь движется, поэтому
-        // подсветка успевает за курсором.
-        //
-        // А вот пункты, которые вообще не приёмники, не обводятся никак: ветви меню и
-        // простые списки («Текущие объекты», «Плановые объекты») — бросать в них объект
-        // бессмысленно, и намекать на это не нужно.
-        // ОПЕРАЦИЮ окна объектов не берут вовсе (решение пользователя, 22.09.2026: только
-        // «Исправить» и «Отменить») – и не обводятся над ней, даже красным.
-        var item = sender as TreeViewItem;
-        var operationDrag = e.Data.GetDataPresent(DraggedOperation.DragFormat);
-        var isTarget = (!operationDrag
-                        && (item?.DataContext is CurrentObjectsViewModel { AcceptsDroppedObjects: true }
-                            || item?.DataContext is AddOperationViewModel))
-                       || locateTarget is not null;
-        Highlight(isTarget ? item : null, ok);
-
-        // Ветвь под курсором раскрываем с задержкой, а прокрутку ведём по краям —
-        // иначе длинное меню при перетаскивании не обойти.
-        ArmExpand(sender as TreeViewItem);
-        AutoScroll(e);
-    }
+    /// <summary>
+    /// ПУНКТ «ВЫБРАТЬ ОБЪЕКТ» (ОПЕРАЦИЮ) ПРИНИМАЕТ ПЕРЕНОС ЗА ВЫБРАННОЕ В НЁМ ДЕЙСТВИЕ (07.10.2026): бросок на
+    /// окно выбора – бросок на его показанное окно действия.
+    /// </summary>
+    private static object? Unhost(object? node) => node is ActionHostViewModel host ? host.Active : node;
 
     /// <summary>
     /// ПРИМЕТ ЛИ ПУНКТ ЭТОТ ПЕРЕНОС ОБЪЕКТОВ – зелёный ободок при перетаскивании и строка в правом
     /// меню окон объектов (решение пользователя, 22.09.2026): одно правило на оба пути. Перенос
-    /// ОПЕРАЦИИ («Исправить», «Отменить») сюда не входит – его разбирает OnNodeDragOver отдельно.
+    /// ОПЕРАЦИИ («Исправить», «Отменить») сюда не входит – его разбирает разбор операции (OperationTarget) отдельно.
     /// </summary>
     private static bool AcceptsDropOf(object? node, IDataObject data)
-        => DropTargetFor(node, data, out _, out _) is not null
-           || OperationLocateTarget(node, data) is not null
-           || OperationUndoTarget(node, data) is not null
-           || (node is AddOperationViewModel
-               && data.GetDataPresent(ChosenTableController.DragFormat)
-               && AddAcceptsDrop(data));
+        => DropTargetFor(node, data, out _, out _) is not null;
 
     /// <summary>
     /// ПРИМЕТ ЛИ ПУНКТ ПЕРЕНОС – любой: и объектов, и ОПЕРАЦИИ. Перенос операции пункты-списки
     /// операций («Исправить», «Отменить») разбирают своим правилом (OperationTarget), прочие – как
-    /// объекты, ею созданные (они лежат в том же переносе). Ровно так решает OnNodeDragOver.
+    /// объекты, ею созданные (они лежат в том же переносе). Ровно так решает правое меню.
     /// </summary>
     private static bool MenuAccepts(object? node, IDataObject data)
         => node is AL.ViewModels.NavItemViewModel { IsDimmed: true } ? false // притушенный пункт ничего не принимает
-        : data.GetDataPresent(DraggedOperation.DragFormat) && node is CurrentOperationsViewModel
+        : data.GetDataPresent(DraggedOperation.DragFormat) && Unhost(node) is CurrentOperationsViewModel
             ? OperationTarget(node, data, out _) is not null
             : AcceptsDropOf(node, data);
 
@@ -1717,26 +1775,43 @@ public partial class MainWindow : Window
     /// Для правого меню окон объектов: там видны только доступные позиции (решение пользователя).
     /// </summary>
     internal System.Collections.Generic.List<(NavItemViewModel Section, NavItemViewModel Item)> DropTargetsFor(IDataObject data)
+        => DataContext is MainViewModel main ? DropTargetsOf(main, data) : new();
+
+    /// <summary>То же по модели главного окна (тест 149 зовёт без окна).</summary>
+    private static System.Collections.Generic.List<(NavItemViewModel Section, NavItemViewModel Item)> DropTargetsOf(
+        MainViewModel main, IDataObject data)
     {
         var result = new System.Collections.Generic.List<(NavItemViewModel, NavItemViewModel)>();
-        if (DataContext is not MainViewModel main)
-        {
-            return result;
-        }
 
         // ПУНКТ, НА КОТОРОМ СТОИШЬ, В МЕНЮ НЕ ПОПАДАЕТ (решение пользователя, 22.09.2026): бросок
-        // на свой же пункт ничего нового не открывает.
+        // на свой же пункт ничего нового не открывает. КРОМЕ ДЕЙСТВИЙ (решение пользователя, 04.10.2026):
+        // в окне выбора действия свой пункт кладёт строки в нижнюю таблицу выбора – как перетаскивание. Но не из окна поверх него
+        // («История» – сеть: пункт «История» там лишний, ты в ней; решение пользователя, 11.10.2026).
         var here = main.SelectedContent;
+
+        // ОДНА ОБЛАСТЬ ЧТЕНИЯ НА ВСЕ ПУНКТЫ (решение пользователя, 23.10.2026; тест 460): проба каждого действия (ShowsObjects)
+        // открывала свои соединения – 48 на меню, ~480 мс; одним соединением – ~85 мс. Пробы только читают.
+        using var memo = main.Repo.ReadMemo();
 
         void Walk(NavItemViewModel section, System.Collections.Generic.IEnumerable<NavItemViewModel> nodes)
         {
             foreach (var n in nodes)
             {
-                if (n.Children.Count > 0)
+                // ОКНО ВЫБОРА – ЕГО ДЕЙСТВИЯ ПОИМЁННО (решение пользователя, 07.10.2026): правое меню объектов
+                // прежнее – «Собрать», «Разрезать»…, а не «Выбрать объект».
+                if (n is ActionHostViewModel host)
+                {
+                    Walk(section, host.Actions);
+                }
+                else if (n.Children.Count > 0)
                 {
                     Walk(n, n.Children);
                 }
-                else if (!ReferenceEquals(n, here) && MenuAccepts(n, data))
+                else if ((!ReferenceEquals(n, here) || section is OperationsViewModel && !main.Shell.IsModalActive) && MenuAccepts(n, data)
+                         // МНОЖЕСТВЕННОЕ ВЫДЕЛЕНИЕ (решение пользователя, 09.10.2026): действие одного объекта – только при одном.
+                         && !(n is CurrentObjectsViewModel one && one.ChosenLimit > 0 && CountOf(data) > one.ChosenLimit)
+                         // ПРАВИЛА ВЫБОРА ЦЕЛИКОМ (решение пользователя, 11.10.2026): план с фактом, отрицательный не в одиночку.
+                         && !(n is CurrentObjectsViewModel set && RowsOf(data) is { Count: > 1 } many && !set.AcceptsRowSet(many)))
                 {
                     result.Add((section, n));
                 }
@@ -1758,6 +1833,17 @@ public partial class MainWindow : Window
         return result;
     }
 
+    /// <summary>Строки списка в переносе (верхняя либо нижняя таблица).</summary>
+    private static System.Collections.Generic.List<System.Data.DataRowView>? RowsOf(IDataObject data)
+        => data.GetData(ChosenTableController.DragFormat) as System.Collections.Generic.List<System.Data.DataRowView>
+           ?? data.GetData(ChosenTableController.DragRemoveFormat) as System.Collections.Generic.List<System.Data.DataRowView>;
+
+    /// <summary>Сколько объектов в переносе (строки списка и узлы дерева).</summary>
+    private static int CountOf(IDataObject data)
+        => ((data.GetData(ChosenTableController.DragFormat) as System.Collections.IList
+             ?? data.GetData(ChosenTableController.DragRemoveFormat) as System.Collections.IList)?.Count ?? 0)
+           + ((data.GetData(DraggedObject.DragFormat) as System.Collections.IList)?.Count ?? 0);
+
     /// <summary>Завести отсчёт до раскрытия ветви под курсором.</summary>
     private void ArmExpand(TreeViewItem? item)
     {
@@ -1775,29 +1861,29 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// Прокрутка меню, когда курсор у его края. Иначе до пунктов, не поместившихся на
-    /// экран, с зажатой кнопкой не добраться.
-    /// </summary>
-    private void AutoScroll(DragEventArgs e)
+    /// <summary>Разметка показанного списка объектов (у окна выбора – одна на все его действия).</summary>
+    private CurrentObjectsView? ShownObjectsView(CurrentObjectsViewModel shown)
     {
-        var scroll = FindChild<System.Windows.Controls.ScrollViewer>(Menu);
-        if (scroll is null)
+        CurrentObjectsView? Find(DependencyObject root)
         {
-            return;
+            for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is CurrentObjectsView { IsVisible: true } v && ReferenceEquals(v.DataContext, shown))
+                {
+                    return v;
+                }
+
+                if (Find(child) is { } deeper)
+                {
+                    return deeper;
+                }
+            }
+
+            return null;
         }
 
-        const double edge = 28;
-        var y = e.GetPosition(scroll).Y;
-
-        if (y < edge)
-        {
-            scroll.LineUp();
-        }
-        else if (y > scroll.ViewportHeight - edge)
-        {
-            scroll.LineDown();
-        }
+        return Find(PageHost);
     }
 
     private static T? FindChild<T>(DependencyObject? root) where T : DependencyObject
@@ -1823,19 +1909,6 @@ public partial class MainWindow : Window
         }
 
         return null;
-    }
-
-    private void OnNodeDragLeave(object sender, DragEventArgs e)
-    {
-        e.Handled = true;
-
-        // Уход с пункта гасит рамку только на нём: курсор мог перейти на соседний,
-        // и его подсветку снимать нельзя.
-        if (ReferenceEquals(_dropHighlighted, sender))
-        {
-            Highlight(null);
-            ArmExpand(null);
-        }
     }
 
     /// <summary>
@@ -1865,82 +1938,13 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Записи брошены на пункт меню: открываем эту операцию и сразу отдаём ей объекты —
-    /// окно выбора остаётся за кадром, ведь выбор уже сделан.
-    /// </summary>
-    private void OnNodeDrop(object sender, DragEventArgs e)
-    {
-        e.Handled = true;
-        Highlight(null);
-        ArmExpand(null);
-        DropOnto((sender as TreeViewItem)?.DataContext, e.Data);
-    }
-
-    /// <summary>
     /// БРОСОК НА ПУНКТ МЕНЮ БЕЗ МЫШИ: пункт задан моделью, объекты – данными переноса. Так
-    /// бросает и перетаскивание (OnNodeDrop), и правое меню окон объектов (решение
+    /// бросает правое меню окон объектов (перетаскивание на меню снято 09.10.2026) (решение
     /// пользователя, 22.09.2026) – путь один, и результат один.
     /// </summary>
     internal void DropOnto(object? node, IDataObject data)
     {
-        // «Добавить» принимает ОБЪЕКТЫ: форма откроется с их названиями и
-        // характеристиками — обратное к переходам, где объект тащат в операцию.
-        if (node is AddOperationViewModel add
-            && DataContext is MainViewModel addMain
-            && data.GetData(ChosenTableController.DragFormat)
-                is System.Collections.Generic.List<System.Data.DataRowView> addRows
-            && addRows.Count > 0)
-        {
-            Highlight(null);
-            ArmExpand(null);
-
-            // Отрицательный объект окно не принимает (см. AddAcceptsDrop): курсор показал
-            // запрет, здесь молча выходим.
-            if (!AddAcceptsDrop(data))
-            {
-                return;
-            }
-
-            // Переносим название И ЧИСЛА: образец должен повторять объект, а не только
-            // его имя. Столбцы в списках названы коротко — «К», «М», «Н».
-            var dropped = new System.Collections.Generic.List<AddOperationViewModel.DroppedObject>();
-            foreach (var row in addRows)
-            {
-                // Имена ПОЛЕЙ, а не заголовков столбцов: в списках они показаны коротко
-                // («К», «М», «Н»), но в самой таблице зовутся полностью. Читал заголовки —
-                // и числа не переносились вовсе.
-                string Text(params string[] names)
-                {
-                    foreach (var column in names)
-                    {
-                        if (row.Row.Table.Columns.Contains(column)
-                            && row[column] is not (null or DBNull))
-                        {
-                            return row[column].ToString() ?? string.Empty;
-                        }
-                    }
-
-                    return string.Empty;
-                }
-
-                var name = Text("Название");
-                if (name.Length == 0)
-                {
-                    continue;
-                }
-
-                dropped.Add(new AddOperationViewModel.DroppedObject(
-                    name,
-                    Text("Количество", "К"),
-                    Text("Масса", "М"),
-                    Text("Сумма", "Н")));
-            }
-
-            addMain.Navigate(add);
-            add.IsSelected = true;
-            add.RequestObjects(dropped);
-            return;
-        }
+        node = Unhost(node);
 
         // Операция: экран открывается сразу с ней.
         if (OperationTarget(node, data, out var dragged) is { } opTarget
@@ -1954,171 +1958,55 @@ public partial class MainWindow : Window
             return;
         }
 
-        // Объект брошен на «Отменить» → операция-создатель сразу идёт в отмену.
-        if (OperationUndoTarget(node, data) is { } undoTarget
-            && DataContext is MainViewModel undoMain
-            && TryGetDroppedObjectId(data, out var undoObjectId))
-        {
-            Highlight(null);
-            ArmExpand(null);
-
-            var undoSource = undoMain.SelectedContent;
-            undoTarget.ReturnToSource = undoSource is null
-                ? null
-                : () =>
-                {
-                    undoMain.Navigate(undoSource);
-                    undoSource.IsSelected = true;
-                };
-
-            undoMain.ProgrammaticSelection = undoTarget;
-            undoMain.Navigate(undoTarget);
-            undoTarget.IsSelected = true;
-            undoTarget.RequestActionByObject(undoObjectId);
-            return;
-        }
-
-        // Объект брошен на «Текущие операции» → встать на операцию, которой он создан.
-        if (OperationLocateTarget(node, data) is { } locTarget
-            && DataContext is MainViewModel locMain
-            && TryGetDroppedObjectId(data, out var locObjectId))
-        {
-            Highlight(null);
-            ArmExpand(null);
-
-            // ОТКУДА ТАЩИЛИ — запоминаем ДО перехода. Если операция найдётся только по снятии
-            // отбора, а пользователь снимать откажется, ему возвращают тот экран, с которого
-            // он начал: бросок не удался, и оставлять его в чужом списке незачем.
-            locMain.ProgrammaticSelection = locTarget;
-
-            var dropSource = locMain.SelectedContent;
-            locTarget.ReturnToSource = dropSource is null
-                ? null
-                : () =>
-                {
-                    locMain.Navigate(dropSource);
-                    dropSource.IsSelected = true;
-                };
-
-            locMain.Navigate(locTarget);
-            locTarget.IsSelected = true;
-            locTarget.LocateByObject(locObjectId);
-            return;
-        }
-
         if (DropTargetFor(node, data, out var rows, out var objects) is not { } target
             || DataContext is not MainViewModel main)
         {
             return;
         }
 
-        // Смотровые отчёты по ОДНОМУ объекту (История, Составные части, Вещественный состав)
-        // открываются ПРЯМО по перетащенному объекту — в т. ч. ВЫБЫВШЕМУ (перетащенному из «Все
-        // объекты»). Сам смотровой экран (первое окно выбора) не показываем — сразу открываем
-        // дерево/состав по объекту.
+        // КЛЮЧИ СТРОК – ДО ПЕРЕХОДА (ошибка пользователя, 09.10.2026): у окна выбора одна таблица на все действия
+        // (ActionHostViewModel.SharedData), и переход на другое действие того же окна («Собрать» из правого меню строки
+        // «2. Выбрать объект») перезаполняет её – строки удалены, чтение «ID» бросало RowNotInTableException.
         //
-        // ПЕРЕХОД В МЕНЮ ОБЯЗАТЕЛЕН. Прежде эта ветка выходила ДО Navigate, и получался
-        // парадокс: открыта «История», а в меню подсвечены «Текущие объекты» — там, откуда
-        // тащили. Но и просто переставить Navigate выше нельзя: переход уничтожает таблицу
-        // источника, а вместе с ней и DataRowView, из которого читается объект. Поэтому
-        // сначала СНИМАЕМ КОПИЮ нужных значений (объекту-приёмнику нужны только «ID» и
-        // «Название»), затем переходим, и лишь затем открываем окно — уже по копии, которая
-        // ни от какой живой таблицы не зависит.
-        if (target.OpensObjectViewer && rows.Count > 0
-            && !string.Equals(rows[0].Row.Table.TableName, "Справочник объектов",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            var detached = DetachObjectRow(rows[0]);
-            main.Navigate(target);
-            target.IsSelected = true;
-
-            if (detached is not null)
-            {
-                target.RunSelectionAction(new[] { detached });
-            }
-
-            return;
-        }
-
-        // ТО ЖЕ САМОЕ, НО ДЛЯ СТРОКИ СПРАВОЧНИКА («Добавить», экран «Объекты»): там «ID» — это
-        // ОБРАЗЕЦ (название), а не объект, поэтому сперва находим по нему сам объект — текущий,
-        // а нет такого, то последний выбывший.
-        //
-        // ПРЕЖДЕ ЭТА ВЕТКА ШЛА ОБЩИМ ПУТЁМ, через таблицу выбора экрана, и выбывший объект в
-        // ней не находился: список смотрового окна показывает наличие. Пользователь получал
-        // «объект уже выбыл» на «Историю» — окно, которое как раз про выбывших (замечено им).
-        // Из «Все объекты» тот же объект открывался, потому что там строка не справочная и шла
-        // веткой выше.
-        if (target.OpensObjectViewer && rows.Count > 0
-            && string.Equals(rows[0].Row.Table.TableName, "Справочник объектов",
-                StringComparison.OrdinalIgnoreCase)
-            && rows[0].Row.Table.Columns.Contains("ID") && rows[0]["ID"] is not (null or DBNull))
-        {
-            var objectId = target.ResolveObjectByCatalog(Convert.ToInt32(rows[0]["ID"]));
-
-            var name = rows[0].Row.Table.Columns.Contains("Название")
-                       && rows[0]["Название"] is not (null or DBNull)
-                ? rows[0]["Название"].ToString() ?? string.Empty
-                : string.Empty;
-
-            main.Navigate(target);
-            target.IsSelected = true;
-
-            if (objectId > 0)
-            {
-                var copy = new System.Data.DataTable("Объекты");
-                copy.Columns.Add("ID", typeof(int));
-                copy.Columns.Add("Название", typeof(string));
-                copy.Rows.Add(objectId, name);
-                target.RunSelectionAction(new[] { copy.DefaultView[0] });
-            }
-            else
-            {
-                // ПРИЧИНУ НАЗЫВАЕМ ТОЧНО, теми же словами, что и общий путь через таблицу
-                // выбора: «не выбран субъект» (−1) и «объектов по образцу нет» (0) — это
-                // разные причины и разные действия человека. Общее «объект не подходит для
-                // этой операции» здесь было бы вдобавок неправдой: смотровое окно не операция.
-                target.ShowCatalogResolveFailure(objectId);
-            }
-
-            return;
-        }
-
-        // ТО ЖЕ САМОЕ, НО ДЛЯ УЗЛА ДЕРЕВА ИЛИ СТРОКИ СЕТИ (решение пользователя, 10.09.2026):
-        // строки списка у такого переноса нет — есть номер объекта. Прежде он шёл общим путём,
-        // через таблицу выбора смотрового окна, а она показывает НАЛИЧИЕ, и ВЫБЫВШИЙ объект в
-        // ней не находился: приходило «объект уже выбыл – операция с ним невозможна». Между тем
-        // вещественность и вложенность у выбывшего объекта определяются ничуть не хуже, чем у
-        // текущего, — как и его история с поставщиками. Открываем отчёт прямо по объекту.
-        if (target.OpensObjectViewer && rows.Count == 0 && objects.Count > 0)
-        {
-            main.Navigate(target);
-            target.IsSelected = true;
-            target.RunSelectionActionById(objects[0].Id);
-            return;
-        }
-
-        main.Navigate(target);
-        target.IsSelected = true;
-
         // Строки могут прийти ИЗ СПРАВОЧНИКА («Добавить»/экран «Объекты»): там «ID» — это
         // ссылка справочника (образец), а не сам объект. Операции нужен текущий объект —
         // находим его по образцу (единственный у субъекта). Обычные строки списка объектов
         // (у их таблицы нет имени «Справочник объектов») передаём как раньше.
-        if (rows.Count > 0
-            && string.Equals(rows[0].Row.Table.TableName, "Справочник объектов",
-                StringComparison.OrdinalIgnoreCase))
-        {
-            var catalogRefs = rows.ConvertAll(r => Convert.ToInt32(r["ID"]));
-            target.RequestChosenFromCatalog(catalogRefs);
-            return;
-        }
+        var fromCatalog = rows.Count > 0
+            && string.Equals(rows[0].Row.Table.TableName, "Справочник объектов", StringComparison.OrdinalIgnoreCase);
 
         // Объекты передаём экрану ЧЕРЕЗ ЕГО ТАБЛИЦУ ВЫБОРА, а не напрямую в действие:
         // иначе, нажав «Назад» во втором окне, пользователь увидел бы пустой выбор.
         var ids = rows.Count > 0
             ? rows.ConvertAll(r => Convert.ToInt32(r["ID"]))
             : objects.ConvertAll(o => o.Id);
+
+        // ДЕЙСТВИЕ ТОГО ЖЕ ОКНА ВЫБОРА – ВТОРОЕ ОКНО СРАЗУ, без перехода и перестройки списка (решение пользователя, 21.10.2026; см.
+        // CurrentObjectsView.RunFromMenu). Свой пункт (строки – в нижнюю таблицу), образцы справочника, действия, которым сперва нужен
+        // субъект или ещё объекты, – прежним путём. Не удалось («Назад», отказ) – тоже прежним, но без повторного запуска.
+        if (!fromCatalog && main.Shell.OverlayContent is null
+            && target is { AutoRunAfterChosen: true, Host: { } targetHost } && ids.Count >= target.MinChosen
+            && main.SelectedContent is CurrentObjectsViewModel { Host: { } shownHost } shown
+            && ReferenceEquals(targetHost, shownHost) && !ReferenceEquals(target, shown)
+            && ShownObjectsView(shown) is { } view)
+        {
+            var direct = view.RunFromMenu(target, ids);
+            if (direct == true)
+            {
+                return;
+            }
+
+            target.NoAutoRunOnce = direct == false;
+        }
+
+        main.Navigate(target);
+        target.IsSelected = true;
+
+        if (fromCatalog)
+        {
+            target.RequestChosenFromCatalog(ids);
+            return;
+        }
 
         target.RequestChosen(ids);
     }
@@ -2155,7 +2043,7 @@ public partial class MainWindow : Window
         if (ownHeaderClick && !item.HasItems
             && item.DataContext is NavItemViewModel { IsSelected: true } navItem
             && DataContext is MainViewModel navVm
-            && navVm.Shell.IsModalActive)
+            && (navVm.Shell.IsModalActive || ReferenceEquals(navVm.SelectedContent?.MenuOwner, navItem)))
         {
             CommitOpenEditor();
             _pendingNav = null;
@@ -2182,9 +2070,11 @@ public partial class MainWindow : Window
             return;
         }
 
-        ExpandBranch(item, !item.IsExpanded);
-
-        // Не помечаем e.Handled — выбор пункта продолжается штатно.
+        if (e.ClickCount == 2)
+        {
+            ExpandBranch(item, !item.IsExpanded);
+            e.Handled = true;
+        }
     }
 
     /// <summary>
@@ -2209,34 +2099,6 @@ public partial class MainWindow : Window
 
         // Пунктов не-модели в меню нет; на всякий случай — SetCurrentValue, он привязку не рвёт.
         item.SetCurrentValue(TreeViewItem.IsExpandedProperty, expanded);
-    }
-
-    /// <summary>Одинарный клик по блоку «Текущий субъект» — переход к выбору субъекта.</summary>
-    /// <summary>
-    /// Отвязать строку объекта от её таблицы: копия «ID» и «Название» в собственной таблице
-    /// из одной строки. Нужна перед переходом по меню — переход перечитывает экран-источник,
-    /// и его DataRowView становится негодным (строка удалена вместе с таблицей). Смотровым
-    /// экранам («История», «Составные части», «Вещественный состав») этих двух полей хватает:
-    /// остальное они читают из базы по ID. Нет «ID» — вернуть нечего.
-    /// </summary>
-    private static System.Data.DataRowView? DetachObjectRow(System.Data.DataRowView row)
-    {
-        var source = row.Row.Table;
-        if (!source.Columns.Contains("ID") || row["ID"] is null or DBNull)
-        {
-            return null;
-        }
-
-        var copy = new System.Data.DataTable(source.TableName);
-        copy.Columns.Add("ID", typeof(int));
-        copy.Columns.Add("Название", typeof(string));
-
-        var name = source.Columns.Contains("Название") && row["Название"] is not (null or DBNull)
-            ? row["Название"].ToString() ?? string.Empty
-            : string.Empty;
-
-        copy.Rows.Add(Convert.ToInt32(row["ID"]), name);
-        return copy.DefaultView[0];
     }
 
     private void OnCurrentSubjectClick(object sender, MouseButtonEventArgs e)

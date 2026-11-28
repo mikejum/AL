@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -38,22 +36,15 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
 
         // Контрагент, выбранный последним в пределах сеанса, подставляется сам.
         var remembered = appState.LastCounterpartyId;
-        if (remembered is int id && id != (CurrentSubjectId() ?? 0))
+        if (remembered is int id)
         {
             _counterpartyId = id;
             _counterpartyName = appState.LastCounterpartyName;
         }
 
-        // Текущим субъектом могут сделать самого контрагента — тогда подстановку забываем
-        // (см. ForgetCounterpartyIfSelf). Окно живёт до конца работы программы, отписка не нужна.
+        // Выбранный субъект может стать текущим: допустимость проверяется при выполнении действия.
         appState.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName == nameof(IAppState.CurrentSubjectId)
-                || e.PropertyName == nameof(IAppState.CurrentSubjectName))
-            {
-                ForgetCounterpartyIfSelf();
-            }
-
             // ЗАПОМНЕННЫЙ КОНТРАГЕНТ СБРОШЕН (очистка базы, см. SystemParametersViewModel) —
             // забываем и здесь: субъекта в базе больше нет.
             if (e.PropertyName == nameof(IAppState.LastCounterpartyId)
@@ -102,30 +93,76 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
         OnPropertyChanged(nameof(SecondActionTooltip));
     }
 
-    /// <summary>
-    /// СМЕНИЛСЯ ТЕКУЩИЙ СУБЪЕКТ. Окно живёт всё время работы программы (это пункт меню), а
-    /// контрагента подставляет по памяти сеанса — и человек мог сделать текущим субъектом
-    /// как раз его. Тогда подстановку забываем: контрагента выберут заново.
-    /// </summary>
-    private void ForgetCounterpartyIfSelf()
+    /// <summary>Выбор текущего субъекта разрешён для потребления, прочие действия отказывают с подсветкой поля.</summary>
+    protected bool RejectSelfCounterparty()
     {
         if (CounterpartyIsSelf(_counterpartyId))
         {
-            ForgetCounterparty();
+            ShowMissingSubject(SubjectChoiceRules.SelfOnlyConsumption);
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Выбранный субъект (0 – не выбран): поле «Субъект:» окна выбора общее на все действия.</summary>
+    public int SubjectId => _counterpartyId;
+
+    /// <summary>
+    /// ПРИНЯТЬ СУБЪЕКТА, ВЫБРАННОГО В ДРУГОМ ДЕЙСТВИИ того же окна выбора (решение пользователя, 07.10.2026):
+    /// поле одно. Годится ли он этому действию (чужой, свой, работник), проверяет, как прежде, запуск действия.
+    /// </summary>
+    public void AdoptSubject(int id, string name)
+    {
+        if (id == _counterpartyId)
+        {
+            return;
+        }
+
+        _counterpartyId = id;
+        _counterpartyName = name;
+        OnPropertyChanged(nameof(CounterpartyName));
+        OnPropertyChanged(nameof(SecondActionEnabled));
+        OnPropertyChanged(nameof(SecondActionTooltip));
+    }
+
+    /// <summary>
+    /// КРЕСТИК ОЧИСТКИ ПОЛЯ «СУБЪЕКТ:» (решение пользователя, 27.10.2026): субъект забывается и в памяти сеанса –
+    /// поле общее на все действия, прочие окна сделок забывают его вслед (подписка на LastCounterpartyId).
+    /// </summary>
+    public void ClearSubject()
+    {
+        ForgetCounterparty();
+        if (AppState.LastCounterpartyId is not null)
+        {
+            AppState.LastCounterpartyId = null;
+            AppState.LastCounterpartyName = string.Empty;
         }
     }
 
     /// <summary>Панель контрагента показана прямо здесь — отдельного окна для него нет.</summary>
     public override bool ShowCounterpartyBar => true;
 
+    public bool RunTemplateGive(IReadOnlyList<NavItemViewModel> actions, IReadOnlyList<DataRowView> rows, GiveKind initial)
+        => new GiveFlow(actions, Repo, AppState, Dialog, _shell).Run(_counterpartyId, _counterpartyName, rows, initial);
+
     public override string CounterpartyName => _counterpartyName;
+
+    /// <summary>Поставить контрагента по объекту-субъекту, перетащенному на поле.</summary>
+    public void AdoptSubjectObject(int subjectId, string subjectName)
+    {
+        _counterpartyId = subjectId;
+        _counterpartyName = subjectName;
+        AppState.LastCounterpartyId = subjectId;
+        AppState.LastCounterpartyName = subjectName;
+        OnPropertyChanged(nameof(CounterpartyName));
+        OnPropertyChanged(nameof(SecondActionEnabled));
+        OnPropertyChanged(nameof(SecondActionTooltip));
+    }
 
     /// <summary>Выбрать контрагента-получателя.</summary>
     public override void PickCounterparty()
     {
-        var current = CurrentSubjectId() ?? 0;
-
-        var panel = new SubjectPickPanel(Repo, _shell, Dialog, current);
+        var panel = new SubjectPickPanel(Repo, _shell, Dialog);
         if (_shell.ShowModal(panel) != true || panel.ChosenId == 0)
         {
             return;
@@ -156,9 +193,6 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
     public override string MenuTitle => "11. Обменять";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
 
     public override string HeaderText => Step(1, "Выбрать текущие объекты (передача)");
 
@@ -193,8 +227,19 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
     ///
     /// Теперь оно ведёт себя как у «Передать» и «Одолжить»: объекты ложатся в нижнюю таблицу
     /// выбора, человек их видит и сам решает, когда идти дальше.
+    ///
+    /// СУБЪЕКТ УЖЕ ВЫБРАН – СРАЗУ ВТОРОЕ ОКНО (решение пользователя, 18.10.2026): дополнительного выбора
+    /// не требуется, и правое меню ведёт себя как у прочих действий. Не выбран – как прежде, объекты ждут в
+    /// нижней таблице, пока его выберут.
     /// </summary>
-    public override bool AutoRunAfterChosen => false;
+    public override bool AutoRunAfterChosen => _counterpartyId != 0;
+
+    /// <summary>
+    /// СУБЪЕКТ НЕ ВЫБРАН – ПОЛЕ «СУБЪЕКТ:» МИГАЕТ ПРИ ПЕРЕХОДЕ ПРАВЫМ МЕНЮ (решение пользователя, 26.10.2026; прежде – только «Потребить» и
+    /// «Выплатить зарплату»): «Передать», «Получить», «Обменять», «Дать в долг», «Взять в долг» – объекты ложатся в нижнюю таблицу, поле
+    /// подсказывает, что выбрать дальше.
+    /// </summary>
+    public override bool FlashesMissingSubject => true;
 
     /// <summary>
     /// «ВЫБРАТЬ ДЛЯ ОБМЕНА», а не «для передачи» (решение пользователя): это первое окно
@@ -213,6 +258,28 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
     public override bool SupportsManualEntry => true;
 
     /// <summary>
+    /// «Ctrl+» у кнопки – там, где ручной ввод есть: «Передать», «Получить», «Обменять», «Дать в долг»,
+    /// «Попросить в долг» (решение пользователя, 08.10.2026; у второй кнопки Ctrl тоже открывает пустое окно).
+    /// </summary>
+    public override bool ShowsCtrlHint => SupportsManualEntry;
+
+    /// <summary>
+    /// ОБМЕН И ОДАЛЖИВАНИЕ МЕЖДУ СВОИМИ ЗАПРЕЩЕНЫ (решение пользователя, 12.10.2026): контрагент свой – сообщение, действие не
+    /// идёт («Обменять», «Одолжить»; «Передать/Получить» и «Потребить» свои пути переопределяют). Работник – как чужой.
+    /// </summary>
+    protected bool OwnSwapRefused()
+    {
+        if (RejectSelfCounterparty()) return true;
+        if (_counterpartyId == 0 || !Repo.IsOwnSubject(_counterpartyId))
+        {
+            return false;
+        }
+
+        ShowOffSelection(AL.Data.SubjectSide.OwnSwapRefusal);
+        return true;
+    }
+
+    /// <summary>
     /// ПО Ctrl — СРАЗУ ОКНО ВВОДА, минуя окно объектов контрагента: пустой выбор у своего
     /// контрагента ведёт через него (там ещё можно выбрать, что получить), а Ctrl означает, что
     /// вписывать будут обе стороны. Наследники это переопределяют: у них промежуточного окна нет.
@@ -221,7 +288,12 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
     {
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента.");
+            ShowMissingSubject("Выберите контрагента.");
+            return false;
+        }
+
+        if (OwnSwapRefused())
+        {
             return false;
         }
 
@@ -236,16 +308,19 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
     }
 
     /// <summary>
-    /// ОКНО ОБМЕНА ПО НАЗВАНИЯМ — для всех трёх дорог: своему пишется плановая пара, чужому без
-    /// синхронизации — только наши половины (см. MirrorlessSkip), чужому с синхронизацией —
-    /// предложение (бумага, см. OfferByNames).
+    /// ОКНО ОБМЕНА ПО НАЗВАНИЯМ: своему пишется плановая пара, чужому — только наши половины (см. MirrorlessSkip);
+    /// извещение «чужому» – после записи (DealFlow.SendNew).
     /// </summary>
     private bool OpenManualExchange(IReadOnlyList<ManualExchangeViewModel.Sample>? samples = null)
     {
-        var offer = !Repo.IsOwnSubject(_counterpartyId) && Repo.SyncWithCounterparty(_counterpartyId);
+        // Окна строятся в области чтения – одним соединением (18.10.2026; ввод по названиям 105 → 24 мс); запись – вне её.
+        ManualExchangeViewModel manual;
+        using (Repo.ReadMemo())
+        {
+            manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                _counterpartyId, _counterpartyName, samples: samples);
+        }
 
-        var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-            _counterpartyId, _counterpartyName, offer: offer, samples: samples);
         if (_shell.ShowModal(manual) != true)
         {
             return false;
@@ -255,13 +330,15 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
         return true;
     }
 
+    /// <summary>План с фактом в одном выборе – кнопка притушена, в правом меню действия нет (11.10.2026).</summary>
+    protected override bool SamePlannedKindOnly => true;
+
     /// <summary>
     /// ДАЛЬШЕ ДОРОГИ ДВЕ, и развилка здесь, по контрагенту:
     ///   • СВОЙ — открывается окно его объектов (что получаем взамен). Контрагент там уже не
     ///     спрашивается: он назван здесь;
-    ///   • ЧУЖОЙ — окна его объектов не бывает вовсе (учёт ведётся в его базе), и мы сразу
-    ///     переходим к окну предложения. Что причитается взамен, назовёт он сам — встречной
-    ///     накладной.
+    ///   • ЧУЖОЙ — окна его объектов не бывает вовсе (учёт ведётся в его базе): отданное
+    ///     собирает окно операции, полученное вписывается названиями (ExchangeWithoutSync).
     ///
     /// ⚠️ ОТДЕЛЬНОГО ОКНА ВЫБОРА КОНТРАГЕНТА БОЛЬШЕ НЕТ (решение пользователя): оно оказалось
     /// лишним — у своего сливалось со следующим, у чужого не показывало ничего.
@@ -270,7 +347,12 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
     {
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента.");
+            ShowMissingSubject("Выберите контрагента.");
+            return false;
+        }
+
+        if (OwnSwapRefused())
+        {
             return false;
         }
 
@@ -312,18 +394,9 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
                 return false;
             }
 
-            // ⚠️ БЕЗ СИНХРОНИЗАЦИИ ПЕРЕПИСКИ НЕТ ВОВСЕ, И ПРЕДЛАГАТЬ НЕКОМУ (замысел
-            // пользователя). Обмен тогда — ДВА СОБЫТИЯ У СЕБЯ: наше уходит, названное приходит.
-            // Оба ложатся в ОДИН блок: действие у человека одно.
-            if (!Repo.SyncWithCounterparty(_counterpartyId))
-            {
-                return ExchangeWithoutSync(given, subjectId);
-            }
-
-            // С СИНХРОНИЗАЦИЕЙ — ПРЕДЛОЖЕНИЕ ДОКУМЕНТОМ (решение пользователя 07.09.2026): окно
-            // ввода по названиям с двумя списками — что предлагаем и что просим взамен; выбранные
-            // объекты входят в него образцами. В учёт при предложении не пишется ничего.
-            return OpenManualExchange(given.Count > 0 ? TransferObjectsViewModel.SamplesFrom(rows) : null);
+            // ОБМЕН С ЧУЖИМ – ДВА СОБЫТИЯ У СЕБЯ: наше уходит, названное приходит, одним блоком (замысел пользователя).
+            // Переписки нет; при обмене извещениями отданное уходит извещением после записи (DealFlow.SendNew).
+            return ExchangeWithoutSync(given, subjectId);
         }
 
         var receive = new ExchangeReceiveViewModel(Repo, AppState, Dialog, _shell,
@@ -365,45 +438,119 @@ public class ExchangeObjectsViewModel : CurrentObjectsViewModel
             return OpenManualExchange();
         }
 
-        // ПЕРВОЕ ОКНО — что отдаём. Кнопка там «Дальше»: ничего ещё не совершилось.
-        var editor = new ExchangeOperationViewModel(
-            Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
-            _counterpartyId, _counterpartyName, given, System.Array.Empty<int>())
+        var replay = TemplateReplay.Pending;
+        var receiptFirst = replay?.Sample.ExchangeReceiptFirst == true;
+        ExchangeOperationViewModel editor;
+        ManualExchangeViewModel receive;
+        using (Repo.ReadMemo())
         {
-            DeferWrite = true
-        };
+            editor = new ExchangeOperationViewModel(
+                Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
+                _counterpartyId, _counterpartyName, given, System.Array.Empty<int>())
+            {
+                DeferWrite = true,
+                FinalCommit = receiptFirst
+            };
+            if (!editor.Load())
+            {
+                return false;
+            }
 
-        if (!editor.Load() || _shell.ShowModal(editor) != true
-            || editor.CollectedGiven is not { } collectedGiven
-            || editor.CollectedGiveSide is not { } collectedGiveSide)
-        {
-            return false;
+            receive = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                _counterpartyId, _counterpartyName, receive: true, allowCounterpartyChange: true)
+            {
+                DeferWrite = true,
+                ContinueExchange = receiptFirst
+            };
         }
 
-        // ВТОРОЕ ОКНО — что получено взамен. Кнопка там «Обменять»: обмен состоится по ней.
-        var receive = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-            _counterpartyId, _counterpartyName, receive: true)
-        {
-            DeferWrite = true
-        };
+        bool ShowGiven() => _shell.ShowModal(editor) == true
+            && editor.CollectedGiven is not null && editor.CollectedGiveSide is not null;
+        bool ShowReceived() => _shell.ShowModal(receive) == true
+            && receive.CollectedItems is not null && receive.CollectedSide is not null;
 
-        if (_shell.ShowModal(receive) != true
-            || receive.CollectedItems is not { } received
-            || receive.CollectedSide is not { } receivedSide)
+        bool ShowFirst() => receiptFirst ? ShowReceived() : ShowGiven();
+        bool ShowSecond() => receiptFirst ? ShowGiven() : ShowReceived();
+
+        // Шаблон уже содержит обе половины. Первую заполняем без показа, чтобы её можно было
+        // открыть по «Назад» и поправить. Проверяем её перед записью, даже если не открывали.
+        if (replay is not null)
         {
-            return false; // передумал — в базе не появилось ничего
+            TemplateReplay.PassBefore(editor);
+            TemplateReplay.PassBefore(receive);
         }
 
         try
         {
+            var firstConfirmed = false;
+            if (replay is null)
+            {
+                if (!ShowFirst())
+                {
+                    return false;
+                }
+
+                firstConfirmed = true;
+                receive.TemplateName = editor.TemplateName;
+            }
+
+            while (true)
+            {
+                if (ShowSecond() && (firstConfirmed || (receiptFirst ? receive.TryCommit() : editor.TryCommit())))
+                {
+                    break;
+                }
+
+                if (replay is null)
+                {
+                    return false;
+                }
+
+                Repo.DiscardStaged();
+                if (receiptFirst)
+                {
+                    receive.TemplateName = editor.TemplateName;
+                }
+                else
+                {
+                    editor.TemplateName = receive.TemplateName;
+                }
+
+                if (!ShowFirst())
+                {
+                    return false;
+                }
+
+                firstConfirmed = true;
+                if (receiptFirst)
+                {
+                    editor.TemplateName = receive.TemplateName;
+                }
+                else
+                {
+                    receive.TemplateName = editor.TemplateName;
+                }
+            }
+
+            // «Работа выполнена» окна полученного – на полученное (решение пользователя, 04.10.2026), в транзакции обмена вместе
+            // с отложенными окном полученного названиями (решение пользователя, 08.10.2026: всё действие – одной транзакцией).
+            Repo.StageReceivedWork(subjectId, receive.CollectedWork, receive.Labour.ToolId);
+            using var labourToolScope = editor.Labour.UseTool();
             Repo.ExchangeWithoutSync(subjectId, _counterpartyId,
-                collectedGiven, collectedGiveSide, received, receivedSide,
-                AL.Services.UserSettings.Current.MainCurrency);
+                editor.CollectedGiven!, editor.CollectedGiveSide!, receive.CollectedItems!, receive.CollectedSide!,
+                AL.Services.UserSettings.Current.MainCurrency, givenWork: editor.GivenWork,
+                receivedFromCounterpartyId: receive.CollectedCounterpartyId);
+            var template = receiptFirst ? editor.DeferredTemplate : receive.DeferredTemplate;
+            template.Complete(exchangeReceiptFirst: receiptFirst);
         }
         catch (System.Exception ex)
         {
-            Dialog.ShowError($"Не удалось выполнить обмен.\n{ex.Message}");
+            Dialog.ShowError($"Не удалось выполнить обмен. {ex.Message}");
             return false;
+        }
+        finally
+        {
+            Repo.DiscardStaged();
         }
 
         Load();

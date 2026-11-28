@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;

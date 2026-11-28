@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.Views;
@@ -9,6 +6,28 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace AL.ViewModels;
+
+/// <summary>Поля справочника объектов в дереве (см. <see cref="ReferenceNavViewModel.ObjectScope"/>).</summary>
+public enum ObjectFieldsScope
+{
+    /// <summary>Все поля (прежний вид).</summary>
+    All,
+
+    /// <summary>«Свойства объектов» и вкладка «Объекты» отчёта: без валюты, цены, коэффициентов и признаков.</summary>
+    Regular,
+
+    /// <summary>«Цены и коэффициенты» (настройка): «Название», «Валюта», «Цена», коэффициенты.</summary>
+    Service,
+
+    /// <summary>
+    /// Отчёт, вкладка «Цены и коэффициенты» (решение пользователя, 07.10.2026; прежде – половина «Служебного»): «Валюта»,
+    /// «Цена», коэффициенты – БЕЗ «Названия»: таблицы здесь нет, а название выбирают на вкладке «Объекты».
+    /// </summary>
+    Prices,
+
+    /// <summary>Отчёт, вкладка «Служебные» (07.10.2026): признаки «Фт», «Сч», «Вщ», «Пл», «Рз» – тоже без «Названия».</summary>
+    Traits,
+}
 
 /// <summary>
 /// ПЕРВАЯ СТРАНИЦА СПРАВОЧНИКА — дерево навигации.
@@ -88,19 +107,19 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// Показать дерево по значку «иерархия» из окна таблицы (допсправочник, словарь, старый
     /// редактор) — встроенным окном с «Назад».
     /// <para>
-    /// ⚠️ ДЕРЕВО СТОРОНЫ ФАЗ (<see cref="IsEmbedded"/>) ОТДЕЛЬНО НЕ ПОКАЗЫВАЕТСЯ (ошибка, найденная
-    /// пользователем 29.09.2026): его значки и «Сохранить» живут на странице-контейнере, и само по
-    /// себе оно выходило окном «Связанные таблицы» без единой кнопки правки. Страница фаз лежит под
-    /// стопкой окон (таблицы открываются с неё) — закрываем стопку и возвращаемся на неё.
+    /// ⚠️ РАЗДЕЛ ОБЩЕГО ДЕРЕВА «СВОЙСТВА» (<see cref="Combined"/>) ОТДЕЛЬНО НЕ ПОКАЗЫВАЕТСЯ (решение пользователя,
+    /// 07.10.2026; прежде так – страница фаз): дерево одно на все разделы. Стопка окон закрывается, показывается
+    /// страница «Свойства» с выбранным корнем раздела.
     /// </para>
     /// </summary>
     public void ShowFromTable()
     {
         Load();
 
-        if (IsEmbedded)
+        if (Combined is { } combined)
         {
             _shell.CloseAllModals();
+            combined.Reveal(this);
             return;
         }
 
@@ -124,7 +143,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// Сторона фаз для этого дерева: <c>false</c> — приход, <c>true</c> — расход, <c>null</c> —
     /// дерево не про фазы (обычные справочники). Когда задана, дерево «Поля фазы» показывает и
     /// правит поля ТОЛЬКО этой стороны (у прихода и расхода поля разные). Две стороны — два таких
-    /// дерева на двух вкладках (<see cref="PhaseStructureViewModel"/>).
+    /// дерева, два раздела общего дерева «Свойства».
     /// </summary>
     public bool? PhaseSide { get; set; }
 
@@ -135,6 +154,27 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// (свободный текст). В самом справочнике оба поля показываются как обычно.
     /// </summary>
     public bool ForReport { get; set; }
+
+    /// <summary>
+    /// КАКИЕ ПОЛЯ СПРАВОЧНИКА ОБЪЕКТОВ ПОКАЗЫВАЕТ ДЕРЕВО (решение пользователя, 06.10.2026). Служебные поля,
+    /// связанные с измерителями, – «Валюта», «Цена», коэффициенты – живут отдельным деревом «Цены и коэффициенты»
+    /// (кнопка из «Единиц измерения»), а признаки «Фт», «Сч», «Вщ», «Пл», «Рз» нужны только отчётам (вкладка
+    /// «Служебное»). У прочих таблиц не действует.
+    /// </summary>
+    public ObjectFieldsScope ObjectScope { get; set; }
+
+    /// <summary>Дерево «Цены и коэффициенты» (и вкладка «Служебное» отчёта): структура заперта целиком.</summary>
+    private bool IsServiceScope => ObjectScope is ObjectFieldsScope.Service or ObjectFieldsScope.Prices or ObjectFieldsScope.Traits;
+
+    /// <summary>Вкладки отчёта «Цены и коэффициенты» и «Служебные»: без «Названия» (решение пользователя, 07.10.2026).</summary>
+    private bool IsNamelessScope => ObjectScope is ObjectFieldsScope.Prices or ObjectFieldsScope.Traits;
+
+    /// <summary>
+    /// «НАЗВАНИЕ» ВКЛАДКИ «СЛУЖЕБНОЕ» НЕ ПЕРЕТАСКИВАЕТСЯ (решение пользователя, 06.10.2026): оно есть и на вкладке
+    /// «Объекты» – дублировать выбор незачем, а путать пользователя нельзя. Узел показан, к нему привязаны прочие.
+    /// </summary>
+    public bool IsPickBlocked(ObjectHistoryNode? node)
+        => IsServiceScope && node is not null && _map.TryGetValue(node, out var e) && e.IsKey;
 
     /// <summary>
     /// ДЕРЕВО, ЗАДАННОЕ НАМЕРТВО, — цепочка вложенных ветвей вместо структуры справочника
@@ -149,11 +189,14 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public IReadOnlyList<string>? FixedChain { get; set; }
 
     /// <summary>
-    /// Дерево показано ВНУТРИ вкладок (страница фаз): свою панель значков и нижнюю строку
-    /// («Перейти»/«Сохранить») прячет — эти кнопки общие для обеих вкладок и живут в контейнере
-    /// (<see cref="PhaseStructureViewModel"/>). Остаются путь, дерево и словарь.
+    /// ВЕТВИ, ЗАДАННЫЕ НАМЕРТВО, РЯДОМ (решение пользователя, 13.10.2026: вкладка «Путь» «Трассировки» – по образцу «Служебных»):
+    /// поля прямо под корнем, у каждого – словарь, известный заранее; null – значения числовые либо их неопределённое множество,
+    /// словарь притушен. Задано – база не читается вовсе (как <see cref="FixedChain"/>).
     /// </summary>
-    public bool IsEmbedded { get; set; }
+    public IReadOnlyList<FixedBranch>? FixedFields { get; set; }
+
+    /// <summary>Ветвь, заданная намертво, – её описание (словарь «Пути»: <see cref="FixedFields"/>).</summary>
+    private readonly Dictionary<EditNode, FixedBranch> _fixedOf = new();
 
     /// <summary>
     /// Сам справочник (корневая таблица дерева). Нужен, когда иерархия скрыта: пункт меню
@@ -163,6 +206,82 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public NavItemViewModel Owner => _openOwner();
 
     public ObservableCollection<ObjectHistoryNode> Roots { get; } = new();
+
+    // ==================== Общее дерево «1. Свойства» (решение пользователя, 07.10.2026) ====================
+
+    /// <summary>
+    /// Дерево – раздел общего дерева «Свойства» (<see cref="PropertiesViewModel"/>): на экране одно дерево всех разделов,
+    /// панели и значки – этой модели, пока выбрана её ветвь. null – дерево показывается само по себе.
+    /// </summary>
+    public PropertiesViewModel? Combined { get; set; }
+
+    /// <summary>Подпись корня («Объекты», «Фаза (по приходу)»…); null – «Свойства», как прежде.</summary>
+    public string? RootCaption { get; set; }
+
+    /// <summary>
+    /// КОРЕНЬ – ЭТО САМО КЛЮЧЕВОЕ ПОЛЕ (решение пользователя, 07.10.2026; отчёт, вкладка «Отношения с...»): ветвь
+    /// «Контрагенты (обязательства)» и есть «Имя» контрагента – у неё словарь имён, её выбирают в иерархию; ветви «Имени»
+    /// нет, его подчинённые и прочие поля стоят прямо под корнем. Подпись корня – <see cref="RootCaption"/>.
+    /// </summary>
+    public bool KeyAsRoot { get; set; }
+
+    /// <summary>Подсказка корня (разделы «Отношений с…»: кто этот субъект, 07.10.2026).</summary>
+    public string? RootTip { get; set; }
+
+    /// <summary>Без ветви «Чужие» под «Именем» (раздел «Потребители»: потребляют только свои и работники; решение пользователя, 11.10.2026).</summary>
+    public bool WithoutOtherSide { get; set; }
+
+    /// <summary>
+    /// Без ветви «Свои» под «Именем» (раздел «Контрагенты»: свой контрагентом не бывает – между своими только передача и
+    /// получение; решение пользователя, 12.10.2026).
+    /// </summary>
+    public bool WithoutOwnSide { get; set; }
+
+    /// <summary>
+    /// С ВЕТВЬЮ «ВЕЩИ» под «Именем» (разделы «Орудия (Ов)», «Предметы (Пв)» отчёта; решение пользователя, 14.10.2026): орудием и
+    /// предметом бывает и вещь. Ветвь запертая, как ветви групп; словарь – названия вещей.
+    /// </summary>
+    public bool WithThings { get; set; }
+
+    /// <summary>
+    /// ТОЛЬКО КЛЮЧ (с <see cref="KeyAsRoot"/>): раздел – само ключевое поле, ветвей под ним нет (раздел «Орудия (Ов)» отчёта: все орудия
+    /// трактуются как объекты – решение пользователя, 14.10.2026).
+    /// </summary>
+    public bool KeyOnly { get; set; }
+
+    /// <summary>
+    /// ВЕТВИ «Свои», «Работники», «Вещи» под «Названием» справочника объектов (разделы «Орудия (Ов)», «Предметы (Пв)» отчёта и
+    /// «Трассировки»; решение пользователя, 18.10.2026). С <see cref="KeyOnly"/> прочих ветвей нет – только эти.
+    /// </summary>
+    public bool LaborSides { get; set; }
+
+    /// <summary>
+    /// ТОЛЬКО ПРОСМОТР (решение пользователя, 19.10.2026: «Контрагенты» в «Настройке → Свойства» – вместо ветви «Контрагент»): ветвей
+    /// не заводят, не правят, не двигают, словарь и синонимы не меняются. Поля субъекта правятся в разделе «Субъекты».
+    /// </summary>
+    public bool ReadOnlyTree { get; set; }
+
+    /// <summary>
+    /// «[ВЫБРАННЫЙ ОБЪЕКТ]» ПЕРВЫМ В СЛОВАРЕ «НАЗВАНИЯ» (дерево «Трассировки»; решение пользователя, 18.10.2026): только корень
+    /// обхода.
+    /// </summary>
+    public bool WithSelectedObject { get; set; }
+    public bool WithSelectedSubject { get; set; }
+
+    /// <summary>Что показывает дерево окна: общее дерево разделов либо своё.</summary>
+    public ObservableCollection<ObjectHistoryNode> TreeRoots => Combined?.TreeRoots ?? Roots;
+
+    /// <summary>Узел принадлежит этому дереву.</summary>
+    public bool OwnsNode(ObjectHistoryNode node) => _map.ContainsKey(node);
+
+    /// <summary>«Сохранить» окна: в общем дереве – все разделы разом, иначе – своё.</summary>
+    public CommunityToolkit.Mvvm.Input.IRelayCommand SaveShownCommand => Combined?.SaveAllCommand ?? SaveCommand;
+
+    /// <summary>Доступность «Сохранить» окна (см. <see cref="SaveShownCommand"/>).</summary>
+    public bool CanSaveShown => Combined?.CanSaveAll ?? CanSave;
+
+    /// <summary>Доступность «Сохранить» могла смениться у соседнего раздела – окну пора перечитать.</summary>
+    public void NotifySaveShown() => OnPropertyChanged(nameof(CanSaveShown));
 
     [ObservableProperty]
     private ObjectHistoryNode? _selected;
@@ -197,32 +316,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
     /// <summary>
     /// ВЫБРАНО ПОЛЕ «ВАЛЮТА» — показанный словарь есть словарь валют. Даёт красную пометку
-    /// основной валюты в списке значений и поле «Основная валюта» внизу панели. Признак
+    /// основной валюты в списке значений. Признак
     /// ВЫВОДИТСЯ из выделенного узла, а не передаётся снаружи: дерево открывается из
     /// нескольких мест.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowMainCurrencyEditor))]
-    [NotifyPropertyChangedFor(nameof(CurrencyChoices))]
     private bool _isCurrencyDictionary;
-
-    /// <summary>
-    /// Показывать поле «Основная валюта» внизу словаря. Мало того, что показан словарь валют, —
-    /// нужна ещё и модель параметров (<see cref="Currency"/>): её получает только дерево
-    /// СПРАВОЧНИКА ОБЪЕКТОВ. Поле с именем «Валюта» пользователь вправе завести и в справочнике
-    /// операций или фаз; без этой проверки там появилось бы пустое поле, молча глотающее ввод.
-    /// </summary>
-    public bool ShowMainCurrencyEditor => IsCurrencyDictionary && Currency is not null;
-
-    /// <summary>
-    /// Значения для выпадающего списка «Основная валюта». ПОКА ПОЛЕ НЕ ПОКАЗАНО — ПУСТО, и это
-    /// не мелочь: связывание списка вычисляется при построении окна, а сам список модель
-    /// параметров читает из базы (около трети секунды). Без этой заглушки открытие дерева
-    /// справочника объектов упиралось бы в базу впустую — за валютой пользователь ещё не
-    /// приходил. Читается ровно тогда, когда показан словарь валют.
-    /// </summary>
-    public IReadOnlyList<string> CurrencyChoices
-        => ShowMainCurrencyEditor ? Currency!.Currencies : System.Array.Empty<string>();
 
     /// <summary>
     /// ПОКАЗЫВАТЬ ЛИ КНОПКУ «АРХИВ ЦЕН» ПОД ДЕРЕВОМ. Только там, где журнал цен вообще ведётся,
@@ -233,13 +332,19 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public bool ShowPriceArchiveButton
         => Owner is ReferenceTableViewModel table && table.ShowPriceArchiveButton;
 
+    /// <summary>Кнопка «Умолчания» под деревом – только в «Настройка → 1. Свойства» (решение пользователя, 28.10.2026).</summary>
+    public bool ShowDefaultsButton => Combined?.OpenDefaults is not null;
+
+    /// <summary>Открыть «Умолчания» (кнопка под деревом «Свойства»).</summary>
+    public void OpenDefaults() => Combined?.OpenDefaults?.Invoke();
+
     /// <summary>
-    /// Открыть окно ветви «Свои» — таблицу «Имя» + «Свои» только для просмотра. Уровень 2:
-    /// окно ложится поверх дерева, и «Назад» возвращает в него.
+    /// Открыть окно ветви группы — имена субъектов группы (у работников с «Ценой Рв») только для
+    /// просмотра. Уровень 2: окно ложится поверх дерева, и «Назад» возвращает в него.
     /// </summary>
-    public void OpenSubjectSide()
+    public void OpenSubjectSide(int group)
     {
-        var vm = SubjectSideViewModel.Create(_repo, _dialog, _shell, 2);
+        var vm = SubjectSideViewModel.Create(_repo, _dialog, _shell, 2, group);
         vm.Load();
         _shell.ShowModal(vm, blocksMenu: false);
     }
@@ -269,11 +374,9 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public IReadOnlyList<string>? PendingValueSelection { get; set; }
 
     /// <summary>
-    /// Модель «Параметров системы» — ради ОДНОЙ настройки: основной валюты. Она задаётся внизу
-    /// панели «Словарь», когда показан словарь валют: настройка валюты была разбросана по
-    /// разным окнам, и место ей там, где сами валюты и лежат. Логика (проверка курса, вопрос
-    /// о пересчёте цен, дозапись в словарь) осталась в модели параметров — она сложна, и
-    /// второго её списка Системе не нужно. null — дерево не про объекты (валюты там нет).
+    /// Модель «Параметров системы» – ради основной валюты: дозапись её в словарь валют на переходе к нему и смена
+    /// вслед за переименованием валюты в словаре. Задаётся сама валюта в «Параметрах системы» (07.10.2026). null – дерево
+    /// не про объекты.
     /// </summary>
     public SystemParametersViewModel? Currency { get; set; }
 
@@ -439,6 +542,10 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // скрыть, не переместить, зависимой ветви под ней не завести. Переход по ней
         // открывает таблицу «Имя» + «Свои» только для просмотра (SubjectSideViewModel).
         public bool IsSide;
+        // Номер группы ветви (0 свои, 1 чужие, 2 работники; см. SubjectSide), 30.09.2026.
+        public int SideGroup;
+        // «Типаж» (19.10.2026): группы, допустимые для раздела (его словарь), – вместо снятых ветвей групп.
+        public List<int> KindGroups = new();
         // Служебное поле фазы — «Доходы» у прихода, «Расходы» у расхода (см. PhaseCatalog).
         // Замок ЧАСТИЧНЫЙ, не такой, как у «Цены»: переименовать и удалить нельзя, а завести
         // зависимую ветвь, скрыть из вида и переместить — можно (решение пользователя).
@@ -447,10 +554,6 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // ПОЛНЫЙ, как у «Действия»: не переименовать, не удалить, не скрыть, не переместить,
         // ветви и синонимов нет. В дереве видны — закрытым глазом: в операциях их нет.
         public bool IsDealParty;
-        // «Контрагент» объекта в справочнике объектов (см. ObjectCounterparty): столбец таблицы
-        // «Объекты», строки в справочнике нет. Замок полный, как у «Действия»; словаря и
-        // синонимов нет; в настройке отчёта не показывается — там у контрагента своя вкладка.
-        public bool IsCounterparty;
         // «Тип объекта» (см. ObjectKind): служебное свойство справочника объектов под
         // «Контрагентом». Строки в справочнике нет, таблицы нет; замок полный, синонимов нет,
         // словарь известен заранее — три значения. В настройке отчёта ПОКАЗЫВАЕТСЯ: ради
@@ -463,6 +566,16 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // переместить, ни завести ветвь; словарь виден, но не правится, синонимов нет.
         // Заведены РАДИ ОТЧЁТОВ — как типовые свойства объекта.
         public bool IsObjectTrait;
+        // ЧИСЛОВОЕ ПОЛЕ (решение пользователя, 05.10.2026): столбец DOUBLE таблицы допсправочника –
+        // заводится второй кнопкой дерева и только в зависимой ветви; под ним ветви не бывает, словаря
+        // нет (см. NumericField).
+        public bool IsNumeric;
+        // ССЫЛОЧНОЕ ПОЛЕ – СВЯЗЬ С СУБЪЕКТОМ (решение пользователя, 10.10.2026): столбец LONG, только в разделе «Объекты»;
+        // под ним ветви не бывает (см. SubjectLink).
+        public bool IsLink;
+        // «МЕСТО ХРАНЕНИЯ» (задание пользователя, 11.10.2026; см. ObjectStorage): столбец таблицы «Объекты» сразу под «Названием».
+        // Удалить, скрыть и передвинуть нельзя; переименовать и завести зависимую ветвь (владелец – «Объекты») можно.
+        public bool IsStorage;
         public EditNode? Parent;
         public List<EditNode> Children { get; } = new();
         public bool Linked => SubTable is not null || Children.Count > 0;
@@ -476,6 +589,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         OnPropertyChanged(nameof(CanRenameSelectedField));
         OnPropertyChanged(nameof(CanDeleteSelectedField));
         OnPropertyChanged(nameof(CanAddBranch));
+        OnPropertyChanged(nameof(CanAddNumericBranch));
+        OnPropertyChanged(nameof(CanAddLinkBranch));
         OnPropertyChanged(nameof(CanMoveUp));
         OnPropertyChanged(nameof(CanMoveDown));
         Highlight(value);
@@ -505,6 +620,13 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// Наполнить словарь по выбранному узлу: уникальные значения его столбца в таблице-владельце.
     /// Корень (сам справочник) словаря не имеет — панель пуста. Выбор в словаре сбрасывается.
     /// </summary>
+    /// <summary>Словарь ветви «Операторы» – зарегистрированные логины (24.10.2026); не прочитались – пусто.</summary>
+    private IReadOnlyList<string> SafeOperatorLogins()
+    {
+        try { return _repo.GetOperatorLogins(); }
+        catch { return Array.Empty<string>(); }
+    }
+
     private void LoadNodeValues(ObjectHistoryNode? node)
     {
         NodeValues.Clear();
@@ -526,18 +648,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         SelectedSynonym = null;
         CanEditSynonyms = false;
 
-        // СЛОВАРЬ ВАЛЮТ — по имени выбранного поля. От него зависят две вещи: красная пометка
-        // основной валюты в списке и поле «Основная валюта» внизу панели.
+        // СЛОВАРЬ ВАЛЮТ — по имени выбранного поля: от него зависит красная пометка основной валюты в списке.
         var isCurrency = node is not null && node.NavKind != 0
             && string.Equals(node.Name, "Валюта", StringComparison.CurrentCultureIgnoreCase);
 
-        // ОСНОВНАЯ ВАЛЮТА ЗАДАЁТСЯ ЗДЕСЬ ЖЕ, внизу словаря. Список валют модель параметров
-        // читает из базы, и обращение стои́т около трети секунды, — поэтому просим его РОВНО
-        // НА ПЕРЕХОДЕ к словарю валют, а не при каждом выделении узла: щелчки по «Валюте»
-        // подряд иначе упирались бы в базу каждый раз.
-        //
-        // И ДО ПРИСВАИВАНИЯ ПРИЗНАКА: присваивание уведомляет о CurrencyChoices, и список
-        // прочитался бы вторым, отдельным обращением к базе.
+        // ОСНОВНАЯ ВАЛЮТА – В СЛОВАРЕ ВАЛЮТ: на переходе к нему модель параметров дописывает её туда при нужде (основная
+        // валюта задаётся в «Параметрах системы» – решение пользователя, 07.10.2026).
         if (isCurrency && !IsCurrencyDictionary)
         {
             Currency?.OnOpened();
@@ -563,6 +679,26 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
+        // Ветви, заданные намертво рядом («Путь» «Трассировки»): словарь известен заранее; нет его – притушен.
+        if (FixedFields is { Count: > 0 })
+        {
+            var values = _map.TryGetValue(node, out var fixedEdit) && _fixedOf.TryGetValue(fixedEdit, out var branch)
+                ? branch.AllValues
+                : null;
+            if (values is null)
+            {
+                NodeHasDictionary = false;
+                return;
+            }
+
+            foreach (var v in values)
+            {
+                NodeValues.Add(v);
+            }
+
+            return;
+        }
+
         // «Комментарий» операции — свободный текст: словаря у него нет. Не выводим список и
         // гасим поиск (NodeHasDictionary=false), чтобы это было наглядно.
         if (string.Equals(node.Name, "Комментарий", StringComparison.OrdinalIgnoreCase))
@@ -571,25 +707,19 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        // «КОНТРАГЕНТ» ОБЪЕКТА — словарь есть (решение пользователя): имена субъектов, бывших
-        // контрагентами объектов; в справочнике объектов такого столбца нет, значения берутся
-        // из таблицы объектов. Синонимов у него нет (см. LoadSynonyms).
-        if (_map.TryGetValue(node, out var cpEdit) && cpEdit.IsCounterparty)
-        {
-            foreach (var v in _repo.GetObjectCounterpartyNames())
-            {
-                NodeValues.Add(v);
-            }
-
-            return;
-        }
-
         // «ТИП ОБЪЕКТА» — СЛОВАРЬ ИЗВЕСТЕН ЗАРАНЕЕ и в базе не лежит: три значения, каждое
         // выводится из самого объекта (см. ObjectKind). Правки словарю не положено — служебное
         // свойство; синонимов у него тоже нет (см. LoadSynonyms).
         if (_map.TryGetValue(node, out var kindEdit) && kindEdit.IsObjectKind)
         {
-            foreach (var v in AL.Data.ObjectKind.Values)
+            // У «Операторов» в отчётах первым – «[пусто]»: объекты, записанные до входа (служебные при запуске), оператора не имеют.
+            if (ForReport && AL.Data.Operators.IsField(node.Name))
+            {
+                NodeValues.Add(CharacteristicKey.EmptyToken);
+            }
+
+            foreach (var v in (AL.Data.Operators.IsField(node.Name) ? SafeOperatorLogins()
+                         : AL.Data.ObjectUsage.IsField(node.Name) ? AL.Data.ObjectUsage.Values : AL.Data.ObjectKind.Values))
             {
                 NodeValues.Add(v);
             }
@@ -613,11 +743,11 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // «ДЕЙСТВИЕ» — СЛОВАРЬ ИЗВЕСТЕН ЗАРАНЕЕ и в базе не лежит: это пункты меню действий.
         // Читать его из «Значений операции» бессмысленно — значения там не хранятся вовсе
         // (см. OperationAction).
-        if (AL.Data.OperationAction.IsAction(node.Name)
+        if (AL.Data.OperationAction.IsService(node.Name)   // и «№» (12.10.2026)
             && string.Equals(OwnerTableOf(node) ?? _ownerTable, AL.Data.OperationAction.OwnerTable,
                 StringComparison.OrdinalIgnoreCase))
         {
-            foreach (var v in AL.Data.OperationAction.Values)
+            foreach (var v in AL.Data.OperationAction.ValuesOf(node.Name))
             {
                 NodeValues.Add(v);
             }
@@ -632,6 +762,25 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // сохранения, а фиксация ячейки становится мгновенной.
         if (_map.TryGetValue(node, out var edit) && (edit.IsNew || edit.OriginalName is not null))
         {
+            return;
+        }
+
+        // ССЫЛОЧНОЕ ПОЛЕ – СЛУЖЕБНЫЙ СЛОВАРЬ «Свободно»/«Связано» (решение пользователя, 14.10.2026; прежде словаря не было):
+        // «Свободно» – без связи, «Связано» – со связью; не правится (словарь ни столбцом, ни списком поля).
+        if (edit is { IsLink: true })
+        {
+            foreach (var v in AL.Data.SubjectLink.Values)
+            {
+                NodeValues.Add(v);
+            }
+
+            return;
+        }
+
+        // ЧИСЛОВОЕ ПОЛЕ (05.10.2026) – как «Цена»: словаря значений нет.
+        if (edit is { IsNumeric: true })
+        {
+            NodeHasDictionary = false;
             return;
         }
 
@@ -654,13 +803,91 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        // ВЕТВЬ «Свои» — ЭТО ИМЕНА СВОИХ СУБЪЕКТОВ, а не столбец с таким названием. Общий путь
-        // ниже читает столбец, НАЗВАННЫЙ КАК ВЕТВЬ, — а такого столбца в базе нет (он зовётся
-        // «Свой»), и словарь у ветви выходил пустым (замечено пользователем: на «Своих» не было
-        // «Я сам», хотя в таблице он есть). Читаем настоящий столбец имён, отбирая своих.
+        // ВЕТВЬ ГРУППЫ («Свои», «Чужие», «Работники») — ЭТО ИМЕНА СУБЪЕКТОВ ГРУППЫ, а не столбец
+        // с таким названием. Общий путь ниже читает столбец, НАЗВАННЫЙ КАК ВЕТВЬ, — а такого
+        // столбца в базе нет (он зовётся «Группа»), и словарь у ветви выходил пустым (замечено
+        // пользователем). Читаем настоящий столбец имён, отбирая группу.
+        // КЛЮЧ С ВЕТВЯМИ ГРУПП («Имя» субъектов, корни «Отношений», «Орудия»/«Предметы») – В СЛОВАРЕ НАЗВАНИЯ ВЕТВЕЙ, а не имена всех
+        // (решение пользователя, 18.10.2026: критерий «Отправитель = Чужие»; имена – в словаре ветви). Выбранная группа отбирает всех её
+        // субъектов (вещи) – AL.Data.GroupFilter. В отчёте первым – «[Текущий субъект]»: им отбирает уровень субъекта по умолчанию.
+        if (edit is { IsKey: true } && edit.Children.Any(c => c.IsSide))
+        {
+            // «[ПУСТО]» ПЕРВЫМ В КОРНЕ РАЗДЕЛА «ОТНОШЕНИЙ» (решение пользователя, 19.10.2026): поле не заполнено – у движения нет такой стороны.
+            if (ForReport && KeyAsRoot)
+            {
+                NodeValues.Add(CharacteristicKey.EmptyToken);
+            }
+
+            if (ForReport && IsSubjectsTable(OwnerTableOf(node) ?? _ownerTable) && !WithoutOwnSide)
+            {
+                NodeValues.Add(CharacteristicKey.CurrentSubjectToken);
+            }
+
+            if (ForReport && LaborSides && WithSelectedObject)
+            {
+                NodeValues.Add(CharacteristicKey.CurrentSubjectToken);
+                NodeValues.Add(CharacteristicKey.SelectedObjectToken);
+            }
+
+            if (ForReport && KeyAsRoot && WithSelectedSubject)
+                NodeValues.Add(CharacteristicKey.SelectedSubjectToken);
+
+            // В ОТЧЁТЕ – ИМЕНА (решение пользователя, 19.10.2026): «[Пусто]», «[Текущий субъект]» и возможные имена раздела; группы – значения
+            // ветви «Типаж» (ветвей групп в отчётных деревьях нет – их группы в узле «Типажа»). В «Настройке» – прежние названия ветвей.
+            var sides = edit.Children.Where(c => c.IsSide && c.SideGroup != SubjectSide.KindGroup).ToList();
+            if (ForReport)
+            {
+                var groups = edit.Children.FirstOrDefault(c => c.SideGroup == SubjectSide.KindGroup)?.KindGroups ?? sides.Select(s => s.SideGroup).ToList();
+                foreach (var name in groups.SelectMany(g => g == SubjectSide.ThingsGroup ? _repo.GetThingNames() : _repo.GetSubjectNames(g))
+                             .Select(n => n.Trim()).Where(n => n.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase)
+                             .OrderBy(n => n, StringComparer.CurrentCulture))
+                {
+                    NodeValues.Add(name);
+                }
+
+                return;
+            }
+
+            foreach (var side in sides)
+            {
+                NodeValues.Add(side.Name);
+            }
+
+            return;
+        }
+
+        // «ТИПАЖ» (решение пользователя, 19.10.2026): «[пусто]» и допустимые для раздела группы.
+        if (edit is { IsSide: true, SideGroup: SubjectSide.KindGroup })
+        {
+            NodeValues.Add(CharacteristicKey.EmptyToken);
+            foreach (var g in edit.KindGroups)
+            {
+                NodeValues.Add(g == SubjectSide.ThingsGroup ? SubjectSide.ThingsTitle : SubjectSide.KindOf(g));
+            }
+
+            return;
+        }
+
+
         if (edit is { IsSide: true })
         {
-            foreach (var v in _repo.GetSubjectNames(own: true))
+            // «[Текущий субъект]» – и в словаре «Своих»: он всегда свой.
+            if (ForReport && edit.SideGroup == SubjectSide.OwnTab)
+            {
+                NodeValues.Add(CharacteristicKey.CurrentSubjectToken);
+            }
+
+            if (edit.SideGroup == SubjectSide.ThingsGroup)
+            {
+                foreach (var v in _repo.GetThingNames())
+                {
+                    NodeValues.Add(v);
+                }
+
+                return;
+            }
+
+            foreach (var v in _repo.GetSubjectNames(edit.SideGroup))
             {
                 NodeValues.Add(v);
             }
@@ -736,6 +963,54 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                         .Distinct(StringComparer.CurrentCulture)
                         .OrderBy(v => v, StringComparer.CurrentCulture);
                 }
+
+                // «МЕСТО ХРАНЕНИЯ» (11.10.2026): объекты с пустым полем лежат в основном месте – его имя первым, служебным значением
+                // словаря (решение пользователя: в базе пусто, в словаре и таблицах – «Основное»; не удаляется, переименовывается).
+                if (string.Equals(owner, ObjectStorage.Table, StringComparison.OrdinalIgnoreCase))
+                {
+                    values = new[] { _repo.MainStorageName }.Concat(values.Where(v => !ObjectStorage.Same(v, _repo.MainStorageName)));
+                }
+            }
+
+            // «[ТЕКУЩИЙ СУБЪЕКТ]» – ПЕРВЫМ В ИМЕНАХ СУБЪЕКТА НАСТРОЙКИ ОТЧЁТА (решение пользователя,
+            // 06.10.2026): подстановка стоит в иерархии по умолчанию, но, стёртая, прежде нигде не
+            // выбиралась – в словаре только настоящие имена.
+            var subjectNames = IsSubjectsTable(owner) && string.Equals(node.Name, "Имя", StringComparison.OrdinalIgnoreCase);
+
+            // РАЗДЕЛ «КОНТРАГЕНТЫ» – БЕЗ «СВОИХ» (решение пользователя, 12.10.2026: свой контрагентом не бывает): ни их имён,
+            // ни подстановки текущего субъекта (он всегда свой).
+            if (WithoutOwnSide && subjectNames)
+            {
+                var own = new HashSet<string>(_repo.GetSubjectNames(SubjectSide.OwnTab), StringComparer.CurrentCultureIgnoreCase);
+                values = values.Where(v => !own.Contains(v.Trim()));
+            }
+            else if (ForReport && subjectNames)
+            {
+                NodeValues.Add(CharacteristicKey.CurrentSubjectToken);
+            }
+
+            // «[ВЫБРАННЫЙ ОБЪЕКТ]» – в «Названии» объектов дерева «Трассировки» (18.10.2026).
+            if (WithSelectedObject && edit is { IsKey: true } && string.Equals(owner, "Справочник объектов", StringComparison.OrdinalIgnoreCase))
+            {
+                NodeValues.Add(CharacteristicKey.SelectedObjectToken);
+            }
+
+            // В обоих отчётах можно отобрать сам объект текущего субъекта, а не все принадлежащие ему объекты.
+            if (ForReport && !KeyAsRoot && edit is { IsKey: true }
+                && string.Equals(owner, "Справочник объектов", StringComparison.OrdinalIgnoreCase))
+            {
+                NodeValues.Add(CharacteristicKey.CurrentSubjectToken);
+            }
+
+            // «[ПУСТО]» ПЕРВЫМ (решение пользователя, 18.10.2026): у пользовательских текстовых полей объектов, субъектов (и их зависимых
+            // ветвей) и у полей фаз прихода и расхода – отбор незаполненного. Ключ («Название», «Имя»), место хранения и поля операции – без него.
+            // КОРЕНЬ РАЗДЕЛА «ОТНОШЕНИЙ» (контрагенты, отправители, получатели, потребители, связанные, орудия, предметы) – тоже, единственный
+            // из ключей (решение пользователя, 19.10.2026): «[Пусто]» – поле не заполнено, у движения нет такой стороны (нет контрагента…).
+            if (ForReport && (edit is not { IsKey: true } || KeyAsRoot) && edit is not { IsStorage: true }
+                && !string.Equals(owner, "Поля операции", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(owner, ObjectStorage.Table, StringComparison.OrdinalIgnoreCase))
+            {
+                NodeValues.Insert(0, CharacteristicKey.EmptyToken);   // первым – и перед «[Текущим субъектом]»
             }
 
             foreach (var v in values)
@@ -854,17 +1129,20 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // СИНОНИМОВ НЕТ у «Действия» (справочник операций: пункты меню, не текст) и у «Валюты»
         // (справочник объектов: синонимы валют задаются в «Названии») — решение пользователя.
         var allowed = node is not null
-                      && !AL.Data.OperationAction.IsAction(node.Name)
+                      && !AL.Data.OperationAction.IsService(node.Name)
                       && !string.Equals(node.Name, "Валюта", StringComparison.CurrentCultureIgnoreCase)
                       && !DealParty.IsParty(node.Name)
                       // «Тип объекта» — служебное свойство с заданным словарём: синонимов нет
                       // (решение пользователя, 10.09.2026).
                       && !AL.Data.ObjectKind.IsField(node.Name)
-                      && !(_map.TryGetValue(node, out var cpSyn) && cpSyn.IsCounterparty)
+                      && !AL.Data.ObjectUsage.IsField(node.Name)
+                      && !AL.Data.Operators.IsField(node.Name)
                       // «Фт», «Сч», «Вщ», «Рз» — тоже служебные свойства с готовым словарём
                       // (решение пользователя, 12.09.2026): синонимов у них нет.
-                      && !(_map.TryGetValue(node, out var trSyn) && trSyn.IsObjectTrait);
-        var one = allowed && NodeHasDictionary && node is { NavKind: not 0 } && SelectedDictionaryValues.Count == 1
+                      && !(_map.TryGetValue(node, out var trSyn) && trSyn.IsObjectTrait)
+                      // Ссылочное поле («Свободно»/«Связано», 14.10.2026) – служебный словарь: синонимов нет.
+                      && !(_map.TryGetValue(node, out var lnSyn) && lnSyn.IsLink);
+        var one = allowed && !IsDictionaryPlaceholder && NodeHasDictionary && node is { NavKind: not 0 } && SelectedDictionaryValues.Count == 1
                   && SelectedDictionaryValues[0].Trim().Length > 0;
         CanEditSynonyms = one;
         if (!one)
@@ -1034,7 +1312,13 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         => NodeValues.Any(v => string.Equals(v, text, StringComparison.CurrentCultureIgnoreCase))
            && !string.Equals(text, _synonymValue, StringComparison.CurrentCultureIgnoreCase);
 
-    private bool HasSelectedSynonym => CanEditSynonyms && SelectedSynonym is not null;
+    /// <summary>
+    /// Синонимы можно ПРАВИТЬ (добавить, изменить, удалить). В «Ценах и коэффициентах» – только смотреть (решение
+    /// пользователя, 07.10.2026): синонимы названий заводятся в «Свойствах объектов».
+    /// </summary>
+    private bool CanChangeSynonyms => CanEditSynonyms && !IsServiceScope && !ReadOnlyTree;
+
+    private bool HasSelectedSynonym => CanChangeSynonyms && SelectedSynonym is not null;
 
     partial void OnSelectedSynonymChanged(SynonymRow? value)
     {
@@ -1051,10 +1335,10 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         RefreshEditIcons();
     }
 
-    [RelayCommand(CanExecute = nameof(CanEditSynonyms))]
+    [RelayCommand(CanExecute = nameof(CanChangeSynonyms))]
     private void AddSynonym()
     {
-        if (CanEditSynonyms)
+        if (CanChangeSynonyms)
         {
             OpenSynonymEditor(null);
         }
@@ -1063,7 +1347,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     [RelayCommand(CanExecute = nameof(HasSelectedSynonym))]
     private void EditSynonym()
     {
-        if (CanEditSynonyms && SelectedSynonym is { } current)
+        if (CanChangeSynonyms && SelectedSynonym is { } current)
         {
             OpenSynonymEditor(current);
         }
@@ -1072,7 +1356,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     [RelayCommand(CanExecute = nameof(HasSelectedSynonym))]
     private void DeleteSynonym()
     {
-        if (!CanEditSynonyms || SelectedSynonym is not { } current)
+        if (!CanChangeSynonyms || SelectedSynonym is not { } current)
         {
             return;
         }
@@ -1116,6 +1400,9 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     private void RefreshEditIcons()
     {
         OnPropertyChanged(nameof(CanAddHere));
+        OnPropertyChanged(nameof(CanAddNumericBranch));
+        OnPropertyChanged(nameof(CanAddLinkBranch));
+        OnPropertyChanged(nameof(IsTreePanel));
         OnPropertyChanged(nameof(CanEditHere));
         OnPropertyChanged(nameof(CanDeleteHere));
         OnPropertyChanged(nameof(AddTip));
@@ -1142,25 +1429,53 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         ? SelectedDictionaryValues[0].Trim()
         : string.Empty;
 
+    private bool IsDictionaryPlaceholder => ForReport && SingleValue is CharacteristicKey.CurrentSubjectToken
+        or CharacteristicKey.SelectedObjectToken or CharacteristicKey.SelectedSubjectToken;
+
     private bool DictionaryEditable => NodeHasDictionary && (_dictIsFieldList || _dictIsColumn);
+
+    /// <summary>
+    /// Значение словаря можно изменить или удалить. В «Ценах и коэффициентах» – нет (решение пользователя, 07.10.2026): значки
+    /// притушены, добавлять можно (новая валюта заводится здесь); удаляется валюта в «Единицах измерения».
+    /// </summary>
+    private bool DictionaryValueEditable => DictionaryEditable && !IsDictionaryPlaceholder && SingleValue.Length > 0 && !IsServiceScope && !ReadOnlyTree;
+
+    /// <summary>Кнопка «Добавить числовое поле» – только у дерева (05.10.2026); на корне – притушена (10.10.2026; команда на корне по-прежнему
+    /// отказывает с пояснением).</summary>
+    public bool CanAddNumericBranch => NumericBranchesAllowed && ActivePanel == NavPanel.Tree && CanAddBranch && _selectedEdit is { IsRoot: false };
+
+    private bool NumericBranchesAllowed => !string.Equals(_ownerTable, "Поля фазы", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(_ownerTable, OperationAction.OwnerTable, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Курсор в дереве: кнопка «+» раскрывает список видов поля (текстовое, числовое, ссылка), 10.10.2026.</summary>
+    public bool IsTreePanel => ActivePanel == NavPanel.Tree;
+
+    /// <summary>
+    /// «Ссылка на субъект» (10.10.2026) – только у дерева раздела «Объекты» (решение пользователя): в корне и в зависимых ветвях.
+    /// </summary>
+    public bool CanAddLinkBranch => ActivePanel == NavPanel.Tree && CanAddBranch && IsObjectsSection;
+
+    /// <summary>Дерево раздела «Объекты» (корень – «Справочник объектов»).</summary>
+    public bool IsObjectsSection
+        => string.Equals(_ownerTable, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase);
 
     public bool CanAddHere => ActivePanel switch
     {
-        NavPanel.Dictionary => NodeHasDictionary && _dictIsFieldList,
-        NavPanel.Synonyms => CanEditSynonyms,
+        NavPanel.Dictionary => NodeHasDictionary && (_dictIsFieldList || (_dictIsColumn && IsObjectsSection && _dictColumn == "Название")) && !ReadOnlyTree,
+        NavPanel.Synonyms => CanChangeSynonyms,
         _ => CanAddBranch
     };
 
     public bool CanEditHere => ActivePanel switch
     {
-        NavPanel.Dictionary => DictionaryEditable && SingleValue.Length > 0,
+        NavPanel.Dictionary => DictionaryValueEditable,
         NavPanel.Synonyms => HasSelectedSynonym,
         _ => CanRenameSelectedField
     };
 
     public bool CanDeleteHere => ActivePanel switch
     {
-        NavPanel.Dictionary => DictionaryEditable && SingleValue.Length > 0,
+        NavPanel.Dictionary => DictionaryValueEditable,
         NavPanel.Synonyms => HasSelectedSynonym,
         _ => CanDeleteSelectedField
     };
@@ -1169,7 +1484,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     {
         NavPanel.Dictionary => "Добавить значение в словарь",
         NavPanel.Synonyms => "Добавить синоним",
-        _ => "Создать зависимую ветку"
+        _ => "Добавить поле: текстовое, числовое или ссылку на субъект"
     };
 
     public string EditTip => ActivePanel switch
@@ -1249,6 +1564,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
+        if (IsMainPlaceValue(value))
+        {
+            _dialog.ShowMessage(Lang.F("«{0}» – служебное значение (основное место хранения): его нельзя удалить, можно переименовать.", value));
+            return;
+        }
+
         if (ValueUsedInBase(value))
         {
             _dialog.ShowMessage("Удаление невозможно, так как значение используется в базе.");
@@ -1258,6 +1579,13 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         try
         {
             _repo.DeleteFieldDictionaryValue(node.Name, value);
+
+            // Валюта ушла из словаря – и её ярлык в «Единицах измерения» (решение пользователя, 06.10.2026).
+            if (IsCurrencyDictionary)
+            {
+                _repo.DeleteCurrencyUnits(value);
+            }
+
             ReloadDictionary();
         }
         catch (Exception ex)
@@ -1265,6 +1593,11 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             _dialog.ShowError(Lang.F("Не удалось удалить значение.\n{0}", ex.Message));
         }
     }
+
+    /// <summary>Значение словаря «Места хранения» – имя основного места (служебное; в базе – пустое поле).</summary>
+    private bool IsMainPlaceValue(string value)
+        => _dictIsColumn && string.Equals(_dictOwnerTable, ObjectStorage.Table, StringComparison.OrdinalIgnoreCase)
+           && ObjectStorage.Same(value, _repo.MainStorageName);
 
     /// <summary>Стои́т ли значение хоть в одной записи (для словаря столбца — всегда да).</summary>
     private bool ValueUsedInBase(string value)
@@ -1372,7 +1705,34 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 return true; // ничего не изменилось
             }
 
-            if (_dictIsColumn)
+            // ВАЛЮТУ ПЕРЕИМЕНОВАЛИ (решение пользователя, 06.10.2026) – общим путём смены названия валюты: столбец
+            // «Валюта», словарь поля (прежде правился только столбец, и в словаре оставалось старое название) и ярлык в
+            // «Единицах измерения» со всеми единицами. Основная валюта – параметр – идёт следом.
+            // ОСНОВНОЕ МЕСТО ХРАНЕНИЯ ПЕРЕИМЕНОВАНО (11.10.2026): в базе у его объектов пусто – меняется только имя ярлыка.
+            if (IsMainPlaceValue(current))
+            {
+                _repo.RenameMainStorage(text);
+                return true;
+            }
+
+            if (IsCurrencyDictionary)
+            {
+                _repo.RenameCurrency(current, text);
+                if (string.Equals(TextNorm.Normalize(UserSettings.Current.MainCurrency), TextNorm.Normalize(current),
+                        StringComparison.CurrentCultureIgnoreCase))
+                {
+                    if (Currency is { } parameters)
+                    {
+                        parameters.AdoptRenamedMainCurrency(TextNorm.Normalize(text));
+                    }
+                    else
+                    {
+                        UserSettings.Current.MainCurrency = TextNorm.Normalize(text);
+                        UserSettings.Current.Save();
+                    }
+                }
+            }
+            else if (_dictIsColumn)
             {
                 _repo.RenameColumnValue(_dictOwnerTable, _dictColumn, current, text);
 
@@ -1519,6 +1879,32 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // перечитки (переход в таблицу, сохранение, переименование не должны сбрасывать в корень).
         var keepPath = PathOf(_selectedEdit);
 
+        // ВЕТВИ ЗАДАНЫ НАМЕРТВО РЯДОМ («Путь» «Трассировки», 13.10.2026) – прямо под корнем, запертые, как «Периоды».
+        if (FixedFields is { Count: > 0 } fields)
+        {
+            _editRoot = new EditNode { IsRoot = true, Name = "Свойства" };
+            _fixedOf.Clear();
+            void AddBranches(EditNode parent, IEnumerable<FixedBranch> branches)
+            {
+                foreach (var b in branches)
+                {
+                    var edit = new EditNode { Name = b.Name, Parent = parent, IsKey = true };
+                    _fixedOf[edit] = b;
+                    parent.Children.Add(edit);
+                    AddBranches(edit, b.Children ?? Array.Empty<FixedBranch>());
+                }
+            }
+
+            AddBranches(_editRoot, fields);
+
+            LastLoadChanged = true;
+            Dirty = false;
+            _orderChanged = false;
+            _selectedEdit = FindByPath(keepPath) ?? _editRoot;
+            Project();
+            return;
+        }
+
         // ДЕРЕВО ЗАДАНО НАМЕРТВО («Периоды») — строим цепочку и в базу не ходим.
         if (FixedChain is { Count: > 0 } chain)
         {
@@ -1534,6 +1920,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 parent = node;
             }
 
+            LastLoadChanged = true;
             Dirty = false;
             _orderChanged = false;
             _selectedEdit = FindByPath(keepPath) ?? _editRoot;
@@ -1554,13 +1941,70 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // Строим редактируемую модель из базы, затем проецируем её в дерево на экране.
         // Корень дерева подписываем «Свойства» (какой именно справочник — понятно из пункта
         // меню/вкладки; длинное название в корне смотрелось неаккуратно).
-        _editRoot = new EditNode { IsRoot = true, Name = "Свойства", SubTable = _ownerTable };
-        BuildEdit(_editRoot, _ownerTable, links, 1);
+        var fresh = new EditNode { IsRoot = true, Name = "Свойства", SubTable = _ownerTable };
+        BuildEdit(fresh, _ownerTable, links, 1);
+
+        // СТРУКТУРА ТА ЖЕ – ДЕРЕВО НЕ ПЕРЕСТРАИВАЕМ (09.10.2026, «Свойства» запоминаются): отпечаток – ветви со всеми признаками
+        // и скрытые поля. Совпал, правок нет, дерево показано – оставляем прежнее (и выделение); иначе – как прежде.
+        string signature;
+        try
+        {
+            signature = Signature(fresh) + "#" + string.Join("|", _repo.GetHiddenFieldNames().OrderBy(n => n, StringComparer.Ordinal));
+        }
+        catch
+        {
+            signature = string.Empty;
+        }
+
+        if (!Dirty && !_orderChanged && signature.Length > 0 && signature == _shownSignature && Roots.Count > 0)
+        {
+            LastLoadChanged = false;
+            _dbNames = null;
+            return;
+        }
+
+        LastLoadChanged = true;
+        _editRoot = fresh;
         Dirty = false;
         _orderChanged = false;
         _dbNames = null;   // структура могла измениться — кэш имён пересчитаем при следующей проверке
         _selectedEdit = FindByPath(keepPath) ?? _editRoot;
         Project();
+        _shownSignature = signature;   // показанное дерево – по базе (Project вне Load отпечаток сбрасывает)
+    }
+
+    /// <summary>Есть что сохранять или подтверждать: правки структуры либо открытый ввод имени (PropertiesViewModel.PromptSaveIfDirty).</summary>
+    public bool HasPendingChanges => Dirty || _editingDisplay is not null;
+
+    /// <summary>Область чтения репозитория (PropertiesViewModel.Load: пять разделов читают одни и те же реестры – раз, 09.10.2026).</summary>
+    public IDisposable ReadScope() => _repo.ReadMemo();
+
+    /// <summary>Отпечаток показанного дерева – по базе (null – дерево перестраивалось не из Load, сравнивать не с чем).</summary>
+    private string? _shownSignature;
+
+    /// <summary>Последний Load перестроил дерево (false – структура та же, дерево прежнее), см. PropertiesViewModel.Load.</summary>
+    public bool LastLoadChanged { get; private set; } = true;
+
+    /// <summary>Отпечаток ветви: имя и все признаки, рекурсивно по детям.</summary>
+    private static string Signature(EditNode n)
+    {
+        var sb = new System.Text.StringBuilder();
+        void Walk(EditNode e)
+        {
+            sb.Append('(').Append(e.Name).Append('|').Append(e.IsNew).Append(e.SubTable).Append('|').Append(e.LinkId)
+                .Append(e.IsKey).Append(e.IsCurrency).Append(e.IsPrice).Append(e.IsAction).Append(e.IsSide).Append(e.SideGroup)
+                .Append(e.IsPhaseService).Append(e.IsDealParty).Append(e.IsObjectKind).Append(e.IsStorage)
+                .Append(e.IsObjectTrait).Append(e.IsNumeric).Append(e.IsLink);
+            foreach (var c in e.Children)
+            {
+                Walk(c);
+            }
+
+            sb.Append(')');
+        }
+
+        Walk(n);
+        return sb.ToString();
     }
 
     /// <summary>Путь имён от корня до узла (пусто — корень/не задан). По нему восстанавливаем выбор.</summary>
@@ -1602,30 +2046,35 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
         // Ключевой столбец (имя записи) полем НЕ считаем — как и в списках полей.
         var keyColumn = KeyColumnOf(ownerTable, links);
-
-        // Служебная «Валюта» — столбец ВНУТРИ допсправочника «Названия» «Справочника объектов»
-        // (связь по «Название»). Где бы этот столбец ни строился в рекурсии, помечаем его
-        // запертым (IsCurrency): переименование/удаление/скрытие/перенос/ветки запрещены.
-        var currencyTable = links.FirstOrDefault(
-            r => string.Equals(r.OwnerTable, "Справочник объектов", StringComparison.OrdinalIgnoreCase)
-                 && string.Equals(r.Field, "Название", StringComparison.OrdinalIgnoreCase))?.TableName;
+        var isObjects = string.Equals(ownerTable, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase);
 
         // Обязательное поле — ПЕРВЫМ, только для чтения (IsKey): в объектах «Название», в
         // субъектах «Имя», в операциях «Комментарий». Не переименовывается/не перемещается/не
         // удаляется/не скрывается; в БД не пересоздаётся (Materialize его пропускает).
         var mandatory = MandatoryFieldOf(ownerTable);
 
-        // ⚠️ «ДЕЙСТВИЕ» — ПЕРВЫМ УЗЛОМ, СРАЗУ ПОД КОРНЕМ «Свойства» (решение пользователя),
-        // то есть даже прежде обязательного «Комментария». Действие предшествует операциям,
-        // которые Система по нему записывает, — и в дереве это должно быть видно.
-        //
-        // Строки в базе у него нет: значения выводятся по связи операции с блоком
-        // (см. OperationAction). Оттого оно и не приходит из PropertiesOf, а ставится здесь.
+        // Служебные свойства операций: №, материальное преобразование, кем выполнено.
         if (string.Equals(ownerTable, AL.Data.OperationAction.OwnerTable, StringComparison.OrdinalIgnoreCase))
         {
+            // «№» операции — первое служебное свойство.
             parent.Children.Add(new EditNode
             {
-                Name = AL.Data.OperationAction.Field,
+                Name = AL.Data.OperationNumber.Field,
+                IsAction = true,
+                Parent = parent
+            });
+
+            parent.Children.Add(new EditNode
+            {
+                Name = AL.Data.OperationTransform.Field,
+                IsAction = true,
+                Parent = parent
+            });
+
+            // «ТИП (КЕМ ВЫПОЛНЕНО)» – после типа преобразования (решение пользователя, 15.10.2026): служебное, заперто, как «Действие» и «№».
+            parent.Children.Add(new EditNode
+            {
+                Name = AL.Data.OperationKind.Field,
                 IsAction = true,
                 Parent = parent
             });
@@ -1640,6 +2089,13 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             mandatory = null;
         }
 
+        // Вкладки «Цены и коэффициенты» и «Служебные» отчёта – без «Названия»: ветви стоят прямо под корнем
+        // (решение пользователя, 07.10.2026; пути полей от этого не меняются – они и прежде были соседями «Названия»).
+        if (isObjects && IsNamelessScope)
+        {
+            mandatory = null;
+        }
+
         if (mandatory is not null)
         {
             var keyNode = new EditNode { Name = mandatory, IsKey = true, Parent = parent };
@@ -1649,39 +2105,117 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             var keyLink = links.FirstOrDefault(
                 r => string.Equals(r.OwnerTable, ownerTable, StringComparison.OrdinalIgnoreCase)
                      && string.Equals(r.Field, mandatory, StringComparison.OrdinalIgnoreCase));
-            if (keyLink is not null)
+            // «Цены и коэффициенты»: только служебные поля – зависимые ветви «Названия» здесь не показываются.
+            if (keyLink is not null && !(IsServiceScope && isObjects))
             {
                 keyNode.SubTable = keyLink.TableName;
                 keyNode.LinkId = keyLink.Id;
                 BuildEdit(keyNode, keyLink.TableName, links, level + 1);
             }
 
-            // «Справочник объектов»: служебная «Валюта» — столбец связанной таблицы «Названия»
-            // (второй уровень; допсправочник заведён миграцией на «Название», столбцы «Название»+
-            // «Валюта»). Подхватывается рекурсией keyLink выше как обычное поле допсправочника и
-            // помечается запертой (IsCurrency) в цикле свойств по имени «Валюта».
-
-            // СПРАВОЧНИК СУБЪЕКТОВ: ПОД «ИМЕНЕМ» — ЗАПЕРТАЯ ВЕТВЬ «Свои» (решение пользователя).
-            // Это тот самый столбец [Свой], и стои́т он там же, где в справочнике объектов стои́т
-            // «Валюта» под «Названием»: свойство имени, а не отдельное имя.
+            // СПРАВОЧНИК СУБЪЕКТОВ: ПОД «ИМЕНЕМ» — ЗАПЕРТЫЕ ВЕТВИ ГРУПП «Свои», «Чужие»,
+            // «Работники» (решение пользователя, 30.09.2026; прежде была одна «Свои»). «Имя»
+            // показывает всех субъектов, ветвь — свою группу. Это столбец [Группа], и стои́т он там
+            // же, где в справочнике объектов «Валюта» под «Названием»: свойство имени, а не
+            // отдельное имя.
             //
-            // ⚠️ ПРЕЖДЕ ВЕТВЕЙ БЫЛО ДВЕ — «Свои» и «Чужие» — И ОНИ СТОЯЛИ ВМЕСТО «ИМЕНИ». Так у
-            // одного справочника выходило два устройства: в дереве структуры половины, а в
-            // настройке отчёта «Имя», как у всех прочих (замечено пользователем). Теперь «Имя»
-            // стои́т везде.
-            //
-            // ТОЛЬКО В ДЕРЕВЕ СТРУКТУРЫ, НЕ В НАСТРОЙКЕ ОТЧЁТА (ForReport): характеристикой
-            // группировки «свой или чужой» пока не служит (решение пользователя).
-            if (!ForReport && IsSubjectsTable(ownerTable))
+            // И В НАСТРОЙКЕ ОТЧЁТА (ForReport) — ТОЖЕ (30.09.2026): ветвь группы там характеристика,
+            // значение которой — имя субъекта этой группы (у прочих пусто).
+            if (IsSubjectsTable(ownerTable))
             {
-                keyNode.Children.Add(new EditNode
+                for (var g = 0; g < SubjectSide.Titles.Length; g++)
                 {
-                    Name = SubjectSide.OwnTitle, IsSide = true, Parent = keyNode
-                });
+                    if (WithoutOtherSide && g == SubjectSide.OtherTab || WithoutOwnSide && g == SubjectSide.OwnTab)
+                    {
+                        continue;
+                    }
+
+                    var side = new EditNode
+                    {
+                        Name = SubjectSide.Titles[g], IsSide = true, SideGroup = g, Parent = keyNode
+                    };
+
+                    keyNode.Children.Add(side);
+                }
+
+                if (WithThings)
+                {
+                    keyNode.Children.Add(new EditNode
+                    {
+                        Name = SubjectSide.ThingsTitle, IsSide = true, SideGroup = SubjectSide.ThingsGroup, Parent = keyNode
+                    });
+                }
+            }
+            else if (LaborSides && isObjects)
+            {
+                // «ОРУДИЯ (Ов)», «ПРЕДМЕТЫ (Пв)» (решение пользователя, 18.10.2026): под «Названием» – запертые ветви «Свои», «Работники»,
+                // «Вещи»; чужие ни орудиями, ни предметами не бывают.
+                foreach (var g in new[] { SubjectSide.OwnTab, SubjectSide.WorkerTab, SubjectSide.ThingsGroup })
+                {
+                    keyNode.Children.Add(new EditNode
+                    {
+                        Name = g == SubjectSide.ThingsGroup ? SubjectSide.ThingsTitle : SubjectSide.Titles[g],
+                        IsSide = true, SideGroup = g, Parent = keyNode
+                    });
+                }
             }
 
+            // «ТИПАЖ» ВМЕСТО ВЕТВЕЙ ГРУПП В ОТЧЁТНЫХ ДЕРЕВЬЯХ (решение пользователя, 19.10.2026: «оставить только Типаж, Свои и прочее –
+            // удалить»): одна служебная ветвь, её значение – группа стороны; допустимые группы раздела – в узле (KindGroups). В «Настройке»
+            // ветви групп прежние.
+            if (ForReport)
+            {
+                var groups = keyNode.Children.Where(c => c.IsSide).Select(c => c.SideGroup).ToList();
+                if (groups.Count > 0)
+                {
+                    keyNode.Children.RemoveAll(c => c.IsSide);
+                    keyNode.Children.Insert(0, new EditNode
+                    {
+                        Name = SubjectSide.KindTitle, IsSide = true, SideGroup = SubjectSide.KindGroup, KindGroups = groups, Parent = keyNode
+                    });
+                }
+            }
+
+
             parent.Children.Add(keyNode);
+
         }
+
+        // «МЕСТО ХРАНЕНИЯ» – СРАЗУ ПОД «НАЗВАНИЕМ» (задание пользователя, 11.10.2026): столбец «Объектов», имя – действующее
+        // (переименовывается); зависимая ветвь – допсправочник с владельцем «Объекты».
+        if (isObjects && !IsNamelessScope && ObjectScope is ObjectFieldsScope.Regular or ObjectFieldsScope.All)
+        {
+            var storageName = _repo.StorageColumn;
+            var storage = new EditNode { Name = storageName, IsStorage = true, Parent = parent };
+            var storageLink = links.FirstOrDefault(
+                r => string.Equals(r.OwnerTable, ObjectStorage.Table, StringComparison.OrdinalIgnoreCase)
+                     && string.Equals(r.Field, storageName, StringComparison.OrdinalIgnoreCase));
+            if (storageLink is not null)
+            {
+                storage.SubTable = storageLink.TableName;
+                storage.LinkId = storageLink.Id;
+                BuildEdit(storage, storageLink.TableName, links, level + 1);
+            }
+
+            parent.Children.Add(storage);
+        }
+
+        // «Свойства объектов» без цены и коэффициентов: «Контрагент» и «Тип» – сразу за «Названием», на месте,
+        // которое у них было за последним коэффициентом (решение пользователя, 06.10.2026).
+        if (isObjects && ObjectScope == ObjectFieldsScope.Regular)
+        {
+            AddObjectServiceNodes(parent, withCounterpartyAndKind: true, withTraits: false);
+        }
+
+        // Числовые поля этой таблицы (только у допсправочников; признак – тип столбца DOUBLE).
+        var numericColumns = NumericField.CanLiveIn(ownerTable)
+            ? _repo.GetNumericColumnNames(ownerTable)
+            : (IReadOnlySet<string>)new HashSet<string>();
+
+        // Ссылочные поля (связь с субъектом, 10.10.2026) – только в разделе «Объекты»; признак – тип столбца LONG.
+        var linkColumns = _repo.CanHaveLinkColumn(ownerTable)
+            ? _repo.GetLinkColumnNames(ownerTable)
+            : (IReadOnlySet<string>)new HashSet<string>();
 
         foreach (var name in OrderedPropertiesOf(ownerTable))
         {
@@ -1696,20 +2230,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 continue;
             }
 
-            // «Валюта» в «Справочник объектов» уже показана веткой под «Название» — не дублируем
-            // её как обычное поле-сосед.
-            if (string.Equals(ownerTable, "Справочник объектов", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(name, "Валюта", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
             // «Свой» в справочнике субъектов полем не показывается: он и ЕСТЬ ветвь «Свои» под
             // «Именем». Отдельной строкой он был бы вторым показом одного и того же — и его
             // можно было бы переименовать или удалить. То же и с индивидуальными настройками
             // контрагента: их место в своём окне, а не в ряду полей справочника.
             if (IsSubjectsTable(ownerTable)
-                && (string.Equals(name, SubjectSide.Column, StringComparison.OrdinalIgnoreCase)
+                && (SubjectSide.IsServiceColumn(name)
                     || SubjectSettings.IsSettingColumn(name)))
             {
                 continue;
@@ -1723,12 +2249,24 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 r => string.Equals(r.OwnerTable, ownerTable, StringComparison.OrdinalIgnoreCase)
                      && string.Equals(r.Field, name, StringComparison.OrdinalIgnoreCase));
 
-            var node = new EditNode { Name = name, Parent = parent };
+            // Поля справочника объектов по области дерева (решение пользователя, 06.10.2026): «Цены и коэффициенты» –
+            // только «Валюта», «Цена» и коэффициенты; «Свойства объектов» – всё, кроме них.
+            if (isObjects && ObjectScope != ObjectFieldsScope.All
+                && (PriceCatalog.IsHiddenInOperations(name) != IsServiceScope || ObjectScope == ObjectFieldsScope.Traits))
+            {
+                continue; // «Служебные» отчёта – одни признаки, полей справочника нет
+            }
 
-            // Служебная «Валюта» — столбец допсправочника «Названия»: запираем ветку.
-            if (currencyTable is not null
-                && string.Equals(ownerTable, currencyTable, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(name, "Валюта", StringComparison.OrdinalIgnoreCase))
+            var node = new EditNode
+            {
+                Name = name, Parent = parent, IsNumeric = numericColumns.Contains(name), IsLink = linkColumns.Contains(name)
+            };
+
+            // Служебная «Валюта» — столбец САМОГО справочника объектов, прямо над «Ценой» (решение
+            // пользователя, 05.10.2026; прежде – столбец допсправочника «Названия» под «Названием»):
+            // запираем ветку.
+            if (string.Equals(ownerTable, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase)
+                && PriceCatalog.IsCurrency(name))
             {
                 node.IsCurrency = true;
             }
@@ -1736,7 +2274,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             // Служебная «Цена» — столбец САМОГО справочника объектов (поле верхнего уровня,
             // на одном уровне с «Названием»). Запираем: не переименовать, не удалить, не
             // скрыть, не переместить, зависимой ветви под ней не завести.
-            // Заперты все три: «Цена» и оба коэффициента перевода («К→М», «М→К») — служебные
+            // Заперты все: «Цена» и коэффициенты перевода («К↔М» и прочие, Factors.All) — служебные
             // столбцы самого справочника объектов, заведённые миграцией.
             if (string.Equals(ownerTable, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase)
                 && PriceCatalog.IsService(name))
@@ -1746,7 +2284,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
             // Служебное свойство операции «Действие» — то же обхождение, что с «Ценой».
             if (string.Equals(ownerTable, AL.Data.OperationAction.OwnerTable, StringComparison.OrdinalIgnoreCase)
-                && AL.Data.OperationAction.IsAction(name))
+                && AL.Data.OperationAction.IsService(name))
             {
                 node.IsAction = true;
             }
@@ -1775,44 +2313,79 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
             parent.Children.Add(node);
 
-            // «КОНТРАГЕНТ» — СРАЗУ ЗА «М→К» (решение пользователя, 08.09.2026): служебный узел
-            // без строки в справочнике (см. ObjectCounterparty). В настройке отчёта его нет.
-            if (string.Equals(ownerTable, PriceCatalog.OwnerTable, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(name, PriceCatalog.ToQty, StringComparison.OrdinalIgnoreCase))
+            // «КОНТРАГЕНТ» — СРАЗУ ЗА ПОСЛЕДНИМ КОЭФФИЦИЕНТОМ (решение пользователя, 08.09.2026; прежде
+            // последним был «М→К», с этапа 4 «новых измерителей» — «К↔Д»): служебный узел
+            // без строки в справочнике. В настройке отчёта его нет.
+            if (isObjects && ObjectScope == ObjectFieldsScope.All
+                && string.Equals(name, Factors.All[^1].Column, StringComparison.OrdinalIgnoreCase))
             {
-                if (!ForReport)
-                {
-                    parent.Children.Add(new EditNode
-                    {
-                        Name = AL.Data.ObjectCounterparty.Field, IsCounterparty = true, Parent = parent
-                    });
-                }
+                AddObjectServiceNodes(parent, withCounterpartyAndKind: true, withTraits: true);
+            }
+        }
 
-                // «ТИП ОБЪЕКТА» — ПОД «КОНТРАГЕНТОМ» (решение пользователя, 10.09.2026):
-                // служебное свойство без строки в справочнике (см. ObjectKind). В настройке
-                // отчёта оно ЕСТЬ — ради отчётов и заведено.
+        // Вкладка «Служебное» отчёта: признаки «Фт», «Сч», «Вщ», «Пл», «Рз» – за коэффициентами (решение пользователя,
+        // 06.10.2026: из «Единиц измерения» их убрали – нужны только отчётам).
+        // С 07.10.2026 – своей вкладкой «Служебные» (Traits).
+        if (isObjects && ForReport && (ObjectScope == ObjectFieldsScope.Traits || ObjectScope == ObjectFieldsScope.Service))
+        {
+            AddObjectServiceNodes(parent, withCounterpartyAndKind: false, withTraits: true);
+        }
+    }
+
+    /// <summary>Служебные узлы справочника объектов без строки в нём: «Контрагент», «Тип», признаки.</summary>
+    private void AddObjectServiceNodes(EditNode parent, bool withCounterpartyAndKind, bool withTraits)
+    {
+        if (withCounterpartyAndKind)
+        {
+            // «КОНТРАГЕНТ» (служебный узел, 08.09.2026) СНЯТ (решение пользователя, 19.10.2026): вместо него – раздел «Контрагенты»
+            // (копия дерева субъектов) веткой под «Статьёй баланса», и в «Настройке», и в отчётах (PropertiesViewModel.Nest).
+
+            // «ТИП ОБЪЕКТА» — ПОД «КОНТРАГЕНТОМ» (решение пользователя, 10.09.2026):
+            // служебное свойство без строки в справочнике (см. ObjectKind). В настройке
+            // отчёта оно ЕСТЬ — ради отчётов и заведено.
+            parent.Children.Add(new EditNode
+            {
+                Name = AL.Data.ObjectKind.Field, IsObjectKind = true, Parent = parent
+            });
+
+            // «ХАРАКТЕР ИСПОЛЬЗОВАНИЯ» – ПОД «ТИПОМ (РАЗДЕЛОМ БАЛАНСА)» (решение пользователя, 10.10.2026; см. ObjectUsage): тот же
+            // признак служебного узла – замок полный, словарь известен заранее, синонимов нет.
+            parent.Children.Add(new EditNode
+            {
+                Name = AL.Data.ObjectUsage.Field, IsObjectKind = true, Parent = parent
+            });
+
+            // «ОПЕРАТОРЫ» – ПОД «СТАТЬЁЙ БАЛАНСА» (регистрация, решение пользователя, 24.10.2026): служебная ветвь, правке не
+            // подлежит; словарь – зарегистрированные логины, значение – оператор, записавший объект.
+            if (AL.Data.Operators.SignInEnabled)
+            {
                 parent.Children.Add(new EditNode
                 {
-                    Name = AL.Data.ObjectKind.Field, IsObjectKind = true, Parent = parent
+                    Name = AL.Data.Operators.Field, IsObjectKind = true, Parent = parent
                 });
-
-                // «Фт», «Сч», «Вщ», «Рз» — СЛЕДОМ (решение пользователя, 12.09.2026): типовые
-                // свойства объекта для отчётов. Порядок — как в таблицах объектов. «Пл» — под
-                // «Вщ», перед «Рз» (решение пользователя, 19.09.2026).
-                foreach (var trait in new[]
-                {
-                    AL.Data.ObjectTraits.Format,
-                    AL.Data.ObjectTraits.Structure,
-                    AL.Data.ObjectTraits.Matter,
-                    AL.Data.ObjectPlanned.ShortName,
-                    AL.Data.ObjectReserve.ShortName
-                })
-                {
-                    // «Рз» — ВСЕГДА, и при выключенном резервировании (решение пользователя,
-                    // 19.09.2026; прежде при выключенном узла не было).
-                    parent.Children.Add(new EditNode { Name = trait, IsObjectTrait = true, Parent = parent });
-                }
             }
+        }
+
+        if (!withTraits)
+        {
+            return;
+        }
+
+        // «Фт», «Сч», «Вщ», «Рз» — СЛЕДОМ (решение пользователя, 12.09.2026): типовые
+        // свойства объекта для отчётов. Порядок — как в таблицах объектов. «Пл» — под
+        // «Вщ», перед «Рз» (решение пользователя, 19.09.2026).
+        foreach (var trait in new[]
+        {
+            AL.Data.ObjectTraits.Format,
+            AL.Data.ObjectTraits.Structure,
+            AL.Data.ObjectTraits.Matter,
+            AL.Data.ObjectPlanned.ShortName,
+            AL.Data.ObjectReserve.ShortName
+        })
+        {
+            // «Рз» — ВСЕГДА, и при выключенном резервировании (решение пользователя,
+            // 19.09.2026; прежде при выключенном узла не было).
+            parent.Children.Add(new EditNode { Name = trait, IsObjectTrait = true, Parent = parent });
         }
     }
 
@@ -1834,22 +2407,6 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 ? AL.Data.ObjectPlanned.Values
                 : AL.Data.ObjectTraits.ValuesOf(field);
 
-    private const string CurrencyField = "Валюта";
-
-    /// <summary>Допсправочник «Названия» справочника объектов — таблица служебной «Валюты».</summary>
-    private bool IsCurrencyTable(string table)
-    {
-        try
-        {
-            return _repo.FindExtraReference("Справочник объектов", "Название") is { } link
-                   && string.Equals(link.TableName, table, StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private IEnumerable<string> OrderedPropertiesOf(string ownerTable)
     {
         var names = PropertiesOf(ownerTable).ToList();
@@ -1865,26 +2422,20 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 .ToList();
         }
 
-        // «ВАЛЮТА» — ВСЕГДА ПЕРВОЙ ПОД «НАЗВАНИЕМ» (решение пользователя, 15.09.2026). Служебная,
-        // в реестре порядка её нет, и после сохранения нового свойства ветки «Название» она по
-        // общему правилу уезжала в конец — то же, что прежде случалось с «Ценой».
-        if (IsCurrencyTable(ownerTable)
-            && names.FirstOrDefault(n => string.Equals(n, CurrencyField, StringComparison.OrdinalIgnoreCase)) is { } currency)
-        {
-            names.Remove(currency);
-            names.Insert(0, currency);
-        }
-
         if (!isObjects)
         {
             return names;
         }
 
-        // ⚠️ ЦЕНА И ОБА КОЭФФИЦИЕНТА — ВПЕРЕДИ И ВМЕСТЕ (решение пользователя). Все три
+        // ⚠️ ВАЛЮТА, ЦЕНА И КОЭФФИЦИЕНТЫ — ВПЕРЕДИ И ВМЕСТЕ (решение пользователя). Все они
         // служебные, в реестре порядка их нет, и по общему правилу они уходили в КОНЕЦ списка —
         // причём цену мы поднимали, а коэффициенты оставались, и они отрывались от неё
         // (замечено пользователем). Место у них постоянное: сразу за «Названием», в этом порядке.
-        foreach (var name in new[] { PriceCatalog.ToQty, PriceCatalog.ToMass, PriceCatalog.Price })
+        // «ВАЛЮТА» — ПРЯМО НАД «ЦЕНОЙ» (решение пользователя, 05.10.2026; прежде – первой под
+        // «Названием», столбцом допсправочника «Названия»).
+        // Вставляются с конца: итог – «Валюта», «Цена», затем коэффициенты в порядке перечня.
+        foreach (var name in Factors.All.Reverse().Select(f => f.Column)
+                     .Append(PriceCatalog.Price).Append(PriceCatalog.Currency))
         {
             var found = names.FirstOrDefault(
                 n => string.Equals(n, name, StringComparison.OrdinalIgnoreCase));
@@ -1901,6 +2452,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// <summary>Перестроить дерево на экране из модели структуры (+ геометрия строки).</summary>
     private void Project()
     {
+        _shownSignature = null;   // перестройка не из Load – следующий Load перестроит по базе (09.10.2026)
         // Во время перестройки словарь НЕ трогаем на каждую промежуточную смену выделения
         // (иначе один коммит = несколько запросов к базе). Считаем его один раз в конце.
         _suppressValueLoad = true;
@@ -1911,18 +2463,53 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
             ObjectHistoryNode? selDisplay = null;
 
-            // Корень — сам справочник; переход в корень закрывает стопку окон (NavKind 0).
-            var rootDisplay = MakeNode(_editRoot.Name, 0, target: null, number: "1");
-            _map[rootDisplay] = _editRoot;
-            if (ReferenceEquals(_selectedEdit, _editRoot))
+            var hidden = _repo.GetHiddenFieldNames();
+            ObjectHistoryNode rootDisplay;
+            if (KeyAsRoot && _editRoot.Children.FirstOrDefault(c => c.IsKey) is { } key)
             {
-                selDisplay = rootDisplay;
+                // Корень – ключевое поле («Имя»): подпись раздела, имя поля – для выбора в иерархию.
+                rootDisplay = DisplayOf(key, hidden);
+                rootDisplay.NavCaptionOverride = RootCaption ?? key.Name;
+                rootDisplay.NavTip = RootTip;
+                _map[rootDisplay] = key;
+                if (ReferenceEquals(_selectedEdit, key) || ReferenceEquals(_selectedEdit, _editRoot))
+                {
+                    selDisplay = rootDisplay;
+                }
+
+                if (!KeyOnly)
+                {
+                    MapEdit(key, rootDisplay, hidden, ref selDisplay);
+                }
+                else
+                {
+                    // Только ключ – но ветви групп («Орудия», «Предметы»: Свои, Работники, Вещи) остаются (18.10.2026).
+                    foreach (var side in key.Children.Where(c => c.IsSide))
+                    {
+                        MapOne(side, rootDisplay, hidden, ref selDisplay);
+                    }
+                }
+
+                foreach (var other in _editRoot.Children.Where(c => !KeyOnly && !ReferenceEquals(c, key)))
+                {
+                    MapOne(other, rootDisplay, hidden, ref selDisplay);
+                }
+            }
+            else
+            {
+                // Корень — сам справочник; переход в корень закрывает стопку окон (NavKind 0).
+                rootDisplay = MakeNode(RootCaption ?? _editRoot.Name, 0, target: null, number: "1");
+                rootDisplay.NavTip = RootTip;   // «Операции (выбытие)» (26.10.2026)
+                _map[rootDisplay] = _editRoot;
+                if (ReferenceEquals(_selectedEdit, _editRoot))
+                {
+                    selDisplay = rootDisplay;
+                }
+
+                MapEdit(_editRoot, rootDisplay, hidden, ref selDisplay);
             }
 
-            var hidden = _repo.GetHiddenFieldNames();
-            MapEdit(_editRoot, rootDisplay, hidden, ref selDisplay);
-
-            ObjectHistoryTreeViewModel.LayoutTree(new[] { rootDisplay });
+            HistoryTree.LayoutTree(new[] { rootDisplay });
             Roots.Add(rootDisplay);
 
             var chosen = selDisplay ?? rootDisplay;
@@ -1944,38 +2531,57 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     {
         foreach (var ec in editParent.Children)
         {
-            var kind = ec.Linked ? 2 : 1;
-            var target = ec.SubTable is not null
-                ? new ReferenceTableOptions { TableName = ec.SubTable, IdColumn = "ID", UniqueColumn = ec.Name }
-                : null;
-
-            var dn = MakeNode(ec.Name, kind, target, ec.LinkId > 0 ? ec.LinkId.ToString() : string.Empty);
-
-            // ⚠️ СЛУЖЕБНЫЕ ПОЛЯ СПРАВОЧНИКА ОБЪЕКТОВ («Цена», «К→М», «М→К») ПОКАЗЫВАЮТСЯ
-            // СКРЫТЫМИ (решение пользователя): в операциях их нет и не будет, и открытый глаз
-            // обещал бы их там увидеть. Снять скрытие тоже нельзя — кнопка «Скрыть» на них
-            // отказывает (см. TryField), и глаз этому соответствует.
-            dn.NavHidden = (ec.IsPrice || ec.IsAction || ec.IsDealParty || ec.IsCounterparty || ec.IsObjectKind
-                            || ec.IsObjectTrait)
-                || hidden.Contains(ec.Name);
-            dn.NavShowOpenEye = !dn.NavHidden;          // открытый глаз — у видимых полей
-            displayParent.Children.Add(dn);
-            _map[dn] = ec;
-            if (ReferenceEquals(_selectedEdit, ec))
-            {
-                sel = dn;
-            }
-
-            MapEdit(ec, dn, hidden, ref sel);
+            MapOne(ec, displayParent, hidden, ref sel);
         }
+    }
+
+    /// <summary>Одна ветвь модели – строкой дерева под <paramref name="displayParent"/>, с её подчинёнными.</summary>
+    private void MapOne(EditNode ec, ObjectHistoryNode displayParent, ISet<string> hidden, ref ObjectHistoryNode? sel)
+    {
+        var dn = DisplayOf(ec, hidden);
+        displayParent.Children.Add(dn);
+        _map[dn] = ec;
+        if (ReferenceEquals(_selectedEdit, ec))
+        {
+            sel = dn;
+        }
+
+        MapEdit(ec, dn, hidden, ref sel);
+    }
+
+    /// <summary>Строка дерева для ветви модели (без подчинённых).</summary>
+    private static ObjectHistoryNode DisplayOf(EditNode ec, ISet<string> hidden)
+    {
+        var kind = ec.Linked ? 2 : 1;
+        var target = ec.SubTable is not null
+            ? new ReferenceTableOptions { TableName = ec.SubTable, IdColumn = "ID", UniqueColumn = ec.Name }
+            : null;
+
+        var dn = MakeNode(ec.Name, kind, target, ec.LinkId > 0 ? ec.LinkId.ToString() : string.Empty, ec.IsNumeric, ec.IsLink);
+        if (ec.IsStorage)
+        {
+            dn.NavCaptionOverride = ObjectStorage.FieldCaption(ec.Name);
+        }
+
+        // ⚠️ СЛУЖЕБНЫЕ ПОЛЯ СПРАВОЧНИКА ОБЪЕКТОВ («Цена» и коэффициенты перевода) ПОКАЗЫВАЮТСЯ
+        // СКРЫТЫМИ (решение пользователя): в операциях их нет и не будет, и открытый глаз
+        // обещал бы их там увидеть. Снять скрытие тоже нельзя — кнопка «Скрыть» на них
+        // отказывает (см. TryField), и глаз этому соответствует.
+        dn.NavHidden = (ec.IsPrice || ec.IsCurrency || ec.IsAction || ec.IsObjectKind
+                        || ec.IsObjectTrait)
+            || (!ec.IsDealParty && hidden.Contains(ec.Name));
+        dn.NavShowOpenEye = !dn.NavHidden;          // открытый глаз — у видимых полей
+        return dn;
     }
 
     /// <summary>Узел дерева: тот же тип, что в истории, — ради общей геометрии строки.</summary>
     private static ObjectHistoryNode MakeNode(string name, int kind, ReferenceTableOptions? target,
-        string number)
+        string number, bool numeric = false, bool link = false)
         => new(0, name, default, 0, false, false, plannedStatus: 0)
         {
             NavKind = kind,
+            NavNumeric = numeric,
+            NavLink = link,
             NavTarget = target,
             NavNumber = number,
             IsExpanded = true
@@ -1985,8 +2591,65 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
     /// <summary>Создать зависимую ветку: добавить дочернее поле под выбранным узлом.</summary>
     [RelayCommand]
-    private void AddBranch()
+    private void AddBranch() => AddBranchCore(numeric: false);
+
+    /// <summary>
+    /// ДОБАВИТЬ ССЫЛКУ НА СУБЪЕКТ (решение пользователя, 10.10.2026; третий пункт списка кнопки «+»: текстовое, числовое,
+    /// ссылка): столбец LONG – в корне раздела «Объекты» (связь у объекта, таблица «Связи с субъектами») либо в его зависимой
+    /// ветви (ключ субъекта в записи ветви). Прочие разделы – отказ.
+    /// </summary>
+    [RelayCommand]
+    private void AddLinkBranch()
     {
+        if (!IsObjectsSection)
+        {
+            _dialog.ShowMessage(LinkSectionMessage);
+            return;
+        }
+
+        AddBranchCore(numeric: false, link: true);
+    }
+
+    /// <summary>Отказ: ссылочное поле вне раздела «Объекты».</summary>
+    public const string LinkSectionMessage = "Ссылка на субъект заводится только в разделе «Объекты».";
+
+    /// <summary>
+    /// ДОБАВИТЬ ЧИСЛОВОЕ ПОЛЕ (решение пользователя, 05.10.2026; вторая кнопка – «плюс в круге»):
+    /// столбец DOUBLE, ТОЛЬКО В ЗАВИСИМОЙ ВЕТВИ – под полем (например, под «Названием»): тогда столбец
+    /// принадлежит таблице допсправочника этого поля. На верхнем уровне (под корнем «Свойства») –
+    /// отказ: поля самого справочника числовыми не бывают.
+    /// </summary>
+    [RelayCommand]
+    private void AddNumericBranch()
+    {
+        if (!NumericBranchesAllowed)
+        {
+            _dialog.ShowMessage("Числовые ветви для фаз и операций не создаются.");
+            return;
+        }
+        var node = _selectedEdit;
+        if (node is null || node.IsRoot)
+        {
+            _dialog.ShowMessage(NumericTopLevelMessage);
+            return;
+        }
+
+        AddBranchCore(numeric: true);
+    }
+
+    /// <summary>Отказ: числовое поле на верхнем уровне.</summary>
+    public const string NumericTopLevelMessage =
+        "Числовое поле заводится только в зависимой ветви: выберите поле (например, «Название») и добавьте числовое поле под ним.";
+
+    private void AddBranchCore(bool numeric, bool link = false)
+    {
+        // «Цены и коэффициенты»: набор служебных полей задан Системой – ветвей не заводят (решение пользователя, 06.10.2026).
+        if (IsServiceScope)
+        {
+            _dialog.ShowMessage("Здесь только служебные поля: ветви не добавляются.");
+            return;
+        }
+
         var node = _selectedEdit;
         if (node is null)
         {
@@ -2014,7 +2677,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         if (node.IsObjectKind)
         {
             _dialog.ShowMessage(
-                "«Тип (раздел баланса)» – служебное свойство объекта: зависимой ветки у него не бывает.");
+                $"«{node.Name}» – служебное свойство объекта: зависимой ветки у него не бывает.");
             return;
         }
 
@@ -2026,9 +2689,17 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        if (node.IsCounterparty)
+        // Числовое поле (05.10.2026): зависимой ветки под ним не бывает – её ключ был бы числом.
+        if (node.IsNumeric)
         {
-            _dialog.ShowMessage("«Контрагент» – служебное поле объекта: зависимой ветки у него не бывает.");
+            _dialog.ShowMessage($"«{node.Name}» – числовое поле: зависимой ветки у него не бывает.");
+            return;
+        }
+
+        // Ссылочное поле (10.10.2026): значение – субъект, зависимой ветки под ним не бывает.
+        if (node.IsLink)
+        {
+            _dialog.ShowMessage($"«{node.Name}» – ссылка на субъект: зависимой ветки у неё не бывает.");
             return;
         }
 
@@ -2063,7 +2734,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
 
         // Пустой узел + ввод имени прямо в строке дерева (без модального окна).
-        var child = new EditNode { Name = string.Empty, IsNew = true, Parent = node };
+        var child = new EditNode { Name = string.Empty, IsNew = true, Parent = node, IsNumeric = numeric, IsLink = link };
         node.Children.Add(child);
         _selectedEdit = child;
         Dirty = true;
@@ -2091,6 +2762,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         display.IsEditing = true;
         OnPropertyChanged(nameof(IsEditingName));
         OnPropertyChanged(nameof(CanSave)); // «Сохранить» доступна и во время ввода имени
+        OnPropertyChanged(nameof(CanSaveShown));
+        Combined?.OnSectionSaveStateChanged();
         EditRequested?.Invoke(display);
     }
 
@@ -2101,6 +2774,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         _editingDisplay = null;
         OnPropertyChanged(nameof(IsEditingName));
         OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanSaveShown));
+        Combined?.OnSectionSaveStateChanged();
     }
 
     private bool _suppressLostFocus;
@@ -2377,7 +3052,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// значение, оставшееся в состоянии редактирования (без нажатия Enter).</summary>
     public bool CanSave => Dirty || IsEditingName;
 
-    partial void OnDirtyChanged(bool value) => OnPropertyChanged(nameof(CanSave));
+    partial void OnDirtyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanSaveShown));
+        Combined?.OnSectionSaveStateChanged();
+    }
 
     /// <summary>Сохранить структуру: материализовать модель в связанные таблицы и порядок.</summary>
     [RelayCommand]
@@ -2417,7 +3097,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось сохранить структуру.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось сохранить структуру. {ex.Message}");
         }
     }
 
@@ -2448,7 +3128,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             // объектов: заведён миграцией, детей не имеет, поэтому тоже пропускается.
             if (c.IsKey || c.IsCurrency || (c.IsPrice || c.IsAction))
             {
-                if (c.Children.Any(g => !g.IsCurrency && !g.IsPrice && !g.IsAction && !g.IsSide && !g.IsCounterparty
+                if (c.Children.Any(g => !g.IsCurrency && !g.IsPrice && !g.IsAction && !g.IsSide
                                         && !g.IsObjectTrait))
                 {
                     if (c.SubTable is null)
@@ -2465,9 +3145,35 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 continue;
             }
 
+            // «МЕСТО ХРАНЕНИЯ» (11.10.2026): столбец «Объектов» – переименование там же, ветвь – допсправочник владельца «Объекты»;
+            // в порядок полей справочника не входит (место постоянное).
+            if (c.IsStorage)
+            {
+                if (c.OriginalName is not null && !string.Equals(c.OriginalName, c.Name, StringComparison.Ordinal))
+                {
+                    RenameFieldInDb(ObjectStorage.Table, c.OriginalName, c.Name);
+                    c.OriginalName = null;
+                }
+
+                if (c.Children.Count > 0)
+                {
+                    if (c.SubTable is null)
+                    {
+                        var storageLink = _repo.FindExtraReference(ObjectStorage.Table, c.Name)
+                                          ?? _repo.CreateExtraReference(ObjectStorage.Table, c.Name);
+                        c.SubTable = storageLink.TableName;
+                        c.LinkId = storageLink.Id;
+                    }
+
+                    Materialize(c, c.SubTable);
+                }
+
+                continue;
+            }
+
             if (c.IsNew)
             {
-                CreateField(ownerTable, c.Name);
+                CreateField(ownerTable, c.Name, c.IsNumeric, c.IsLink);
                 c.IsNew = false;
             }
             else if (c.OriginalName is not null && !string.Equals(c.OriginalName, c.Name, StringComparison.Ordinal))
@@ -2497,13 +3203,28 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
     /// <summary>Создать поле в таблице-владельце: строку у «Поля операции»,
     /// столбец — у справочников и доп.справочников.</summary>
-    private void CreateField(string ownerTable, string name)
+    private void CreateField(string ownerTable, string name, bool numeric = false, bool link = false)
     {
+        // ССЫЛОЧНОЕ ПОЛЕ (10.10.2026) – столбец LONG (ключ субъекта) справочника объектов либо его допсправочника.
+        if (link)
+        {
+            _repo.AddLinkColumn(ownerTable, name);
+            return;
+        }
+
+        // ЧИСЛОВОЕ ПОЛЕ (05.10.2026) – столбец DOUBLE таблицы допсправочника.
+        if (numeric)
+        {
+            _repo.AddNumericColumn(ownerTable, name);
+            return;
+        }
+
         if (string.Equals(ownerTable, "Поля операции", StringComparison.OrdinalIgnoreCase))
         {
             _repo.InsertReturningId("Поля операции",
                 new Dictionary<string, object?> { ["Название поля"] = name, ["Порядок"] = 0 });
             _repo.EnsureFieldDictionary(name); // у поля операции всегда есть словарь (пока пустой)
+            DefaultsViewModel.FillServiceDefaultsForNewField(name, expense: null);   // служебные умолчания – «[Авто. …]» (21.10.2026)
         }
         else if (string.Equals(ownerTable, "Поля фазы", StringComparison.OrdinalIgnoreCase))
         {
@@ -2516,6 +3237,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 ["Порядок"] = 0,
             });
             _repo.EnsureFieldDictionary(name); // у свойства фазы всегда есть словарь (пока пустой)
+            DefaultsViewModel.FillServiceDefaultsForNewField(name, expense: PhaseSide ?? false);   // служебные умолчания (21.10.2026)
         }
         else
         {
@@ -2566,7 +3288,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // Словарь поля операции/фазы переименовываем вслед за полем (у объектов/субъектов
         // словарь-таблицы нет — там значения хранятся столбцом самого справочника).
         if (string.Equals(ownerTable, "Поля операции", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(ownerTable, "Поля фазы", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(ownerTable, "Поля фазы", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(ownerTable, ObjectStorage.Table, StringComparison.OrdinalIgnoreCase))
         {
             _repo.RenameFieldDictionary(oldName, newName);
         }
@@ -2608,8 +3331,14 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
 
         if ((_selectedEdit.IsPrice || _selectedEdit.IsAction || _selectedEdit.IsDealParty
-            || _selectedEdit.IsCounterparty || _selectedEdit.IsObjectKind
+            || _selectedEdit.IsObjectKind
             || _selectedEdit.IsObjectTrait))
+        {
+            _dialog.ShowMessage($"«{_selectedEdit.Name}» – служебное поле: его нельзя удалить или скрыть.");
+            return false;
+        }
+
+        if (_selectedEdit.IsStorage)
         {
             _dialog.ShowMessage($"«{_selectedEdit.Name}» – служебное поле: его нельзя удалить или скрыть.");
             return false;
@@ -2673,15 +3402,9 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        if (node.IsCounterparty)
-        {
-            _dialog.ShowMessage("«Контрагент» – служебное поле объекта: его нельзя переименовать.");
-            return;
-        }
-
         if (node.IsObjectKind)
         {
-            _dialog.ShowMessage("«Тип (раздел баланса)» – служебное свойство объекта: его нельзя переименовать.");
+            _dialog.ShowMessage($"«{node.Name}» – служебное свойство объекта: его нельзя переименовать.");
             return;
         }
 
@@ -2730,7 +3453,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        if ((_selectedEdit?.IsPrice == true || _selectedEdit?.IsAction == true || _selectedEdit?.IsCounterparty == true))
+        if ((_selectedEdit?.IsPrice == true || _selectedEdit?.IsAction == true || _selectedEdit?.IsStorage == true))
         {
             _dialog.ShowMessage($"«{_selectedEdit?.Name}» – служебное поле: его нельзя удалить.");
             return;
@@ -2791,7 +3514,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         if (objectsCatalog && _repo.ColumnHasValues(owner, node.Name))
         {
             _dialog.ShowMessage(
-                $"Поле «{node.Name}» задействовано в Справочнике объектов: его нельзя "
+                $"Поле «{node.Name}» задействовано в «Свойствах объектов»: его нельзя "
                     + "удалить. Вы можете скрыть поле из вида.");
             return;
         }
@@ -2859,7 +3582,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось удалить поле.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось удалить поле. {ex.Message}");
         }
     }
 
@@ -2880,7 +3603,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить видимость.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить видимость. {ex.Message}");
         }
     }
 
@@ -2897,6 +3620,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         }
 
         var parent = path[^2];
+        // «Место хранения» – столбец «Объектов», а не справочника объектов (11.10.2026).
+        if (_map.TryGetValue(node, out var storageEdit) && storageEdit.IsStorage)
+        {
+            return ObjectStorage.Table;
+        }
+
         return parent.NavTarget is ReferenceTableOptions options ? options.TableName : _ownerTable;
     }
 
@@ -2966,7 +3695,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
                 // до обязательного поля (см. BuildEdit).
                 "Поля операции" => _repo.GetOperationFields(includeHidden: true)
                     .Select(f => f.Name)
-                    .Where(n => !AL.Data.OperationAction.IsAction(n)),
+                    .Where(n => !AL.Data.OperationAction.IsService(n)),
                 // Сторона задана (дерево одной вкладки) — только её поля; иначе (общее дерево)
                 // обе стороны вперемешку, но такое дерево не редактируется.
                 // Стороны сделки («Отправители»/«Получатели») в дереве НАСТРОЙКИ ОТЧЁТА не
@@ -3012,68 +3741,10 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     }
 
     /// <summary>
-    /// ОТКРЫТЬ ДОПСПРАВОЧНИК ВАЛЮТ на записи с таким названием. Валюты живут допсправочником
-    /// ключевого поля справочника объектов («Название»): само имя, заведённое там, и означает
-    /// «объект денежный» (см. AccessReferenceRepository.CurrencyNames).
-    ///
-    /// <paramref name="edit"/> — сразу открыть окно правки этой записи (Ctrl по значку валюты):
-    /// человеку нужно не смотреть, а вписать курс.
-    ///
-    /// Допсправочника ещё нет — говорим об этом, а не открываем пустоту.
-    /// </summary>
-    public void OpenCurrency(string? name, bool edit = false)
-    {
-        var link = _repo.FindExtraReference(_ownerTable, "Название");
-        if (link is null)
-        {
-            _dialog.ShowMessage(
-                "Допсправочник валют ещё не заведён. Создайте зависимую ветвь у поля «Название» "
-                + "в структуре справочника объектов.");
-            return;
-        }
-
-        var options = new ReferenceTableOptions
-        {
-            TableName = link.TableName,
-            IdColumn = "ID",
-            UniqueColumn = link.Field
-        };
-
-        // ЗАГОЛОВОК — ПО ТОМУ, ЗАЧЕМ ПРИШЛИ. Ключ этой таблицы — «Название», и общий вид
-        // заголовка («Допсправочник: Название») ничего не сказал бы человеку, нажавшему
-        // значок валюты.
-        var vm = ReferenceTableViewModel.ForExtra($"{PhasePrefix}Допсправочник валют",
-            options, _repo, _dialog, _shell, 2, refNumber: link.Id);
-        vm.Tree = this;
-        vm.StructureViaTree = OpensAsPage;
-        vm.Load();
-
-        // Встаём на запись ПОСЛЕ чтения таблицы: перечитывание выбор сбрасывает.
-        vm.SelectByUnique(name);
-        vm.FocusSelectedOnShow = vm.SelectedRow is not null;
-        vm.EditSelectedOnShow = edit && vm.SelectedRow is not null;
-
-        // Пришли ЗА КУРСОМ: в режиме формы правится текущее поле — встаём на «Валюту».
-        vm.EditFieldOnShow = edit ? "Валюта" : null;
-
-        // НАЗВАНИЯ В ДОПСПРАВОЧНИКЕ НЕТ. Денежным объект считается по числам (задан один
-        // номинал), а в допсправочнике валют его названия может и не быть — тогда править
-        // нечего, и молчаливое открытие пустого выбора выглядело бы поломкой.
-        if (vm.SelectedRow is null)
-        {
-            _dialog.ShowMessage(AL.Services.Lang.F(
-                "Названия «{0}» в допсправочнике валют нет. Впишите его, если объект денежный.",
-                name));
-        }
-
-        _shell.ShowModal(vm, blocksMenu: false);
-    }
-
-    /// <summary>
     /// Открыть сам справочник (корневую таблицу) встроенным окном с «Назад». Используется
     /// переходом из блока «Текущий субъект»: дерево при этом не показывается.
     /// </summary>
-    private void OpenOwnerModal(string? selectValue = null, bool edit = false)
+    private void OpenOwnerModal(string? selectValue = null, bool edit = false, string? editField = null)
     {
         var owner = _openOwner();
 
@@ -3104,7 +3775,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             ownerTable.EditSelectedOnShow = edit && ownerTable.SelectedRow is not null;
 
             // Пришли ЗА ЦЕНОЙ: в режиме формы правится текущее поле, и встать надо на неё.
-            ownerTable.EditFieldOnShow = edit ? AL.Data.PriceCatalog.Price : null;
+            ownerTable.EditFieldOnShow = edit ? editField ?? AL.Data.PriceCatalog.Price : null;
         }
         else if (owner is PhaseFieldsViewModel phaseFields)
         {
@@ -3130,7 +3801,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// <summary>Можно ли перейти по выбранной ветви. «Комментарий» (обязательное поле операций/фаз) —
     /// свободный текст, отдельной таблицы у него нет, поэтому переход невозможен (кнопка притухает).</summary>
     public bool CanNavigateSelected =>
-        !(_selectedEdit is { IsCounterparty: true } or { IsAction: true } or { IsDealParty: true }
+        Selected is not null // ничего не выбрано (корень «Свойства» общего дерева) – переходить некуда
+        && !(_selectedEdit is { IsAction: true } or { IsDealParty: true }
             or { IsObjectKind: true } or { IsObjectTrait: true })
         && !(_selectedEdit is { IsKey: true } && Selected is { } s
           && string.Equals(s.Name, "Комментарий", StringComparison.OrdinalIgnoreCase));
@@ -3141,15 +3813,18 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// сообщение: переименовать/удалить/скрыть/переместить его нельзя.
     /// </summary>
     private bool SelectedFieldLocked =>
-        _selectedEdit is { IsKey: true } or { IsCurrency: true } or { IsPrice: true } or { IsAction: true } or { IsSide: true }
-            or { IsDealParty: true } or { IsCounterparty: true } or { IsObjectKind: true }
+        ReadOnlyTree || _selectedEdit is { IsKey: true } or { IsCurrency: true } or { IsPrice: true } or { IsAction: true } or { IsSide: true }
+            or { IsDealParty: true } or { IsObjectKind: true }
             or { IsObjectTrait: true };
 
     /// <summary>Переименование/удаление/скрытие доступно только у НЕслужебного и НЕкорневого поля.
     /// На корне («Свойства») переименовывать/удалять/скрывать нечего — кнопки притухают. Пока
     /// ничего не выбрано — кнопка активна, клик подскажет «Выберите поле».</summary>
     public bool CanEditSelectedField =>
-        _selectedEdit is null || (!_selectedEdit.IsRoot && !SelectedFieldLocked);
+        !TopOfCombined && (_selectedEdit is null || (!_selectedEdit.IsRoot && !SelectedFieldLocked));
+
+    /// <summary>Выбран корень «Свойства» общего дерева (у раздела выбора нет): все значки притушены (07.10.2026).</summary>
+    private bool TopOfCombined => Combined is not null && Selected is null;
 
     /// <summary>
     /// Переименование и удаление — как правка, но не у служебных полей фазы «Доходы»/«Расходы»:
@@ -3158,13 +3833,15 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// </summary>
     public bool CanRenameSelectedField => CanEditSelectedField && _selectedEdit is not { IsPhaseService: true };
 
-    public bool CanDeleteSelectedField => CanRenameSelectedField;
+    /// <summary>«Место хранения» переименовывается, но не удаляется (задание пользователя, 11.10.2026).</summary>
+    public bool CanDeleteSelectedField => CanRenameSelectedField && _selectedEdit is not { IsStorage: true };
 
     /// <summary>Зависимую ветку нельзя завести под «Валютой» и под «Комментарием» (обязательное
     /// поле-свободный текст). На остальных узлах (в т. ч. на корне) — можно; при пустом выборе активна.</summary>
     public bool CanAddBranch =>
-        !(_selectedEdit is { IsCurrency: true } or { IsPrice: true } or { IsAction: true } or { IsSide: true }
-            or { IsDealParty: true } or { IsCounterparty: true } or { IsObjectKind: true }
+        !IsServiceScope && !TopOfCombined && !ReadOnlyTree
+        && !(_selectedEdit is { IsCurrency: true } or { IsPrice: true } or { IsAction: true } or { IsSide: true } or { IsNumeric: true } or { IsLink: true }
+            or { IsDealParty: true } or { IsObjectKind: true }
             or { IsObjectTrait: true })
         && !(_selectedEdit is { IsKey: true } && Selected is { } sc
              && string.Equals(sc.Name, "Комментарий", StringComparison.OrdinalIgnoreCase));
@@ -3176,13 +3853,14 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     private bool CanMove(int delta)
     {
         var node = _selectedEdit;
-        if (node is null || node.Parent is not { } parent)
+        if (node is null || ReadOnlyTree || node.Parent is not { } parent)
         {
             return false;
         }
 
         if (node.IsKey || node.IsCurrency || node.IsPrice || node.IsAction || node.IsSide || node.IsDealParty
-            || node.IsCounterparty || node.IsObjectKind || node.IsObjectTrait
+            || node.IsObjectKind || node.IsObjectTrait
+            || node.IsStorage
             || node.IsPhaseService || PhaseEditingBlocked)
         {
             return false;
@@ -3198,7 +3876,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
         // Выше обязательного поля и служебной «Цены» подниматься нельзя: их место постоянное.
         return !(delta < 0 && (siblings[j].IsKey || (siblings[j].IsPrice || siblings[j].IsAction || siblings[j].IsDealParty
-                                                     || siblings[j].IsCounterparty || siblings[j].IsObjectKind
+                                                     || siblings[j].IsObjectKind || siblings[j].IsStorage
                                                      || siblings[j].IsObjectTrait
                                                      || siblings[j].IsPhaseService)));
     }
@@ -3217,9 +3895,9 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        if (_map.TryGetValue(node, out var cpNode) && cpNode.IsCounterparty)
+        if (_map.TryGetValue(node, out var stNode) && stNode is { IsStorage: true, SubTable: null })
         {
-            _dialog.ShowMessage("Переход невозможен: у «Контрагента» нет отдельной таблицы.");
+            _dialog.ShowMessage(Lang.F("Переход невозможен: у «{0}» нет отдельной таблицы. Заведите зависимую ветвь.", node.Name));
             return;
         }
 
@@ -3268,12 +3946,17 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             }
         }
 
-        // ВЕТВЬ «Свои» — ОКНО-ВЗГЛЯД: таблица «Имя» + «Свои», только для просмотра. Ни правки,
+        // ВЕТВЬ ГРУППЫ — ОКНО-ВЗГЛЯД: имена субъектов группы, только для просмотра. Ни правки,
         // ни добавления в ней нет: субъектов заводят в корневой таблице, а ярлык там и решает,
-        // в какую половину запись попадёт (см. SubjectSideViewModel).
+        // в какую группу запись попадёт (см. SubjectSideViewModel).
         if (_map.TryGetValue(node, out var sideEdit) && sideEdit.IsSide)
         {
-            OpenSubjectSide();
+            if (sideEdit.SideGroup is SubjectSide.ThingsGroup or SubjectSide.KindGroup)
+            {
+                return;   // «Вещи» – только в отчёте, таблицы у ветви нет
+            }
+
+            OpenSubjectSide(sideEdit.SideGroup);
             return;
         }
 
@@ -3426,4 +4109,17 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         PromptSaveIfDirty();
         _shell.CloseModal(true);
     }
+}
+
+/// <summary>
+/// ВЕТВЬ, ЗАДАННАЯ НАМЕРТВО (вкладка «Путь» «Трассировки», 13.10.2026): название, словарь (null – словаря нет, притушен) и зависимые
+/// ветви. У ветви с зависимыми в словаре – все значения зависимых (решение пользователя).
+/// </summary>
+public sealed record FixedBranch(string Name, IReadOnlyList<string>? Values, IReadOnlyList<FixedBranch>? Children = null)
+{
+    /// <summary>Словарь ветви: свой либо, у ветви с зависимыми, все значения зависимых (без повторов, по алфавиту).</summary>
+    public IReadOnlyList<string>? AllValues => Children is { Count: > 0 } children
+        ? children.SelectMany(c => c.AllValues ?? Array.Empty<string>()).Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .OrderBy(v => v, StringComparer.CurrentCultureIgnoreCase).ToList()
+        : Values;
 }

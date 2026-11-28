@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using AL.Data;
 using AL.ViewModels;
 using Xunit;

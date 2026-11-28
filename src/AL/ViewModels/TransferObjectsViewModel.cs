@@ -1,8 +1,6 @@
-﻿using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
-using AL.Views;
 
 namespace AL.ViewModels;
 
@@ -13,8 +11,11 @@ namespace AL.ViewModels;
 /// контрагенту — у нас выбытие, у него поступление. Встречного получения нет: оно
 /// регистрируется контрагентом в его базе (там это его передача).
 /// </summary>
-public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
+public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel, IGiveFirstWindow
 {
+    /// <summary>Переключатель «Удалить» новой кнопки (ставит GiveFlow; 27.10.2026) – окну передачи.</summary>
+    public GiveSwitch? Switch { get; set; }
+
 
     public TransferObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell)
@@ -31,7 +32,7 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
     /// </summary>
     protected override bool ShowCounterparty => true;
 
-    public override string MenuTitle => "10. Передать/Получить";
+    public override string MenuTitle => "9. Передать/Получить";
 
     public override string HeaderText => Step(1, "Выбрать текущие объекты");
 
@@ -71,13 +72,11 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
     public override bool ShowSecondAction => true;
 
     public override string SecondActionTooltip
-        => "Записать получение объекта от выбранного контрагента; с синхронизацией – попросить его "
-           + "передать документом (Ctrl – пустое окно)";
+        => "Записать получение объекта от выбранного контрагента (Ctrl – пустое окно)";
 
     /// <summary>
     /// Получение – только от ЧУЖОГО. У своего получение записывается передачей из его базы. У
-    /// чужого без синхронизации — своя запись прихода; с синхронизацией — ПРОСЬБА передать
-    /// (документ «Предложение» с пустым «Предлагаю», решение пользователя 07.09.2026).
+    /// чужого — своя запись прихода (по полученному извещению – пункт «7. Извещения»).
     ///
     /// КНОПКА ГОРИТ ВСЕГДА (решение пользователя, 22.09.2026): притушенная без объяснения
     /// сбивала с толку. Не «чужой» контрагент – сообщение при нажатии (RunSecondSelectionAction).
@@ -93,34 +92,30 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
     /// </summary>
     public override bool RunSecondSelectionAction(IReadOnlyList<DataRowView> rows, bool blank)
     {
+        if (RejectSelfCounterparty()) return false;
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента-отправителя.");
+            ShowMissingSubject("Выберите контрагента-отправителя.");
             return false;
         }
 
         if (!ForeignCounterparty)
         {
             ShowOffSelection(
-                "Получить объекты можно только от «чужого» контрагента. Для получения от «своего» "
+                "Получить объекты можно только от «чужого» контрагента или работника. Для получения от «своего» "
                 + "сделайте его текущим и передайте объекты.");
             return false;
         }
 
-        var samples = blank ? null : SamplesFrom(rows);
-
-        // С синхронизацией — просьба передать (документ), без неё — своя запись прихода.
-        var offer = Repo.SyncWithCounterparty(_counterpartyId);
-        var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-            _counterpartyId, _counterpartyName, receive: true, samples: samples, offer: offer);
-
-        if (_shell.ShowModal(manual) != true)
+        if (!blank && RejectSampleSubjects(rows))
         {
             return false;
         }
 
-        Load();
-        return true;
+        var names = blank ? Array.Empty<string>() : (SamplesFrom(rows) ?? Array.Empty<ManualExchangeViewModel.Sample>()).Select(s => s.Name).ToArray();
+        var ran = new ReceiveFlow(Repo, AppState, Dialog, _shell).Run(_counterpartyId, _counterpartyName, names);
+        if (ran) Load();
+        return ran;
     }
 
     /// <summary>
@@ -152,7 +147,9 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
                 name,
                 Num("Количество", v => System.Convert.ToInt32(v)),
                 Num("Масса", v => System.Convert.ToDouble(v)),
-                Num("Сумма", v => System.Convert.ToDecimal(v))));
+                Num("Сумма", v => System.Convert.ToDecimal(v)),
+                // Все измерители, включая объём, длину и площадь (этап 3 «новых измерителей»).
+                Amounts.Read(row.Row)));
         }
 
         return samples;
@@ -164,9 +161,10 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
     /// <summary>Провести одностороннюю передачу: наши объекты уходят контрагенту.</summary>
     public override bool RunSelectionAction(IReadOnlyList<DataRowView> rows)
     {
+        if (RejectSelfCounterparty()) return false;
         if (_counterpartyId == 0 || CounterpartyGone())
         {
-            ShowOffSelection("Выберите контрагента-получателя.");
+            ShowMissingSubject("Выберите контрагента-получателя.");
             return false;
         }
 
@@ -209,20 +207,16 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
         // НИЧЕГО НЕ ВЫБРАНО (указан только контрагент) → РУЧНАЯ плановая передача: объект,
         // которого ещё нет, задаётся названием и одним числовым значением. То же окно, что и в
         // обмене, но в ОДНОСТОРОННЕМ режиме: вкладки получения скрыты, номер операции 11.
-        //
-        // ЧУЖОМУ С СИНХРОНИЗАЦИЕЙ — ПРЕДЛОЖЕНИЕМ, общим порядком (решение пользователя): в учёт
-        // не пишется ничего, уезжает накладная со сделкой 11, а обещанное восстановится из неё
-        // при согласии — как у обмена и одалживания по названиям (OfferByNames). Прежде здесь
-        // писалась плановая пара с половиной чужого, а накладной не было вовсе.
-        // С 07.09.2026 ПРЕДЛОЖЕНИЕ — ДОКУМЕНТ СДЕЛКИ, и выбранные объекты идут в него ОБРАЗЦАМИ
-        // (название и число): в учёт при предложении не пишется ничего, а вещь найдётся в
-        // наличии при исполнении, когда стороны договорятся («Протокол обмена документами.md»).
-        var offer = !Repo.IsOwnSubject(_counterpartyId) && Repo.SyncWithCounterparty(_counterpartyId);
-        if (given.Count == 0 || offer)
+        // Чужому при обмене извещениями пишется так же; извещение выписывается после записи (DealFlow.SendNew).
+        if (given.Count == 0)
         {
-            var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-                _counterpartyId, _counterpartyName, oneWay: true, offer: offer,
-                samples: offer && given.Count > 0 ? SamplesFrom(rows) : null);
+            ManualExchangeViewModel manual;
+            using (Repo.ReadMemo())
+            {
+                manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                    _counterpartyId, _counterpartyName, oneWay: true) { TransferMenu = true };
+            }
+
             if (_shell.ShowModal(manual) != true)
             {
                 return false;
@@ -233,17 +227,32 @@ public sealed class TransferObjectsViewModel : ExchangeObjectsViewModel
         }
 
         // Односторонняя передача: получаемых объектов нет (пустой список), номер операции 11.
-        var editor = new ExchangeOperationViewModel(
-            Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
-            _counterpartyId, _counterpartyName, given, new List<int>(), operationNumber: 11);
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        ExchangeOperationViewModel editor;
+        using (Repo.ReadMemo())
+        {
+            editor = Switch?.Draft?.Find<ExchangeOperationViewModel>() ?? Switch?.Editor ?? new ExchangeOperationViewModel(Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
+                _counterpartyId, _counterpartyName, given, new List<int>(), operationNumber: 11) { GiveSwitch = Switch };
+            editor.GiveSwitch = Switch;
+            if (Switch?.Draft?.Find<ExchangeOperationViewModel>() is null && Switch?.Editor is null && !editor.Load())
+            {
+                return false;
+            }
+        }
 
-        if (!editor.Load())
+        Switch?.Draft?.Prepare(editor);
+        var result = _shell.ShowModal(editor);
+        Switch?.Draft?.Capture(editor);
+        if (result != true)
         {
             return false;
         }
 
-        if (_shell.ShowModal(editor) != true)
+        // «Обменять» / «Дать в долг» новой кнопки: окно собрало отдаваемое – дальше ведёт GiveFlow.
+        if (Switch is { Collects: true } && editor.CollectedGiven is { } parts && editor.CollectedGiveSide is { } side)
         {
+            Switch.Editor = editor;
+            Switch.Collected = new GiveCollected(parts, side, editor.GivenWork, editor.Labour.ToolId);
             return false;
         }
 

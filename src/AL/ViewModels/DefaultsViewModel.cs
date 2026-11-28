@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -32,7 +29,7 @@ public sealed partial class DefaultRow : ObservableObject, IFieldRow
 
     public DefaultRow(string key, int operationNumber, string operationVerb, string property,
         string value, bool service, string explanation = "", Action<DefaultRow>? onChanged = null,
-        bool auto = false)
+        bool auto = false, bool isLabour = false)
     {
         Key = key;
         OperationNumber = operationNumber;
@@ -41,6 +38,7 @@ public sealed partial class DefaultRow : ObservableObject, IFieldRow
         Explanation = explanation;
         Service = service;
         Auto = auto;
+        IsLabour = isLabour;
         _value = value;
         _onChanged = onChanged;
 
@@ -116,6 +114,8 @@ public sealed partial class DefaultRow : ObservableObject, IFieldRow
     /// человечка). Служебная вкладка держит и те операции, что делает пользователь.
     /// </summary>
     public bool Auto { get; }
+
+    public bool IsLabour { get; }
 
     /// <summary>Значок «Тип»: операция Системы или пользователя.</summary>
     public int TypeIcon => Auto ? 1 : 0;
@@ -211,7 +211,16 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         // СДЕЛКИ С ЧУЖИМИ. У каждой своё имя с каждой стороны (см. OperationVerbs), и
         // умолчания у них тоже свои: «Передали» и «Получили» — разные записи в разных базах.
         (22, "Получить", false), (25, "Взять в долг", false),
-        (26, "Купля", false), (27, "Продажа", false)
+        (26, "Купля", false), (27, "Продажа", false),
+        // «Начислить амортизацию» (32) снята вместе с окном (решение пользователя, 10.10.2026). «ВЫПЛАТИТЬ ЗАРПЛАТУ» (31) снята тогда же и
+        // ВОЗВРАЩЕНА 26.10.2026 (выделена из «Выполнить работу»): только расход – деньги уходят работнику.
+        (31, "Выплатить зарплату", false),
+        // «Потребить» (05.10.2026): как «Удалить» – только расход.
+        (33, "Потребить", false),
+        // «Выполнить работу» (08.10.2026): Рв предметам – пользовательское «Изменить», выплаты – передачи (расход денег).
+        (34, "Выполнить работу", false),
+        // «Переместить» (11.10.2026): в базе – «Изменить» (9) с действием блока 22; обе фазы.
+        (35, "Переместить", false)
     };
 
     /// <summary>
@@ -247,13 +256,13 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         (20, "Авто-соединить", "Авто-соединение",
             "Соединение идентичных объектов по количеству (операция № 20)", true),
         (21, "Авто-возврат", "Авто-возврат",
-            "Плановый возврат одолженных объектов (операция № 21)", true),
+            "Плановый возврат одолженных объектов (операция № 11)", true),
         (6, "Сплавить", "Остаток сплавлен заново",
             "Сплавка не выбранных веществ обратно в объект (при разложении)", true),
         (3, "Разрезать", "Взятие части",
-            "Изъятие части из ВЕСОВОГО или ДЕНЕЖНОГО объекта (по указанию пользователя)", true),
+            "Изъятие части из весового или денежного объекта (по указанию пользователя)", true),
         (3, "Разрезать", "Разделение при изъятии",
-            "Отделение части ВЕСОВОГО или ДЕНЕЖНОГО объекта перед другой операцией", true),
+            "Отделение части весового или денежного объекта перед другой операцией", true),
         // РАЗБОРКА УРОВНЯ (номер 5) — служебный шаг самой разборки: составной объект
         // разбирается на части, из которых был собран. Прежде шаг писался номером 3
         // («Разделение при изъятии»), и в истории разборка выглядела чередой разрезаний
@@ -264,14 +273,48 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         // разрезание: каждая штука остаётся собой, делится только их число. Случаи те же, что
         // у номера 3, поэтому и умолчания заводятся парами.
         (4, "Разделить", "Взятие части",
-            "Изъятие количественной части из ШТУЧНОГО объекта (по указанию пользователя)", true),
+            "Изъятие количественной части из штучного объекта (по указанию пользователя)", true),
         (4, "Разделить", "Разделение при изъятии",
             "Авто-разделение штучного объекта при изъятии части", true),
-        (9, "Изменить", "Обнуление массы",
-            "Списание неделимого остатка массы", true),
+        // «НАЧИСЛИТЬ ТРУД» (34) – «Работа выполнена» действия одной операцией: орудие – объект-субъект, предметы – итоги (15.10.2026;
+        // прежде – случаи «Отработанное время субъекта», «Отработанное время орудия», «Рабочее время предмета» операции 9).
+        (34, "Начислить труд", "Начисление труда",
+            "«Работа выполнена» действия: отработанное время субъекта и потребленное время предметов – одной операцией", true),
+        // ПОТРЕБЛЕНИЕ – актом «Начислить труд»: вещь – орудие, потребитель – предмет (16.10.2026; прежде – два случая операции 9).
+        (34, "Начислить труд", "Потребление",
+            "«Потребить» и безвозмездное получение работником: труд вещи переходит к потребителю перед её выбытием", true),
+        // ПЕРЕНОСЫ ТРУДА – актами «Начислить труд» (16.10.2026; прежде – три случая операции 9).
+        (34, "Начислить труд", "Обмен",
+            "Обмен: труд отданного переходит к полученному (перед выбытием отданного)", true),
+        (34, "Начислить труд", "Зарплата",
+            "«Выполнить работу»: труд выплаченных денег переходит к работнику", true),
+        (34, "Начислить труд", "Обязательство",
+            "Сделка будущим моментом: труд отдаваемой вещи переходит к обязательству к получению", true),
+        (14, "Удалить", "Резервирование орудия",
+            "«Выполнить работу»: необязательство до срока выбытия под незарезервированное орудие", true),
+        (9, "Изменить", OperationDefaults.ZeroingCase,
+            "Списание неделимого остатка величины (массы, объёма, длины, площади)", true),
         // «ИЗМЕНИТЬ» МЕНЯЕТ ВЕЛИЧИНУ УДАЛЕНИЕМ И ДОБАВЛЕНИЕМ (решение пользователя, 11.09.2026).
         (14, "Удалить", "Авто-удаление при изменении",
             "Удаление излишка, когда «Изменить» уменьшает количество, массу или номинал", true),
+        // УТЕРЯ РЕЗЕРВА ВЕЩЬЮ УДАЛЯЕТ НЕОБЯЗАТЕЛЬСТВО (решение пользователя, 01.10.2026).
+        (14, "Удалить", "Удаление необязательства при утере резерва",
+            "Удаление необязательства, когда зарезервированная под него вещь утратила резерв", true),
+        // СЛУЧАИ, ПИСАВШИЕСЯ МИМО «УМОЛЧАНИЙ» (замечание пользователя, 19.10.2026): тексты были зашиты в код записи.
+        (1, "Добавить", AL.Data.AccessReferenceRepository.SubjectObjectCase,
+            "Заведение объекта-человека при добавлении своего субъекта или работника в «Свойствах субъектов»", true),
+        (9, "Изменить", "Резервирование",
+            "Резервирование: на месте вещи (либо основания) встаёт такая же со ссылкой на вторую половину", true),
+        (9, "Изменить", "Снятие резерва",
+            "Снятие резерва: на месте вещи (либо основания) встаёт такая же без ссылки", true),
+        (3, "Разрезать", "Разделение при резервировании",
+            "Отделение резервируемой части весового или денежного объекта", true),
+        (4, "Разделить", "Разделение при резервировании",
+            "Отделение резервируемой количественной части штучного объекта", true),
+        (3, "Разрезать", "Разделение основания при резервировании",
+            "Отделение части основания резерва (обязательства либо необязательства), равной резервируемой вещи", true),
+        (4, "Разделить", "Разделение основания при резервировании",
+            "Отделение количественной части основания резерва, равной резервируемой вещи", true),
         (1, "Добавить", "Авто-добавление при изменении",
             "Добавление недостающей части, когда «Изменить» увеличивает количество, массу или номинал", true),
         (2, "Собрать", "Сборка уровня",
@@ -314,27 +357,52 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
                 + "комментарий пуст и не задано умолчание «10 · Комментарий»", false)
     };
 
-    public bool Load()
+    /// <summary>
+    /// СТРОКИ – ЕЩЁ ПРИ ЗАПУСКЕ (решение пользователя, 09.10.2026): окно строится заранее (PageCache.Prebuild), и наполненная здесь
+    /// таблица строит свои строки тогда же, в простое; при заходе Load строк не меняет (данные те же) – таблица не перестраивается.
+    /// </summary>
+    public override void PrepareForPrebuild() => Load(quiet: true);
+
+    public bool Load() => Load(quiet: false);
+
+    /// <param name="quiet">Без сообщения об ошибке (окно не на экране) – только журнал.</param>
+    private bool Load(bool quiet)
     {
         try
         {
-            BuildUserRows();
-            BuildServiceRows();
+            // ТАБЛИЦА ПЕРЕСТРАИВАЕТСЯ, ТОЛЬКО ЕСЛИ СТРОКИ ИЗМЕНИЛИСЬ (решение пользователя, 09.10.2026): каждая строка таблицы
+            // строится ~25 мс, и прежнее «очистить и наполнить заново» при всяком заходе стоило секунду. Строки собираются
+            // всегда (это быстро), а в показанные списки попадают, только если отличаются (поля «Свойств», сохранённые умолчания,
+            // несохранённая правка) – см. ReplaceIfChanged.
+            var changed = BuildUserRows();
+            changed |= BuildServiceRows();
 
             // Поиск фильтрует ТЕ ЖЕ представления, что показывает таблица (default view
             // коллекций), поэтому привязки в разметке менять не нужно.
             _userView ??= System.Windows.Data.CollectionViewSource.GetDefaultView(UserRows);
             _serviceView ??= System.Windows.Data.CollectionViewSource.GetDefaultView(ServiceRows);
-            _userView.Filter = MatchesSearch;
-            _serviceView.Filter = MatchesSearch;
+            // ФИЛЬТР – ОДИН РАЗ (09.10.2026): назначение фильтра перечитывает представление, и таблица перестраивала все строки
+            // при каждом заходе, даже когда сами строки не менялись.
+            _userView.Filter ??= MatchesSearch;
+            _serviceView.Filter ??= MatchesSearch;
 
-            Current = UserRows.FirstOrDefault();
+            if (changed || Current is null)
+            {
+                Current = UserRows.FirstOrDefault();
+            }
+
             HasChanges = false;
             return true;
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать свойства операций.\n{ex.Message}");
+            if (quiet)
+            {
+                AL.Services.DebugLog.Write($"Умолчания: не прочитаны заранее – {ex.Message}");
+                return false;
+            }
+
+            _dialog.ShowError($"Не удалось прочитать свойства операций. {ex.Message}");
             return false;
         }
     }
@@ -357,6 +425,15 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
 
     [RelayCommand]
     private void ClearSearch() => SearchText = string.Empty;
+
+    /// <summary>
+    /// «НАЗАД» – в предыдущее окно (решение пользователя, 28.10.2026: «Умолчания» – окно под «Свойствами», не пункт меню);
+    /// ставит MainViewModel.
+    /// </summary>
+    public Action? PageBack { get; set; }
+
+    [RelayCommand]
+    private void Back() => PageBack?.Invoke();
 
     /// <summary>Подходит ли строка под текущий поиск (по всем текстовым полям).</summary>
     private bool MatchesSearch(object? item)
@@ -400,8 +477,17 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         var table = new System.Data.DataTable();
 
         var service = ActiveTab == 1;
+        if (service)
+        {
+            table.Columns.Add("ID", typeof(string));
+        }
+
         table.Columns.Add("Операция", typeof(string));
-        table.Columns.Add(service ? "Идентификатор" : "Свойство", typeof(string));
+        if (!service)
+        {
+            table.Columns.Add("Свойство", typeof(string));
+        }
+
         table.Columns.Add("Вставлять по умолчанию", typeof(string));
         foreach (var r in Rows)
         {
@@ -409,8 +495,14 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
             {
                 // ВЫГРУЖАЕМ ПОКАЗАННОЕ, а не хранимое: подпись операции переводится, значит и
         // название свойства должно быть переведено — иначе в одном файле два языка.
-        table.Rows.Add(r.OperationText,
-            service ? r.Explanation : AL.Services.Lang.Field(r.PropertyName), r.Value);
+        if (service)
+        {
+            table.Rows.Add(r.Explanation, r.OperationText, r.Value);
+        }
+        else
+        {
+            table.Rows.Add(r.OperationText, AL.Services.Lang.Field(r.PropertyName), r.Value);
+        }
             }
         }
 
@@ -433,6 +525,36 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
     /// У прочих операций (собрать, разрезать, изменить, обменять…) есть обе: что-то выбывает и
     /// что-то возникает, и обе стороны принадлежат одному и тому же субъекту.
     /// </summary>
+    /// <summary>Номер служебного случая в окне: «Авто-возврат» (ключ 21) – операция 11, которой он пишется (21.10.2026).</summary>
+    private static int ShownNumber(int number) => number == 21 ? AL.Services.OperationVerbs.Transfer : number;
+
+    /// <summary>
+    /// НОВОЕ ПОЛЕ ОПЕРАЦИИ ИЛИ ФАЗЫ – УМОЛЧАНИЯ СЛУЖЕБНЫХ СЛУЧАЕВ ВПИСЫВАЮТСЯ САМИ (решение пользователя, 21.10.2026): каждому случаю, у
+    /// которого есть это свойство (поле операции – всем, поле фазы – случаям с этой стороной), – текст его «Комментария» («[Авто. …]»).
+    /// Уже заданное не трогается. Очистка базы удаляет поле, а с ним и эти умолчания (UserSettings.ForgetDataBoundDefaults).
+    /// </summary>
+    /// <param name="expense">null – поле операции; true/false – поле фазы расхода/прихода.</param>
+    public static void FillServiceDefaultsForNewField(string field, bool? expense)
+    {
+        foreach (var op in ServiceOperations)
+        {
+            if (expense is bool isExpense)
+            {
+                var (hasIncome, hasExpense) = PhaseSides(op.Number);
+                if (isExpense ? !hasExpense : !hasIncome)
+                {
+                    continue;
+                }
+            }
+
+            var key = OperationDefaults.ServicePropertyKey(op.Number, op.Case, field);
+            if (!UserSettings.HasDefault(key))
+            {
+                UserSettings.SetDefault(key, OperationDefaults.ServiceComment(op.Number, op.Case));
+            }
+        }
+    }
+
     private static (bool Income, bool Expense) PhaseSides(int operationNumber) => operationNumber switch
     {
         1 => (true, false),    // Добавить — только приход
@@ -447,12 +569,45 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         21 => (true, false),   // Возврат — только приход
         22 => (true, false),   // Получить — только приход
         25 => (true, false),   // Взять в долг — только приход
+        31 => (false, true),   // Выплатить зарплату — только расход (26.10.2026)
+        33 => (false, true),   // Потребить — только расход
+        // «Выполнить работу» – обе (ошибка пользователя, 20.10.2026; прежде только расход – деньги работникам): акт «Начислить труд»
+        // – орудия и предметы выбывают (расход) и возвращаются (приход).
+        34 => (true, true),
         _ => (true, true)
     };
 
-    private void BuildUserRows()
+    /// <summary>
+    /// ЗАМЕНИТЬ СТРОКИ СПИСКА, ЕСЛИ ОНИ ОТЛИЧАЮТСЯ (09.10.2026): совпадают ключи, операции, свойства, расшифровки, значки и
+    /// значения, и правок нет – список не трогаем (таблица не перестраивает строки). Возвращает true, если заменили.
+    /// </summary>
+    private static bool ReplaceIfChanged(ObservableCollection<DefaultRow> shown, List<DefaultRow> fresh)
     {
-        UserRows.Clear();
+        var same = shown.Count == fresh.Count
+                   && shown.Zip(fresh).All(p => !p.First.Dirty
+                                                && p.First.Key == p.Second.Key
+                                                && p.First.OperationNumber == p.Second.OperationNumber
+                                                && p.First.PropertyName == p.Second.PropertyName
+                                                && p.First.Explanation == p.Second.Explanation
+                                                && p.First.Auto == p.Second.Auto
+                                                && string.Equals(p.First.Value, p.Second.Value, StringComparison.Ordinal));
+        if (same)
+        {
+            return false;
+        }
+
+        shown.Clear();
+        foreach (var row in fresh)
+        {
+            shown.Add(row);
+        }
+
+        return true;
+    }
+
+    private bool BuildUserRows()
+    {
+        var fresh = new List<DefaultRow>();
 
         // Свойства, не зависящие от фазы: «Комментарий» (есть у любой операции, хранится в самой
         // операции) и поля операции.
@@ -467,6 +622,10 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
 
         foreach (var op in UserOperations)
         {
+            fresh.Add(new DefaultRow(OperationDefaults.LabourKey(op.Number), op.Number,
+                OperationVerbs.Title(op.Number), LabourField.FieldName, OperationDefaults.ForLabour(op.Number),
+                service: false, onChanged: Touch, isLabour: true));
+
             var (hasIncome, hasExpense) = PhaseSides(op.Number);
             var added = new HashSet<string>();
 
@@ -493,7 +652,7 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
                     ? UserSettings.GetDefault(key)
                     : OperationDefaults.Fallback(op.Number, property);
 
-                UserRows.Add(new DefaultRow(key, op.Number, OperationVerbs.Title(op.Number),
+                fresh.Add(new DefaultRow(key, op.Number, OperationVerbs.Title(op.Number),
                     property, value, service: false, onChanged: Touch));
             }
 
@@ -521,12 +680,21 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
                 }
             }
         }
+
+        return ReplaceIfChanged(UserRows, fresh);
     }
 
-    private void BuildServiceRows()
+    private bool BuildServiceRows()
     {
-        ServiceRows.Clear();
+        var fresh = new List<DefaultRow>();
 
+        // ID – НОМЕР ОПЕРАЦИИ С ИНДЕКСОМ (решение пользователя, 02.10.2026): под одним номером случаев
+        // несколько, индекс их различает – S14.1, S14.2… по порядку строк; название случая не показываем.
+        var seen = new Dictionary<int, int>();
+        var operationFields = _repo.GetOperationFields().Select(f => f.Name).ToList();
+        var expenseFields = _repo.GetPhaseFields(isExpense: true).Select(f => f.Name).ToHashSet();
+        var incomeFields = _repo.GetPhaseFields(isExpense: false).Select(f => f.Name).ToHashSet();
+        var phaseNames = expenseFields.Union(incomeFields).ToList();
         foreach (var op in ServiceOperations)
         {
             // В ключ входит СЛУЧАЙ, а не только номер: под одним номером служебных
@@ -548,12 +716,31 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
             // ПОКАЗЫВАЕМ БЕЗ ВЕРТИКАЛЬНОЙ ЧЕРТЫ: в коде она — разделитель ключа («S9|Обнуление
             // массы»), но в таблице смотрится сором. Случай берём в скобки: «S9 (Обнуление
             // массы)». Сам ключ (Key) остаётся прежним — им и пишутся настройки.
-            var shown = $"S{op.Number} ({op.Case})";
+            // ПОКАЗЫВАЕМЫЙ НОМЕР – ЗАПИСЫВАЕМОЙ ОПЕРАЦИИ (решение пользователя, 21.10.2026): «Авто-возврат» пишется операцией 11, его
+            // ключ умолчания (21) прежний, чтобы текст пользователя не потерялся.
+            var number = ShownNumber(op.Number);
+            seen[number] = seen.TryGetValue(number, out var k) ? k + 1 : 1;
+            var shown = $"S{number}.{seen[number]}";
 
-            ServiceRows.Add(new DefaultRow(key, op.Number, OperationVerbs.Title(op.Number),
+            fresh.Add(new DefaultRow(key, number, OperationVerbs.Title(number),
                 "Комментарий", value, service: true,
                 explanation: shown, onChanged: Touch, auto: op.Auto));
+
+            // СВОЙСТВА ОПЕРАЦИИ И ФАЗ СЛУЖЕБНОГО СЛУЧАЯ (решение пользователя, 20.10.2026: в окне их не указать, а в «Умолчаниях» –
+            // можно; пишет их точка записи, см. AccessReferenceRepository.ApplyServiceDefaultsTx). Заводских значений нет.
+            var (hasIncome, hasExpense) = PhaseSides(op.Number);
+            var props = new List<string>(operationFields);
+            props.AddRange(phaseNames.Where(p => (expenseFields.Contains(p) && hasExpense) || (incomeFields.Contains(p) && hasIncome)));
+            foreach (var property in props.Distinct())
+            {
+                var pkey = OperationDefaults.ServicePropertyKey(op.Number, op.Case, property);
+                fresh.Add(new DefaultRow(pkey, number, OperationVerbs.Title(number), property,
+                    UserSettings.HasDefault(pkey) ? UserSettings.GetDefault(pkey) : OperationDefaults.ServiceFallbackByKey(pkey), service: true,
+                    explanation: shown, onChanged: Touch, auto: op.Auto));
+            }
         }
+
+        return ReplaceIfChanged(ServiceRows, fresh);
     }
 
     private void Touch(DefaultRow row)
@@ -573,7 +760,10 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
     [RelayCommand]
     private void Save()
     {
-        Write();
+        if (!Write())
+        {
+            return;
+        }
 
         // ЗЕЛЁНАЯ ВСПЫШКА УСПЕХА (общее правило Системы): окно после записи не меняется, и
         // другого знака, что дело сделано, у пользователя нет. Вспышка — ТОЛЬКО у кнопки: при
@@ -583,9 +773,34 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
     }
 
     /// <summary>Сама запись умолчаний — без вспышки (см. <see cref="Save"/>).</summary>
-    private void Write()
+    private bool Write()
     {
-        foreach (var row in UserRows.Concat(ServiceRows).Where(r => r.Dirty).ToList())
+        var changes = UserRows.Concat(ServiceRows).Where(r => r.Dirty).ToList();
+        foreach (var row in changes.Where(r => !r.Service && !r.IsLabour))
+        {
+            if (TextLengthRule.Error(row.PropertyName, row.Value) is not { } error) continue;
+            ActiveTab = 0;
+            if (!MatchesSearch(row)) SearchText = string.Empty;
+            Current = row;
+            row.ValueField.Invalid = true;
+            return FieldFocus.Fail(_dialog, error, row.ValueField);
+        }
+        foreach (var row in changes.Where(r => r.IsLabour))
+        {
+            if (WorkTimeRule.Validate(row.Value) is { } error)
+            {
+                ActiveTab = 0;
+                if (!MatchesSearch(row))
+                {
+                    SearchText = string.Empty;
+                }
+                Current = row;
+                row.ValueField.Invalid = true;
+                return FieldFocus.Fail(_dialog, error, row.ValueField);
+            }
+        }
+
+        foreach (var row in changes)
         {
             // Общий для всей Системы порядок для введённого пользователем текста: обрезать
             // пробелы по краям, схлопнуть кратные, первую букву — в верхний регистр. Пишем
@@ -595,7 +810,7 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
             // Таблица привязана к `Value`, форма — к `ValueField`, а связь между ними
             // односторонняя (поле → значение). Поэтому пишем В ОБА: иначе после правки прямо
             // в ячейке нормализованное ушло бы в настройки, а на экране осталось набранное.
-            var normalized = TextNorm.Normalize(row.Value);
+            var normalized = row.IsLabour ? row.Value.Trim() : TextNorm.Normalize(row.Value);
 
             // ОЧИСТИЛ СЛУЖЕБНУЮ ФОРМУЛИРОВКУ — ВОЗВРАЩАЕМ ВСТРОЕННУЮ (правило пользователя).
             // Служебную операцию Система пишет сама, и оставить её вовсе без комментария
@@ -615,11 +830,12 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         }
 
         HasChanges = false;
+        return true;
     }
 
     /// <summary>
     /// При уходе со страницы «Умолчания» с несохранёнными правками — спросить «Сохранить?».
-    /// «Да» — записать и уйти; «Нет» — уйти без записи. Вызывается из
+    /// «Да» — записать и уйти; «Нет» — восстановить сохранённые значения и уйти. Вызывается из
     /// <see cref="MainViewModel.OnSelectedContentChanging"/> при любой смене правой панели.
     /// </summary>
     public void PromptSaveIfDirty()
@@ -640,6 +856,16 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
         if (save)
         {
             Write();
+        }
+        else
+        {
+            // Страница остаётся в PageCache. Сбрасываем и значения, и Dirty сейчас:
+            // повторный вход не перечитывает строки, пока HasChanges остаётся true.
+            var currentKey = Current?.Key;
+            if (Load())
+            {
+                Current = Rows.FirstOrDefault(row => row.Key == currentKey) ?? Rows.FirstOrDefault();
+            }
         }
     }
 
@@ -729,9 +955,11 @@ public sealed partial class DefaultsViewModel : NavItemViewModel, IExportableVie
 
             if (row.Service)
             {
-                fields.Add(new FieldEntry { Name = "Идентификатор", Value = row.Explanation, IsReadOnly = true });
+                // «ID» – сразу после «Типа», как в таблице (решение пользователя, 02.10.2026).
+                fields.Insert(1, new FieldEntry { Name = "ID", Value = row.Explanation, IsReadOnly = true });
             }
-            else
+
+            // «Свойство» – и у служебных (20.10.2026): кроме комментария, у случая есть свойства операции и фаз.
             {
                 // ЧЕРЕЗ Lang.Field, как и одноимённый столбец таблицы (LocField в разметке):
                 // иначе один и тот же ряд читался бы в таблице по-английски, а в форме

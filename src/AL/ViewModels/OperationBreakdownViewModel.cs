@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -33,11 +31,8 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
 
     // Нужны, чтобы пересоздавать стороны при переходе к соседней операции.
     private readonly IAppState _appState;
-    private readonly IDialogService _dialog;
-    private readonly bool _futureTense;
 
 
-    private readonly bool _swapSides;
 
     public OperationBreakdownViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell, int operationId, bool swapSides = false, bool futureTense = false,
@@ -45,12 +40,9 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
     {
         _siblings = siblings ?? System.Array.Empty<int>();
         _appState = appState;
-        _dialog = dialog;
-        _futureTense = futureTense;
         _shell = shell;
         _repo = repo;
         _operationId = operationId;
-        _swapSides = swapSides;
         // Обычно «Стало» = приход, «Было» = расход. В отмене меняются местами ДАННЫЕ
         // (не ярлыки): под «Было» показываем приход (он будет снят), под «Стало» — расход
         // (он восстановится). Ярлыки и их порядок остаются прежними.
@@ -104,7 +96,7 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
     /// исправления свойства операции живут в нижней таблице «Было/Стало», и действующее
     /// значение сверху спорило бы с ней тремя разными числами об одном поле.
     /// </summary>
-    public bool ShowOperationLevel { get; init; }
+    public bool ShowOperationLevel { get; set; }
 
     /// <summary>
     /// Детализация встроена в другое окно (окно «Исправить»). Тогда у неё нет ни своей
@@ -117,20 +109,13 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
     /// Показывать таблицы свойств фаз внутри ярлыков. Задаёт зовущий: «Детализация» — да,
     /// окна «Исправить»/«Отменить» — нет (там те же поля редактируются ниже).
     /// </summary>
-    public bool ShowPhaseTables { get; init; } = true;
+    public bool ShowPhaseTables { get; set; } = true;
 
     /// <summary>Показывать кнопку «Назад».</summary>
     public bool ShowBack => !IsEmbedded;
 
     /// <summary>Показывать собственную надпись «Детализация операции».</summary>
     public bool ShowHeader => !IsEmbedded;
-
-    /// <summary>
-    /// Операция, которую смотрят сейчас. По ней список операций встаёт на нужную строку
-    /// при возврате: иначе, полистав детализацию, пользователь возвращается не туда,
-    /// откуда ушёл.
-    /// </summary>
-    public int CurrentOperationId => _operationId;
 
     /// <summary>Место в списке: «3 / 12». Пусто, если список не передан.</summary>
     public string Position
@@ -191,10 +176,9 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
     {
         try
         {
-            var kind = _repo.Query("SELECT [Номер операции] FROM [Операции] WHERE [ID] = ?",
-                new object?[] { operationId });
-            if (kind is null || kind.Rows.Count == 0 || kind.Rows[0][0] is null or DBNull
-                || !AL.Services.OperationVerbs.IsTransfer(Convert.ToInt32(kind.Rows[0][0])))
+            var kind = OperationRow(operationId);
+            if (kind is null || kind[0] is null or DBNull
+                || !AL.Services.OperationVerbs.IsTransfer(Convert.ToInt32(kind[0])))
             {
                 return null;
             }
@@ -212,7 +196,7 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
                 + "INNER JOIN [Объекты] o ON g.[Объект] = o.[ID]) "
                 + "WHERE f.[Операция] = ? AND o.[Субъект] = ? "
                 + "AND (f.[Расход] = True OR (o.[Плановый] = True AND "
-                + "(o.[Количество] < 0 OR o.[Масса] < 0 OR o.[Сумма] < 0)))",
+                + $"{Measures.AnyNegativeSql("o")}))", // знак – по всем измерителям (этап 6, 02.10.2026)
                 new object?[] { operationId, subjectId });
 
             var mine = gave is { Rows.Count: > 0 } && gave.Rows[0][0] is not (null or DBNull)
@@ -228,24 +212,68 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// СТРОКА ОПЕРАЦИИ – ОДНИМ ЧТЕНИЕМ (ускорение, 07.10.2026): номер, «Создание» и комментарий прежде читались четырьмя
+    /// отдельными запросами. Помнится до перехода к другой операции; не прочиталась – null (прежние запасные ветви).
+    /// </summary>
+    private DataRow? OperationRow(int operationId)
+    {
+        if (_operationRow.Id == operationId)
+        {
+            return _operationRow.Row;
+        }
+
+        DataRow? row = null;
+        try
+        {
+            var t = _repo.Query("SELECT [Номер операции], [Создание], [Комментарий] FROM [Операции] WHERE [ID] = ?",
+                new object?[] { operationId });
+            if (t is { Rows.Count: > 0 })
+            {
+                row = t.Rows[0];
+            }
+        }
+        catch
+        {
+            // не прочиталась – как прежде, «не передача», «пользовательская», без комментария
+        }
+
+        _operationRow = (operationId, row);
+        return row;
+    }
+
+    private (int Id, DataRow? Row) _operationRow = (-1, null);
+
     private bool IsTransferScope(int operationId)
     {
         try
         {
-            var info = _repo.Query(
-                "SELECT [Номер операции] FROM [Операции] WHERE [ID] = ?",
-                new object?[] { operationId });
-            if (info is null || info.Rows.Count == 0 || info.Rows[0][0] is null or DBNull)
+            var info = OperationRow(operationId);
+            if (info is null || info[0] is null or DBNull)
             {
                 return false;
             }
 
-            return AL.Services.OperationVerbs.IsTransfer(Convert.ToInt32(info.Rows[0][0]));
+            return AL.Services.OperationVerbs.IsTransfer(Convert.ToInt32(info[0]));
         }
         catch
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// ДРУГАЯ ОПЕРАЦИЯ В ТОМ ЖЕ ОКНЕ (решение пользователя, 20.10.2026: при листании верхняя таблица «смаргивала» – стороны и их списки
+    /// создавались заново). Стороны и списки объектов остаются, получают новую операцию и перечитывают данные в прежние таблицы.
+    /// </summary>
+    public void Retarget(int operationId)
+    {
+        _operationId = operationId;
+        var scope = ScopeOperationIds(operationId);
+        var transfer = IsTransferScope(operationId);
+        Income.Retarget(operationId, scope, transfer);
+        Expense.Retarget(operationId, scope, transfer);
+        Load();
     }
 
     /// <summary>
@@ -276,23 +304,7 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
         // новая операция отрисована. Пересборка сторон ниже идёт синхронно и ощутимо.
         AL.Services.UiBusy.UntilRendered();
 
-        _operationId = _siblings[target];
-
-        // Стороны ПЕРЕСОЗДАЮТСЯ под новую операцию. Пробовал перенацеливать готовые ради
-        // скорости — программа падала: список ярлыков обновлялся под открытым
-        // TabControl, и это заканчивалось падением в обработчике WPF, а не исключением.
-        // Медленнее, зато надёжно.
-        var scope = ScopeOperationIds(_operationId);
-        var transfer = IsTransferScope(_operationId);
-        Income = new BreakdownSideViewModel(_repo, _appState, _dialog, _operationId,
-            isExpense: _swapSides, _futureTense ? "Станет" : "Стало", scope, transfer);
-        Expense = new BreakdownSideViewModel(_repo, _appState, _dialog, _operationId,
-            isExpense: !_swapSides, "Было", scope, transfer);
-
-        OnPropertyChanged(nameof(Income));
-        OnPropertyChanged(nameof(Expense));
-
-        Load();
+        Retarget(_siblings[target]);
 
         OnPropertyChanged(nameof(Position));
         OnPropertyChanged(nameof(CanGoPrev));
@@ -320,13 +332,18 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
 
     public void Load()
     {
-        Income.Load();
-        Expense.Load();
+        Income.Load(includePhaseFields: ShowPhaseTables);
+        Expense.Load(includePhaseFields: ShowPhaseTables);
 
         // ОБЕ стороны показываем ВСЕГДА — для единообразия: у «Добавления» пустой ярлык
         // «По расходу», у «Удаления» — пустой «По приходу». Порядок: сначала «По расходу»
         // (Было), затем «По приходу» (Стало).
-        Sides = new[] { Expense, Income };
+        // ТЕ ЖЕ ЯРЛЫКИ – ТОТ ЖЕ МАССИВ (листание, 20.10.2026): новый массив подменил бы список ярлыков под открытым TabControl – ярлыки
+        // и списки объектов строились бы заново («смаргивание»; прежде так и падало).
+        if (Sides is not { Length: 2 } shown || !ReferenceEquals(shown[0], Expense) || !ReferenceEquals(shown[1], Income))
+        {
+            Sides = new[] { Expense, Income };
+        }
 
         // Активным делаем сторону С ОБЪЕКТАМИ (у «Удаления» — «По расходу»); если объекты
         // есть на обеих (или ни на одной) — «Стало» (приход), как раньше.
@@ -337,54 +354,38 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
         // «Детализации» — нужны: иначе про фазу операции («Печь», «Основание») там не сказано
         // ничего. Прежде признак выводился из «встроенности», а встроены ОБА случая — и
         // свойства фаз не показывались нигде.
-        Income.ShowPhasesInTab = ShowPhaseTables;
-        Expense.ShowPhasesInTab = ShowPhaseTables;
-
-        var auto = IsAutoOperation();
+        // СВОЙСТВА ФАЗ – В НИЖНЕЙ ТАБЛИЦЕ, КАК В ОКНАХ ОПЕРАЦИЙ (решение пользователя, 20.10.2026; прежде – отдельной таблицей
+        // внутри ярлыков «Было/Стало»): есть уровень операции – они идут в него за свойствами операции, расход первым.
+        var phasesBelow = ShowPhaseTables && ShowOperationLevel;
+        Income.ShowPhasesInTab = ShowPhaseTables && !phasesBelow;
+        Expense.ShowPhasesInTab = ShowPhaseTables && !phasesBelow;
 
         // УРОВЕНЬ ОПЕРАЦИИ — по просьбе зовущего. В «Детализации» он нужен: она показывает
         // операцию целиком, как её видел человек в окне операции (даты, комментарий,
         // свойства). Где его не просили — таблицы нет вовсе, как и было.
         //
-        // У АВТО-ОПЕРАЦИИ ПОЛЬЗОВАТЕЛЬСКИХ СВОЙСТВ НЕТ — по тому же правилу, что и свойства
-        // фаз ниже: их никто не заполнял, и строки вышли бы пустыми все до одной. Даты и
-        // комментарий показываем и у неё: они у авто-операции настоящие.
+        // У АВТО-ОПЕРАЦИИ – ТОЖЕ ВСЕ СВОЙСТВА (решение пользователя, 20.10.2026; прежде скрывались – «заполнять было некому»):
+        // их задают «Умолчания» служебного случая, точка записи пишет их в операцию и фазы (ApplyServiceDefaultsTx).
         if (ShowOperationLevel)
         {
-            BuildOperationLevel(withOperationFields: !auto);
+            BuildOperationLevel(withOperationFields: true, withPhases: phasesBelow);
         }
         else
         {
             OperationView = null;
         }
-
-        // Для авто-операций (Создание != 0 — авто-соединение, авто-разделение и т.п.)
-        // свойства фаз пользователем не заполняются, поэтому их не показываем.
-        if (auto)
-        {
-            Income.PhasesView = null;
-            Expense.PhasesView = null;
-        }
     }
 
-    /// <summary>Операция создана автоматически (Создание ≠ 0), а не пользователем.</summary>
-    private bool IsAutoOperation()
+    private bool ShowPhaseSide(BreakdownSideViewModel side)
     {
-        try
+        var number = _repo.GetOperationKind(_operationId)?.Number;
+        return number switch
         {
-            var t = _repo.Query("SELECT [Создание] FROM [Операции] WHERE [ID] = ?",
-                new object?[] { _operationId });
-            if (t is not null && t.Rows.Count > 0 && t.Rows[0][0] is not (null or DBNull))
-            {
-                return Convert.ToInt32(t.Rows[0][0]) != 0;
-            }
-        }
-        catch
-        {
-            // при ошибке считаем операцию пользовательской (фазы показываем)
-        }
-
-        return false;
+            1 => !side.IsExpense,
+            14 => side.IsExpense,
+            11 => side.HasObjects,
+            _ => true
+        };
     }
 
     /// <summary>
@@ -393,13 +394,14 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
     /// Порядок тот же, что в окне самой операции: сначала даты, потом комментарий, потом
     /// свойства.
     /// </summary>
-    private void BuildOperationLevel(bool withOperationFields)
+    private void BuildOperationLevel(bool withOperationFields, bool withPhases = false)
     {
         try
         {
             var table = new DataTable();
             table.Columns.Add("Поле", typeof(string));
             table.Columns.Add("Значение", typeof(string));
+            table.Columns.Add("БудущийМомент", typeof(bool)).DefaultValue = false;
 
             // ДАТЫ — ПЕРВЫМИ, ровно теми же двумя строками, что стоя́т в окне операции над
             // ярлыками: «Момент регистрации» (у операционного блока) и «Момент операции».
@@ -416,6 +418,7 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
                 mrow["Поле"] = name;
                 mrow["Значение"] = at.ToString("dd-MM-yyyy HH:mm",
                     System.Globalization.CultureInfo.CurrentCulture);
+                mrow["БудущийМомент"] = name == "Момент операции" && registered.HasValue && at > registered.Value;
                 table.Rows.Add(mrow);
             }
 
@@ -430,11 +433,10 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
             // там «[Получили]», а в детализации «[Передали]» (замечено пользователем). Правило
             // одно, и применяться должно всюду.
             var comment = string.Empty;
-            var cmt = _repo.Query("SELECT [Комментарий] FROM [Операции] WHERE [ID] = ?",
-                new object?[] { _operationId });
-            if (cmt is not null && cmt.Rows.Count > 0 && cmt.Rows[0][0] is not (null or DBNull))
+            var cmt = OperationRow(_operationId);
+            if (cmt is not null && cmt[2] is not (null or DBNull))
             {
-                comment = cmt.Rows[0][0].ToString() ?? string.Empty;
+                comment = cmt[2].ToString() ?? string.Empty;
             }
 
             if (ReceivingSide(_operationId) is { } mySide)
@@ -475,6 +477,24 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
                     row["Поле"] = string.IsNullOrWhiteSpace(f.Name) ? $"Поле {f.Id}" : f.Name.Trim();
                     row["Значение"] = byField.TryGetValue(f.Id, out var v) ? v : string.Empty;
                     table.Rows.Add(row);
+                }
+            }
+
+            // Свойства фаз – за свойствами операции: расход, затем приход; только свои стороны (у передачи-получения чужая
+            // половина пуста). Имя – со стороной, как в окнах операций.
+            if (withPhases)
+            {
+                foreach (var side in new[] { Expense, Income }.Where(s => s.OwnPhases && ShowPhaseSide(s)))
+                {
+                    foreach (DataRowView pv in side.PhasesView!)
+                    {
+                        var row = table.NewRow();
+                        var name = pv["Поле"]?.ToString();
+                        row["Поле"] = name is "Отправитель" or "Получатель" or "Потребитель"
+                            ? name : AL.Data.PhaseFieldRule.Named(name, side.IsExpense);
+                        row["Значение"] = pv["Значение"];
+                        table.Rows.Add(row);
+                    }
                 }
             }
 

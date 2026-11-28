@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using System.Text;
 using AL.Data;
 using AL.Services;
@@ -145,7 +143,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось загрузить «{TblFields}».\n{ex.Message}");
+            _dialog.ShowError($"Не удалось загрузить «{TblFields}». {ex.Message}");
         }
     }
 
@@ -180,8 +178,8 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         foreach (DataRow row in data.Rows)
         {
             var name = row[ColName]?.ToString()?.Trim() ?? string.Empty;
-            // Стороны сделки (см. DealParty) в операциях не показываются никогда – глаз закрыт.
-            var isHidden = name.Length > 0 && (hidden.Contains(name) || AL.Data.DealParty.IsParty(name));
+            // Участники показываются обычными полями в соответствующем окне выполнения.
+            var isHidden = name.Length > 0 && (!AL.Data.DealParty.IsParty(name) && hidden.Contains(name));
             row[ColHidden] = isHidden;
             row[ColOpenEye] = !isHidden;
         }
@@ -367,7 +365,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось добавить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось добавить свойство. {ex.Message}");
             return false;
         }
     }
@@ -424,7 +422,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить порядок.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить порядок. {ex.Message}");
         }
     }
 
@@ -481,7 +479,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось создать дополнительный справочник.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось создать дополнительный справочник. {ex.Message}");
         }
     }
 
@@ -561,7 +559,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить свойство. {ex.Message}");
             return false;
         }
     }
@@ -607,7 +605,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось удалить свойство.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось удалить свойство. {ex.Message}");
         }
     }
 
@@ -649,7 +647,7 @@ public sealed partial class PhaseFieldSideViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось изменить видимость.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось изменить видимость. {ex.Message}");
         }
     }
 

@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.IO;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.Services.Exchange;
@@ -74,8 +71,18 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
     /// <summary>Открыть окно документа — на ярлыке архива, при выделенной строке.</summary>
     public bool CanOpenDocument => IsArchiveTab && Archive.CanView;
 
-    /// <summary>Окно документа архива: просмотр либо решение (см. DealListViewModel.Review).</summary>
-    public void OpenDocument() => Archive.Review();
+    /// <summary>Извещение архива: полученное без оформленного получения – оформить (см. DealListViewModel.Receive), прочее – показать текст.</summary>
+    public void OpenDocument()
+    {
+        if (Archive.CanReceive)
+        {
+            Archive.Receive();
+        }
+        else
+        {
+            Archive.ViewText();
+        }
+    }
 
     /// <summary>ПОКАЗАТЬ АРХИВ на документе (переход из «Операций» и списков объектов; null — без выбора).</summary>
     public void ShowArchive(int? id)
@@ -93,22 +100,22 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
         }
     }
 
+    /// <summary>Архив открыт из объекта: при кнопке «Назад» нужно вернуться на страницу-источник.</summary>
+    internal bool ReturnToPreviousPageOnBack { get; set; }
+
+    /// <summary>MainViewModel сообщает, что «Назад» закрывает архив и продолжает возврат страницы.</summary>
+    internal bool PreviousPageReturnRequested { get; set; }
+
     /// <summary>К операциям документа архива (см. DealListViewModel.OpenOperations).</summary>
     public void OpenOperations() => Archive.OpenOperations();
-
-    // ⚠️ «ОБРАБОТАТЬ» ЗДЕСЬ БОЛЬШЕ НЕТ (решение пользователя). Приём письма и решение по
-    // присланному — два разных дела, и делаются они в разное время: окно рассмотрения следом
-    // за корреспонденцией было алогично. Рассмотрение вернулось отдельным пунктом меню
-    // («19. Принять решение», см. DealListViewModel), а «Корреспонденция» только
-    // принимает письма — кнопкой «Загрузить в Систему».
 
     public override string Title => "Корреспонденция";
 
     // ⚠️ В МЕНЮ ОКНА БОЛЬШЕ НЕТ (решение пользователя, 19.09.2026): «18. Корреспонденция» и
-    // «19. Принять решение» слиты в «18. Одобрить/Отклонить»; «Корреспонденция» открывается оттуда
+    // «19. Принять решение» слиты в один пункт (с 12.10.2026 – «4. Извещения», с 13.10.2026 – «5.»); «Корреспонденция» открывается оттуда
     // кнопкой встроенным окном (DealListViewModel.OpenCorrespondence) и закрывается «Назад».
 
-    /// <summary>«Назад» — закрыть встроенное окно, вернуться в «Одобрить/Отклонить».</summary>
+    /// <summary>«Назад» — закрыть встроенное окно, вернуться в «Извещения».</summary>
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private void Back() => _shell.CloseModal(false);
 
@@ -132,7 +139,7 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
     /// действие не стоит и вовсе.
     /// </summary>
     /// <remarks>ПРИ АВТОЗАГРУЗКЕ ПРИТУШЕНА (решение пользователя): входящее принимается само
-    /// при входе в «Принять решение» (см. IAppState.AutoLoadMail).</remarks>
+    /// при входе в «Извещения» (см. IAppState.AutoLoadMail).</remarks>
     public bool CanLoad => ActiveTab == 0 && !_appState.AutoLoadMail;
 
     /// <summary>Строки таблицы — файлы открытого ярлыка.</summary>
@@ -180,8 +187,8 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
             {
                 Field("Момент", r.Moment.ToString("dd-MM-yyyy HH:mm")),
                 Field("Документ", r.Kind),
-                Field("Сделка", r.Deal),
-                Field("Операция", r.Operation),
+                Field("№", r.Operation),
+                Field("Объекты", r.Deal),
                 Field("Отправитель", r.Sender),
                 Field("Получатель", r.Receiver),
                 Field("Файл", r.Name)
@@ -211,27 +218,6 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
         return side.Length == 0
                || string.Equals(side, mine, StringComparison.CurrentCultureIgnoreCase);
     }
-
-    /// <summary>
-    /// ВИД СДЕЛКИ, о которой переписка. Отдельным полем, а не приставкой к названию операции
-    /// (решение пользователя): операция говорит, ЧТО СДЕЛАНО, а сделка — О ЧЁМ РЕЧЬ, и смешивать
-    /// их в одной надписи оказалось хуже.
-    /// </summary>
-    private static string DealName(int deal) => deal switch
-    {
-        11 => "Передача",
-        22 => "Получение",
-        12 => "Обмен",
-        26 => "Купля",
-        27 => "Продажа",
-        13 => "Дать в долг",
-        25 => "Взять в долг",
-        _ => string.Empty
-    };
-
-    /// <summary>Первая буква — заглавная (пустую строку не трогаем).</summary>
-    private static string Capitalized(string s)
-        => s.Length == 0 ? s : char.ToUpper(s[0], System.Globalization.CultureInfo.CurrentCulture) + s[1..];
 
     /// <summary>Счётчик «текущая / всего» — как в прочих окнах с навигацией.</summary>
     public string PositionText
@@ -358,6 +344,7 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
                 return;
             }
 
+            _commonFolderDraft = null;
             if (ActiveTab == 1)
             {
                 UserSettings.Current.OutgoingFolder = text;
@@ -369,15 +356,37 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
 
             UserSettings.Current.Save();
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CommonFolderDraft));
             Reload();
         }
     }
+
+    private string? _commonFolderDraft;
+
+    /// <summary>Ввод пути без проверки каждого промежуточного символа.</summary>
+    public string CommonFolderDraft
+    {
+        get => _commonFolderDraft ?? CommonFolder;
+        set => SetProperty(ref _commonFolderDraft, value ?? string.Empty);
+    }
+
+    public void CommitCommonFolder()
+    {
+        if (_commonFolderDraft is not { } text) return;
+        _commonFolderDraft = null;
+        CommonFolder = text;
+        OnPropertyChanged(nameof(CommonFolderDraft));
+    }
+
+    // Записать путь прежней вкладки до смены направления корреспонденции.
+    partial void OnActiveTabChanging(int value) => CommitCommonFolder();
 
     partial void OnActiveTabChanged(int value)
     {
         UserSettings.Current.SetViewMode(TabKey, value);
         UserSettings.Current.Save();
         OnPropertyChanged(nameof(CommonFolder));
+        OnPropertyChanged(nameof(CommonFolderDraft));
         Reload();
     }
 
@@ -461,7 +470,7 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
     {
         var info = new FileInfo(path);
 
-        // С 07.09.2026 В ПАПКАХ — ДОКУМЕНТЫ СДЕЛОК (см. DealDocument); прежние пакеты не
+        // В ПАПКАХ — ИЗВЕЩЕНИЯ (см. DealDocument, с 12.10.2026); прежние документы и пакеты не
         // разбираются и показываются как есть: файл лежит в папке, и скрывать его нельзя.
         var doc = DealFormat.Load(path);
 
@@ -472,10 +481,10 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
             // МОМЕНТ — ИЗ САМОГО ДОКУМЕНТА, а не время файла: файл могли переслать, скопировать,
             // переложить — и его время сказало бы о переписке неправду.
             Moment = doc is { } d && d.Created != default ? d.Created : info.LastWriteTime,
-            Kind = doc?.Kind ?? "не разобрано",
-            // Номер документа у отправителя — по нему на него ссылаются ответы.
+            Kind = doc is null ? "не разобрано" : "Извещение",
+            // Номер извещения у отправителя.
             Operation = doc is { } n ? AL.Services.Lang.F("№ {0}", n.Number) : string.Empty,
-            Deal = doc?.Action ?? string.Empty,
+            Deal = doc is null ? string.Empty : DealListViewModel.ItemsText(doc),
             Sender = doc?.Sender ?? string.Empty,
             Receiver = doc?.Receiver ?? string.Empty
         };
@@ -492,11 +501,11 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
 
         if (Selected is not { } row)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return;
         }
 
-        if (!_dialog.Confirm($"Удалить документ «{row.Name}»?"))
+        if (!_dialog.Confirm($"Удалить файл «{row.Name}»?"))
         {
             return;
         }
@@ -507,7 +516,7 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось удалить документ.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось удалить файл. {ex.Message}");
             return;
         }
 
@@ -523,7 +532,6 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
     {
         // ⚠️ ПРИНИМАЕМ ВСЕ ОТМЕЧЕННЫЕ, А НЕ ОДИН (замечено пользователем): письма приходят
         // пачками, и загружать их поодиночке — лишняя работа. Порядок — тот, в котором они
-        // лежат в списке: накладная должна лечь раньше извещения на неё.
         // ⚠️ ОТМЕЧЕННЫЕ СВЕРЯЕМ СО СПИСКОМ, И ТОЛЬКО ПОТОМ РЕШАЕМ (замечено пользователем: в форме
         // «Загрузить» отвечала «Выберите документ»). Список перечитывается заново — строки в нём
         // новые, а отметки могли остаться от прежних; таблица в форме скрыта и отметок не
@@ -534,7 +542,7 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
 
         if (chosen.Count == 0)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return false;
         }
 
@@ -592,18 +600,18 @@ public sealed partial class CorrespondenceViewModel : PageViewModel
 
         if (Selected is not { } row)
         {
-            _dialog.ShowMessage("Выберите документ.");
+            _dialog.ShowMessage("Выберите извещение.");
             return;
         }
 
         try
         {
             var text = File.ReadAllText(row.Path);
-            _dialog.ShowMessage(text.Length > 4000 ? text[..4000] + "\n…" : text, row.Name);
+            _dialog.ShowDocumentText(text.Length > 4000 ? text[..4000] + "\n…" : text, row.Name);
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать документ.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать файл. {ex.Message}");
         }
     }
 }
@@ -617,12 +625,12 @@ public sealed class LetterRow
 
     public DateTime Moment { get; init; }
 
-    /// <summary>«накладная» или «извещение» — как назван вид в самом документе.</summary>
+    /// <summary>«Извещение» либо «не разобрано».</summary>
     public string Kind { get; init; } = string.Empty;
 
     public string Operation { get; init; } = string.Empty;
 
-    /// <summary>Вид сделки, о которой переписка: передача, обмен, одалживание.</summary>
+    /// <summary>Объекты извещения одной строкой.</summary>
     public string Deal { get; init; } = string.Empty;
 
     public string Sender { get; init; } = string.Empty;

@@ -1,4 +1,3 @@
-﻿using System.Collections.Generic;
 
 namespace AL.Services;
 
@@ -9,7 +8,25 @@ namespace AL.Services;
 /// </summary>
 public sealed class SavedReport
 {
+    public SavedReport CopyAs(string name)
+    {
+        var copy = System.Text.Json.JsonSerializer.Deserialize<SavedReport>(System.Text.Json.JsonSerializer.Serialize(this))!;
+        copy.Name = name;
+        copy.Id = Guid.NewGuid().ToString("N");
+        return copy;
+    }
+
     public string Name { get; set; } = string.Empty;
+
+    /// <summary>Порядковый номер в «Отчётах пользователя» (решение пользователя, 23.10.2026) – ставит список при перечитывании, в настройки не пишется.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int Number { get; set; }
+
+    /// <summary>
+    /// ПОСТОЯННЫЙ КЛЮЧ ОТЧЁТА (14.10.2026): ссылки форм держатся за отчёт, а не за его имя – переименование их не рвёт. Заводится
+    /// при первой ссылке на отчёт (FormLinks.EnsureId); у прежних отчётов пуст.
+    /// </summary>
+    public string? Id { get; set; }
 
     /// <summary>Субъекты отчёта (ID — для запроса, Names — для показа в списке).</summary>
     public List<int> SubjectIds { get; set; } = new();
@@ -30,10 +47,47 @@ public sealed class SavedReport
 
     public bool UseSum { get; set; }
 
+    /// <summary>Числовые поля «Объём», «Длина», «Площадь» (этап 6 «новых измерителей»); прежние отчёты – нет.</summary>
+    public bool UseVolume { get; set; }
+
+    public bool UseLength { get; set; }
+
+    public bool UseArea { get; set; }
+
+    /// <summary>
+    /// ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ – отмеченные числовые поля объектов (решение пользователя, 05.10.2026).
+    /// У прежних отчётов поля в файле нет – список пуст, отчёт открывается прежним.
+    /// </summary>
+    public List<SavedUserMeasure> UserMeasures { get; set; } = new();
+
+    /// <summary>
+    /// ЕДИНИЦЫ ОТЧЁТА (решение пользователя, 06.10.2026): ключ измерителя («qty», «mass»…) → ключ единицы «Единиц измерения».
+    /// У прежних отчётов поля нет, единица удалена – текущая.
+    /// </summary>
+    public Dictionary<string, int>? UnitIds { get; set; }
+
     public bool UseCost { get; set; }
 
     /// <summary>Числовое поле «Рабочее время» в отчёте.</summary>
     public bool UseWorkTime { get; set; }
+
+    /// <summary>Поля «Потребленное время» и «Отработанное время» (14.10.2026; прежние отчёты – нет).</summary>
+    public bool UseConsumed { get; set; }
+
+    /// <summary>См. <see cref="UseConsumed"/>.</summary>
+    public bool UseSpent { get; set; }
+
+    /// <summary>Числовое поле «Износ» в отчёте (решение пользователя, 01.10.2026).</summary>
+    public bool UseWear { get; set; }
+
+    /// <summary>Стоимость с учётом износа (решение пользователя, 01.10.2026).</summary>
+    public bool UseCostWear { get; set; }
+
+    /// <summary>Числовое поле «Прибыль/Убыток» (решение пользователя, 11.10.2026); его единица – в UnitIds под ключом «profit».</summary>
+    public bool UseProfit { get; set; }
+
+    /// <summary>Числовое поле «Число одноименных объектов (куч)» (решение пользователя, 12.10.2026).</summary>
+    public bool UseNameCount { get; set; }
 
     /// <summary>
     /// Измеритель столбца «Рабочее время»: false — натуральный (само время), true —
@@ -45,15 +99,10 @@ public sealed class SavedReport
     public bool UseWorkCost { get; set; }
 
     /// <summary>Не показывать нули в ячейках (строка при этом остаётся).</summary>
-    public bool HideZeroValues { get; set; }
+    public bool HideZeroValues { get; set; } = true;   // по умолчанию да (решение пользователя, 21.10.2026)
 
-    /// <summary>
-    /// Показывать ли пустое значение подписью «(н/з)». У отчётов, сохранённых до появления
-    /// настройки, поля в файле нет — и признак выходит ПОСТАВЛЕННЫМ (значение по умолчанию
-    /// свойства): строили их тогда, когда подпись показывалась всегда, и, открыв такой отчёт,
-    /// человек должен увидеть его прежним.
-    /// </summary>
-    public bool ShowUnset { get; set; } = true;
+    /// <summary>«Не показывать ветви с пустым значением» (12.10.2026); в прежних отчётах ключа нет – нет.</summary>
+    public bool HideEmptyBranches { get; set; } = true;   // по умолчанию да (21.10.2026)
 
     /// <summary>Цена для «Стоимости»: false — на текущий момент Системы, true — на конец периода.</summary>
     public bool PriceAtPeriodEnd { get; set; }
@@ -66,7 +115,7 @@ public sealed class SavedReport
     public bool UseFactors { get; set; }
 
     /// <summary>
-    /// Коэффициенты перевода («К→М», «М→К») для «Количества» и «Массы»: false — на текущий
+    /// Коэффициенты перевода («К↔М» и прочие) для «Количества» и «Массы»: false — на текущий
     /// момент Системы, true — на конец периода. Своя пара, отдельная от цены: коэффициент
     /// меняется по своим причинам и в свои сроки.
     /// </summary>
@@ -102,12 +151,8 @@ public sealed class SavedReport
 
     public int? FilterObjectType { get; set; }
 
-    /// <summary>
-    /// ОТБОР «Рз» (решение пользователя, 12.09.2026): null — не отбирать, false — свободные,
-    /// true — зарезервированные. Пусто в файле означает «не отбирать», поэтому сохранённые
-    /// прежде отчёты открываются как открывались.
-    /// </summary>
-    public bool? FilterReserve { get; set; }
+    /// <summary>Отбор «Рз» кодом ObjectReserve.Filter… (null – не отбирать).</summary>
+    public int? FilterReserveCode { get; set; }
 
     public string? FilterQuantity { get; set; }
 
@@ -137,18 +182,6 @@ public sealed class SavedReport
     /// </summary>
     public string? ReportStandard { get; set; }
 
-    /// <summary>
-    /// УСТАРЕВШЕЕ: валюта отчёта. Так отчёты хранились до перехода на эталоны (одну валюту
-    /// могут нести несколько объектов с разными ценами — коэффициент был неоднозначен).
-    /// Поле оставлено ТОЛЬКО для чтения старых сохранённых отчётов: по нему подбирается
-    /// первый денежный объект этой валюты, иначе отчёт молча считался бы в основной валюте.
-    /// Новые отчёты его не пишут.
-    /// </summary>
-    public string? ReportCurrency { get; set; }
-
-    /// <summary>Развернуть отчётную иерархию в строки: показать все уровни сразу отступным списком.</summary>
-    public bool ExpandRows { get; set; }
-
     public bool UseOpening { get; set; }
 
     public bool UseTurnover { get; set; }
@@ -166,9 +199,8 @@ public sealed class SavedReport
     /// </summary>
     public bool HideEmpty { get; set; } = true;
 
-    /// <summary>Не показывать строки, где все числовые показатели нулевые. По умолчанию НЕТ.
-    /// В старых сохранённых отчётах ключа нет — десериализация оставит false (показывать).</summary>
-    public bool HideZeroRows { get; set; }
+    /// <summary>Не показывать строки, где все числовые показатели нулевые. По умолчанию ДА (решение пользователя, 21.10.2026).</summary>
+    public bool HideZeroRows { get; set; } = true;
 
     /// <summary>Обороты развёрнутые (приход/расход раздельно). false — свёрнутые.</summary>
     public bool TurnoverExpanded { get; set; }
@@ -192,9 +224,6 @@ public sealed class SavedReport
     /// </summary>
     public bool SubjectAuto { get; set; } = true;
 
-    /// <summary>Строка пути (провал), если отчёт был показан и пользователь вернулся.</summary>
-    public List<SavedPathItem> Path { get; set; } = new();
-
     /// <summary>Строка поиска на момент сохранения (если отчёт был показан).</summary>
     public string SearchText { get; set; } = string.Empty;
 }
@@ -205,11 +234,22 @@ public sealed class SavedChar
 {
     public string Category { get; set; } = string.Empty;
 
-    public string Name { get; set; } = string.Empty;
+    private string _name = string.Empty;
+    public string Name
+    {
+        get => _name;
+        set => _name = AL.Data.OperationAction.CanonicalField(value ?? string.Empty);
+    }
 
-    /// <summary>Выбранные значения-фильтр уровня иерархии (пусто — фильтра нет). В старых
+    /// <summary>Выбранные значения-фильтр уровня иерархии) (пусто — фильтра нет). В старых
     /// сохранённых отчётах ключа нет — десериализация оставит пустой список (без фильтра).</summary>
-    public List<string> FilterValues { get; set; } = new();
+    private List<string> _filterValues = new();
+    public List<string> FilterValues
+    {
+        get => AL.Data.OperationTransform.CanonicalValues(Name, _filterValues);
+        set => _filterValues = value ?? new();
+    }
+    public bool FilterNegated { get; set; }
 
     /// <summary>Связка фаз: если задано — это ПРИХОДНАЯ фаза, связанная с РАСХОДНОЙ фазой с этим
     /// именем (один уровень отчёта). Пусто/null — обычная одиночная характеристика. В старых
@@ -229,14 +269,10 @@ public sealed class SavedChar
     public int GroupId { get; set; }
 }
 
-/// <summary>Звено сохранённого пути: характеристика и выбранное значение.</summary>
-public sealed class SavedPathItem
+/// <summary>Пользовательский измеритель сохранённого отчёта: категория-путь («Объект: Название») и имя поля.</summary>
+public sealed class SavedUserMeasure
 {
+    public string Category { get; set; } = string.Empty;
+
     public string Name { get; set; } = string.Empty;
-
-    public string Value { get; set; } = string.Empty;
-
-    public int Level { get; set; }
-
-    public bool IsChar { get; set; }
 }

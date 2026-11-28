@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -130,10 +126,6 @@ public sealed class OperationDefaultsTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -149,7 +141,7 @@ public sealed class OperationDefaultsTests : IDisposable
 
     private List<string> Strings(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -335,7 +327,7 @@ public sealed class OperationDefaultsTests : IDisposable
         _db.Repo.MergeObjectParts(new[] { new MergePartInput(a, true, null, null, null), new MergePartInput(b, true, null, null, null) },
             m, m, "Узел", new Dictionary<string, object?>(), null, NoValues, NoValues, NoValues, newQty: 1);
         var node = _db.Repo.FindCurrentObjectByCatalog(_db.Me, CatalogRef("Узел"))!.Value;
-        var root = _db.Repo.GetObjectHistory(node, false, 10, new[] { 3, 4, 6, 7, 8 })!;
+        var root = _db.Repo.GetComposition(node, 10)!;
         var w = new DisassembleOperationViewModel(_db.Repo, _dialog, _shell, root,
             new List<(ComplectRow, IReadOnlyList<int>)> { (new ComplectRow(root.Children[0]), new[] { 0 }) });
         Assert.True(w.Load());
@@ -471,9 +463,9 @@ public sealed class OperationDefaultsTests : IDisposable
         Offered(w.GiveIncomeFields, IncomeName, 22, "12, приход контрагента");
         Offered(w.TakeExpenseFields, ExpenseName, 22, "12, расход контрагента");
 
-        var before = LastOperationId();
-        Committed(w.TryCommit(), "12");
-        AssertWritten(before, operation: new[] { 12 }, expense: new[] { 12, 22 }, income: new[] { 12, 22 });
+        // Обмен со своим запрещён (решение пользователя, 12.10.2026): умолчания окно предлагает, запись отклонена.
+        Assert.False(w.TryCommit());
+        Assert.Contains(_dialog.Messages, m => m.Contains(SubjectSide.OwnSwapRefusal));
     }
 
     [Fact]
@@ -492,9 +484,9 @@ public sealed class OperationDefaultsTests : IDisposable
         // Срок возврата — через неделю: получение обязано быть позже передачи.
         Named(w.CounterpartyFields, "Момент операции").Value =
             AppClock.Now.AddDays(7).ToString("dd-MM-yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture);
-        var before = LastOperationId();
-        Committed(w.TryCommit(), "13");
-        AssertWritten(before, operation: new[] { 13 }, expense: new[] { 13, 25 }, income: new[] { 13, 25 });
+        // Одалживание своему запрещено (решение пользователя, 12.10.2026): умолчания окно предлагает, запись отклонена.
+        Assert.False(w.TryCommit());
+        Assert.Contains(_dialog.Messages, m => m.Contains(SubjectSide.OwnSwapRefusal));
     }
 
     [Fact]
@@ -523,21 +515,6 @@ public sealed class OperationDefaultsTests : IDisposable
         var before = LastOperationId();
         Committed(w.TryCommit(), "14 по названию");
         AssertWritten(before, new[] { 14 }, new[] { 14 }, Array.Empty<int>());
-    }
-
-    [Fact]
-    public void Рабочее_время_15()
-    {
-        var w = new WorkTimeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Add("Болт", qty: 5) });
-        Assert.True(w.Load());
-        Offered(w.Fields, OpField, 15, "15");
-        Offered(w.Fields, ExpenseName, 15, "15");
-        Offered(w.Fields, IncomeName, 15, "15");
-
-        w.DeltaRows[0].WorkField.Value = "2";
-        var before = LastOperationId();
-        Committed(w.TryCommit(), "15");
-        AssertWritten(before, new[] { 15 }, new[] { 15 }, new[] { 15 });
     }
 
     [Fact]

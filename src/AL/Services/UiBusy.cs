@@ -1,4 +1,4 @@
-using System;
+using System.Runtime.InteropServices;
 using System.Windows.Input;
 
 namespace AL.Services;
@@ -14,16 +14,80 @@ namespace AL.Services;
 public static class UiBusy
 {
     private static int _depth;
+    private static int? _lastLeftMouseDown;
+    private static int? _repeatClickUntil;
+    private static bool _suppressLeftMouseUp;
+
+    /// <summary>Открыта busy-область (часы стоят до её конца).</summary>
+    public static bool IsBusy => _depth > 0;
 
     public static IDisposable Scope()
     {
         if (_depth++ == 0)
         {
+            ArmRecentClickGuard();
             SetWait();
         }
 
         return new Token();
     }
+
+    /// <summary>
+    /// Отсеять второй щелчок пары, если он пришёлся на выполнение busy-действия. Окно может
+    /// открыться внутри действия и получить уже поставленный в очередь повторный щелчок.
+    /// </summary>
+    public static bool SuppressRepeatedMouseDown(MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return false;
+        }
+
+        if (e.ClickCount > 1 && _repeatClickUntil is { } until && IsAtOrBefore(e.Timestamp, until))
+        {
+            _suppressLeftMouseUp = true;
+            return true;
+        }
+
+        _repeatClickUntil = null;
+        _lastLeftMouseDown = e.Timestamp;
+        _suppressLeftMouseUp = false;
+        return false;
+    }
+
+    /// <summary>Поглотить соответствующее отпускание мыши после отсечённого повторного щелчка.</summary>
+    public static bool SuppressRepeatedMouseUp(MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left || !_suppressLeftMouseUp)
+        {
+            return false;
+        }
+
+        _suppressLeftMouseUp = false;
+        return true;
+    }
+
+    /// <summary>Не дать текущему быстрому повторному нажатию попасть в только что открытое окно.</summary>
+    public static void ArmRecentClickGuard()
+    {
+        if (_lastLeftMouseDown is not { } last)
+        {
+            return;
+        }
+
+        var elapsed = unchecked(Environment.TickCount - last);
+        var doubleClickTime = (int)GetDoubleClickTime();
+        if (elapsed >= 0 && elapsed <= doubleClickTime)
+        {
+            _repeatClickUntil = unchecked(last + doubleClickTime);
+        }
+    }
+
+    private static bool IsAtOrBefore(int timestamp, int limit)
+        => unchecked((int)(timestamp - limit)) <= 0;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
 
     /// <summary>
     /// Поставить песочные часы НЕМЕДЛЕННО. Одной установки <see cref="Mouse.OverrideCursor"/>

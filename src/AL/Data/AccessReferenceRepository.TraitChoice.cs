@@ -1,5 +1,3 @@
-using System;
-using System.Data.OleDb;
 
 namespace AL.Data;
 
@@ -40,7 +38,7 @@ public sealed partial class AccessReferenceRepository
         }
 
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
             var etalon = ReadTraits(conn, tx, objRef);
@@ -50,11 +48,25 @@ public sealed partial class AccessReferenceRepository
             {
                 var name = ReadCatalogName(conn, tx, objRef).Trim();
                 throw new AutoMergeStructureException(
-                    $"Название «{name}» значится в Справочнике объектов простым, а составной объект всегда сложный.");
+                    $"Название «{name}» значится в «Свойствах объектов» простым, а составной объект всегда сложный.");
+            }
+
+            // АБСТРАКТНЫЙ – ВСЕГДА ЭЛЕМЕНТАРНЫЙ И ПРОСТОЙ (решение пользователя, 04.10.2026).
+            var format = etalon.Format != ObjectTraits.Unknown ? etalon.Format : traits.Format;
+            if (ObjectTraits.IsAbstract(format))
+            {
+                if (structure == 2 || matter == 2)
+                {
+                    var name = ReadCatalogName(conn, tx, objRef).Trim();
+                    throw new AutoMergeStructureException(
+                        $"Название «{name}» – абстрактное, а абстрактный объект всегда элементарный и простой.");
+                }
+
+                traits = traits with { Structure = 1, Matter = 1 };
             }
 
             StampTraits(conn, tx, objRef, etalon, traits);
-            tx.Commit();
+            CommitTx(conn, tx);
         }
         catch
         {
@@ -67,14 +79,14 @@ public sealed partial class AccessReferenceRepository
     public int CountDisassemblyParts(int objectId)
     {
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
             // Тем же путём, каким части находит сама разборка (см. DisassembleObject): соединение
             // по цепочке предков и его вход.
             var mergeOpId = FindMergeOperationUpChain(conn, tx, objectId);
             var count = mergeOpId <= 0 ? 0 : ReadComponents(conn, tx, mergeOpId).Count;
-            tx.Commit();
+            CommitTx(conn, tx);
             return count;
         }
         catch

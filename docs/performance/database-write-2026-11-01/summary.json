@@ -1,0 +1,248 @@
+[
+  {
+    "name": "accept_1",
+    "rows": 1,
+    "warmup": 2,
+    "before": {
+      "samples": 11,
+      "medianMs": 107.7734,
+      "meanMs": 107.79153636363638,
+      "p95Ms": 120.6095,
+      "queries": [
+        29
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "after": {
+      "samples": 11,
+      "medianMs": 110.9126,
+      "meanMs": 109.70425454545453,
+      "p95Ms": 119.0582,
+      "queries": [
+        29
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "speedup": 0.9716966332048839,
+    "reductionPercent": -2.91277810665711,
+    "bootstrapMedianRatio95": [
+      0.9210669127067359,
+      1.0432832942388062
+    ]
+  },
+  {
+    "name": "insert_2000_id_True",
+    "rows": 2000,
+    "warmup": 3,
+    "before": {
+      "samples": 15,
+      "medianMs": 4273.3484,
+      "meanMs": 4416.79392,
+      "p95Ms": 5600.4417,
+      "queries": [
+        4000
+      ],
+      "maxima": [
+        0
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "after": {
+      "samples": 15,
+      "medianMs": 2050.7711,
+      "meanMs": 2116.5485733333335,
+      "p95Ms": 2383.1713,
+      "queries": [
+        4000
+      ],
+      "maxima": [
+        0
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "speedup": 2.0837763902563284,
+    "reductionPercent": 52.01020586105266,
+    "bootstrapMedianRatio95": [
+      2.0002198606039854,
+      2.1612341561215462
+    ]
+  },
+  {
+    "name": "begin_transaction_prices",
+    "rows": 0,
+    "warmup": 5,
+    "before": {
+      "samples": 35,
+      "medianMs": 1.8901,
+      "meanMs": 1.9277314285714287,
+      "p95Ms": 2.3062,
+      "queries": [
+        2
+      ],
+      "maxima": [
+        2
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "after": {
+      "samples": 35,
+      "medianMs": 0.9549,
+      "meanMs": 1.024508571428571,
+      "p95Ms": 1.2416,
+      "queries": [
+        1
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "speedup": 1.9793695674939784,
+    "reductionPercent": 49.47886355219301,
+    "bootstrapMedianRatio95": [
+      1.9107346981190896,
+      2.0109820485744456
+    ]
+  },
+  {
+    "name": "accept_200",
+    "rows": 200,
+    "warmup": 2,
+    "before": {
+      "samples": 11,
+      "medianMs": 2703.7894,
+      "meanMs": 2865.0807909090913,
+      "p95Ms": 3355.7703,
+      "queries": [
+        1621
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "after": {
+      "samples": 11,
+      "medianMs": 2294.1263,
+      "meanMs": 2301.252890909091,
+      "p95Ms": 2566.2784,
+      "queries": [
+        1621
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "speedup": 1.1785704213407955,
+    "reductionPercent": 15.151442638246904,
+    "bootstrapMedianRatio95": [
+      1.1351678850462592,
+      1.3887136030827945
+    ]
+  },
+  {
+    "name": "insert_2000_id_False",
+    "rows": 2000,
+    "warmup": 3,
+    "before": {
+      "samples": 15,
+      "medianMs": 3705.2386,
+      "meanMs": 3751.1287,
+      "p95Ms": 4063.1935,
+      "queries": [
+        2000
+      ],
+      "maxima": [
+        0
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "after": {
+      "samples": 15,
+      "medianMs": 779.3653,
+      "meanMs": 782.6276866666667,
+      "p95Ms": 857.7793,
+      "queries": [
+        2000
+      ],
+      "maxima": [
+        0
+      ],
+      "connections": [
+        0
+      ]
+    },
+    "speedup": 4.754174454520878,
+    "reductionPercent": 78.9658539128897,
+    "bootstrapMedianRatio95": [
+      4.677745334403707,
+      4.865397039652786
+    ]
+  },
+  {
+    "name": "accept_50",
+    "rows": 50,
+    "warmup": 2,
+    "before": {
+      "samples": 11,
+      "medianMs": 903.5691,
+      "meanMs": 927.2530909090909,
+      "p95Ms": 1139.8674,
+      "queries": [
+        421
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "after": {
+      "samples": 11,
+      "medianMs": 664.9561,
+      "meanMs": 686.3282909090908,
+      "p95Ms": 886.7731,
+      "queries": [
+        421
+      ],
+      "maxima": [
+        1
+      ],
+      "connections": [
+        6
+      ]
+    },
+    "speedup": 1.3588402302046707,
+    "reductionPercent": 26.407830900813234,
+    "bootstrapMedianRatio95": [
+      1.3065484642776763,
+      1.4276108608828437
+    ]
+  }
+]

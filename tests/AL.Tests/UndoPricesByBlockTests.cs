@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using System.Linq;
+using System.Data;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -48,7 +45,7 @@ public sealed class UndoPricesByBlockTests : IDisposable
 
     private OleDbConnection Open()
     {
-        var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         return conn;
     }
@@ -96,22 +93,16 @@ public sealed class UndoPricesByBlockTests : IDisposable
     private void MarkMoney(string name)
     {
         CatalogRef(name);
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            table = Scalar("SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = 'Справочник объектов' AND [Поле] = 'Название'") as string ?? string.Empty;
-        }
 
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        Run($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", name, Currency);
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, Currency);
     }
 
     /// <summary>Цена, вписанная пользователем: справочник и строка архива без ссылки.</summary>
     private void UserPrice(string name, decimal price, DateTime moment)
     {
         Run($"UPDATE [{PriceCatalog.OwnerTable}] SET [{PriceCatalog.Price}] = ? WHERE [ID] = ?", price, CatalogRef(name));
-        _db.Repo.ArchivePrice(name, price, null, null, moment);
+        _db.Repo.ArchivePrice(name, price, FactorValues.Empty, moment);
     }
 
     private decimal? CatalogPrice(string name)
@@ -178,15 +169,21 @@ public sealed class UndoPricesByBlockTests : IDisposable
         var bolts = Add(_db.Me, "Болт", qty: 5);
         var sand = Add(_db.Me, "Песок", mass: 10d);
         var moment = Moment();
+        // 13.10.2026: коэффициенты с количеством – у пар; окно откладывает пару «Болт → Смесь» (масса на штуку:
+        // (13 − 10) ÷ 5 = 0,6), операция пишет её своей транзакцией со ссылкой на свой блок.
+        _db.Repo.StagePairFactor(bolts, "Болт", "Смесь", Factors.QtyMass, 0.6d);
         var block = _db.Repo.MergeObjectParts(
             new[] { new MergePartInput(bolts, true, null, null, null), new MergePartInput(sand, true, null, null, null) },
             moment, moment, "Смесь", new Dictionary<string, object?>(), null, NoValues, NoValues, NoValues,
             mix: true, newSum: null, newQty: 0, newMass: 13d);
-        Assert.True(_db.Repo.SetObjectFactor(bolts, toMass: true, 0.6d, block));   // «Да» на вопрос окна
+        Assert.Equal(0.6d, _db.Repo.PairFactor("Болт", "Смесь", Factors.QtyMass)!.Value, 6);
+        Assert.Contains(_db.Repo.GetPairFactorArchive(Factors.QtyMass).Rows.Cast<DataRow>(),
+            r => r[PairFactors.Block] is int b && b == block);
 
         _db.Repo.UndoOperation(UserOperationOf(block), null, NoValues, AppClock.Now);
 
         Assert.Equal(0, ArchiveRowsOfBlock(block));
-        Assert.Null(_db.Repo.FactorsOfName("Болт")?.ToMass);
+        Assert.Null(_db.Repo.PairFactor("Болт", "Смесь", Factors.QtyMass));
+        Assert.Empty(_db.Repo.GetPairFactorArchive(Factors.QtyMass).Rows);
     }
 }

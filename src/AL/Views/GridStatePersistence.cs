@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using AL.Services;
@@ -16,6 +14,49 @@ public static class GridStatePersistence
 {
     private static readonly DependencyPropertyDescriptor WidthDescriptor =
         DependencyPropertyDescriptor.FromProperty(DataGridColumn.WidthProperty, typeof(DataGridColumn));
+
+    // ==================== Ключ в разметке ====================
+    //
+    // Ширины столбцов запоминают все таблицы. В окнах действий сохранение и синхронизацию
+    // «Было/Станет» обеспечивает OperationColumnWidths (уточнение пользователя, 19.11.2026).
+    // Остальным таблицам из разметки достаточно ключа: views:GridStatePersistence.Key="…".
+    // Запоминание ставится при каждом появлении таблицы (Loaded) и снимается при уходе (Unloaded).
+
+    public static readonly DependencyProperty KeyProperty = DependencyProperty.RegisterAttached(
+        "Key", typeof(string), typeof(GridStatePersistence), new PropertyMetadata(null, OnKeyChanged));
+
+    public static string? GetKey(DependencyObject d) => (string?)d.GetValue(KeyProperty);
+
+    public static void SetKey(DependencyObject d, string? value) => d.SetValue(KeyProperty, value);
+
+    private static readonly DependencyProperty ReleaseProperty = DependencyProperty.RegisterAttached(
+        "Release", typeof(Action), typeof(GridStatePersistence), new PropertyMetadata(null));
+
+    private static void OnKeyChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not DataGrid grid)
+        {
+            return;
+        }
+
+        grid.Loaded -= OnKeyedGridLoaded;
+        grid.Loaded += OnKeyedGridLoaded;
+        if (grid.IsLoaded)
+        {
+            OnKeyedGridLoaded(grid, new RoutedEventArgs());
+        }
+    }
+
+    private static void OnKeyedGridLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not DataGrid grid)
+        {
+            return;
+        }
+
+        (grid.GetValue(ReleaseProperty) as Action)?.Invoke();
+        grid.SetValue(ReleaseProperty, Track(grid, GetKey(grid)));
+    }
 
     /// <summary>
     /// Применить сохранённые ширины к столбцам грида и начать отслеживать изменения.

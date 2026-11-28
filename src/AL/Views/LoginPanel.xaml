@@ -1,0 +1,70 @@
+<UserControl x:Class="AL.Views.LoginPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AL.Views"
+             Background="Transparent">
+    <!-- ВОЙТИ В СИСТЕМУ (решения пользователя, 24.10.2026): вид – как окно записи в режиме «Форма» (окно цены новых названий):
+         заголовок, таблица «Поле / Значение», внизу слева «Покинуть Систему» (закрыть программу), справа «Войти». Своя разметка, а не
+         TabbedAddPanel: логин – список с вводом нового, пароль – скрытыми знаками (PasswordBox), механизм ввода таблиц их не знает. -->
+    <Grid Margin="28,20,28,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="HeaderText" Grid.Row="0"
+                   FontSize="22" FontWeight="SemiBold" Margin="0,0,84,14" TextWrapping="Wrap"
+                   Foreground="{DynamicResource App.Foreground}" />
+        <views:HelpButton x:Name="HelpIcon" Grid.Row="0" Topic="Войти в Систему" />
+
+        <DataGrid x:Name="FormGrid" Grid.Row="1" Margin="0,8,0,0"
+                  AutoGenerateColumns="False" IsReadOnly="True"
+                  CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                  CanUserSortColumns="False" CanUserReorderColumns="False"
+                  HeadersVisibility="Column" GridLinesVisibility="All" SelectionMode="Single"
+                  VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                  RowHeaderWidth="0" FontSize="14" MinRowHeight="30"
+                  VirtualizingPanel.IsVirtualizing="False"
+                  KeyboardNavigation.TabNavigation="Continue"
+                  ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+            <DataGrid.CellStyle>
+                <!-- Ячейки сами фокуса не берут: Tab ходит по полям ввода внутри них. -->
+                <Style TargetType="DataGridCell">
+                    <Setter Property="Focusable" Value="False" />
+                    <Setter Property="IsTabStop" Value="False" />
+                    <Setter Property="Background" Value="Transparent" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="Foreground" Value="Black" />
+                </Style>
+            </DataGrid.CellStyle>
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                                    Width="Auto" MinWidth="120" ElementStyle="{StaticResource FieldNameCell}" />
+                <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="200">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="#2ECC40" BorderThickness="{Binding Frame}">
+                                <ContentPresenter Content="{Binding Editor}" />
+                            </Border>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Grid Grid.Row="3" Margin="0,18,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="ExitButton" Grid.Column="0" Content="{views:Loc Покинуть Систему}"
+                    MinWidth="120" Padding="16,7" VerticalAlignment="Center"
+                    ToolTip="{views:Loc Закрыть программу}" Click="OnExit" />
+            <Button ToolTip="Ctrl+Enter" x:Name="OkButton" Grid.Column="2" Content="{views:Loc Войти}"
+                    MinWidth="120" Padding="16,7" VerticalAlignment="Center" IsDefault="True" Click="OnOk" />
+        </Grid>
+    </Grid>
+</UserControl>

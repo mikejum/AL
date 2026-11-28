@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using System.Windows.Data;
 using System.Windows.Markup;
@@ -40,6 +39,30 @@ public sealed class LocExtension : MarkupExtension
         }.ProvideValue(serviceProvider);
 }
 
+/// <summary>Перевод пункта шаблона: обновляется и при смене пункта, и при переключении языка.</summary>
+[MarkupExtensionReturnType(typeof(object))]
+public sealed class LocItemExtension : MarkupExtension
+{
+    public override object ProvideValue(IServiceProvider serviceProvider)
+    {
+        var binding = new MultiBinding { Mode = BindingMode.OneWay, Converter = ItemConverter.Instance };
+        binding.Bindings.Add(new Binding());
+        binding.Bindings.Add(new Binding(nameof(Lang.CodeNow)) { Source = Lang.Current });
+        return binding.ProvideValue(serviceProvider);
+    }
+
+    private sealed class ItemConverter : IMultiValueConverter
+    {
+        public static readonly ItemConverter Instance = new();
+
+        public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
+            => Lang.T(values[0] as string);
+
+        public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
+            => targetTypes.Select(_ => Binding.DoNothing).ToArray();
+    }
+}
+
 /// <summary>
 /// Преобразователь перевода. Работает двумя способами:
 /// • параметр задан — переводится ОН (так работает <see cref="LocExtension"/>: привязка
@@ -52,7 +75,14 @@ public sealed class LocConverter : IValueConverter
     public static readonly LocConverter Instance = new();
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => parameter is string key ? Lang.T(key) : Lang.T(value as string);
+    {
+        if (parameter is "Ctrl+Enter") return Lang.T(value as string) + " (Ctrl+Enter)";
+        var text = parameter is string key ? key : value as string;
+        foreach (var suffix in new[] { " (Ctrl+Enter)", " (Alt+←)" })
+            if (text?.EndsWith(suffix, StringComparison.Ordinal) == true)
+                return Lang.T(text[..^suffix.Length]) + suffix;
+        return Lang.T(text);
+    }
 
     /// <summary>
     /// ОБРАТНО НИЧЕГО НЕ ПЕРЕВОДИМ. Переводом оформляют надписи «только для просмотра», и
@@ -75,7 +105,10 @@ public sealed class LocFieldConverter : IValueConverter
     public static readonly LocFieldConverter Instance = new();
 
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-        => Lang.Field(TraitTooltipConverter.ShortOf(value as string));
+    {
+        var field = value as AL.ViewModels.FieldEntry;
+        return Lang.Field(AL.Data.ObjectStorage.FieldCaption(TraitTooltipConverter.ShortOf(field?.Name ?? value as string)));
+    }
 
     /// <summary>Обратно ничего не переводим: правимых полей с этим преобразователем нет.</summary>
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)

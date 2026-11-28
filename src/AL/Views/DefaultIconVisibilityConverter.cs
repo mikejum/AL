@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Data;
@@ -6,33 +5,17 @@ using System.Windows.Data;
 namespace AL.Views;
 
 /// <summary>
-/// Видимость значка «значения по умолчанию» (элементарный, простой, неплановый,
-/// операция пользователя). Значок показывается ТОЛЬКО когда одновременно:
-/// значение поля совпадает с «умолчанием» И включена соответствующая настройка
-/// «Параметры системы». Иначе значок скрыт — по умолчанию такие значки не выводятся.
-///
-/// values[0] — значение поля строки; values[1] — булев признак настройки
-/// («показывать значок по умолчанию»). Параметр (<paramref name="parameter"/>) задаёт,
+/// Видимость значка «значения по умолчанию» (элементарный, простой, неплановый, операция пользователя): значок
+/// показывается, когда значение поля совпадает с «умолчанием». Прежде его ещё включала настройка «Параметров системы» –
+/// раздел был скрыт, значки показывались всегда; снят 20.10.2026. Параметр (<paramref name="parameter"/>) задаёт,
 /// какое именно значение поля считается «умолчанием»:
 /// «false» — явное False; «true» — явное True; «notrue» — всё, кроме True
 /// (False или пусто); число — целое поле равно этому числу (например «0»).
 /// </summary>
-public sealed class DefaultIconVisibilityConverter : IMultiValueConverter
+public sealed class DefaultIconVisibilityConverter : IValueConverter
 {
-    public object Convert(object[] values, Type targetType, object? parameter, CultureInfo culture)
+    public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
-        if (values is null || values.Length < 2)
-        {
-            return Visibility.Collapsed;
-        }
-
-        // Настройка выключена — значок по умолчанию не показываем.
-        if (values[1] is not true)
-        {
-            return Visibility.Collapsed;
-        }
-
-        var value = values[0];
         var token = parameter as string ?? string.Empty;
 
         var match = token switch
@@ -67,6 +50,6 @@ public sealed class DefaultIconVisibilityConverter : IMultiValueConverter
         }
     }
 
-    public object[] ConvertBack(object value, Type[] targetTypes, object? parameter, CultureInfo culture)
+    public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }

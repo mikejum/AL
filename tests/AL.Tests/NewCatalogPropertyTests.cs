@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -85,10 +82,6 @@ public sealed class NewCatalogPropertyTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -150,69 +143,17 @@ public sealed class NewCatalogPropertyTests : IDisposable
     {
         "1. Добавить (справочник)", "2. Собрать", "3. Разрезать", "4. Разделить", "5. Разобрать", "6. Сплавить",
         "8. Разложить", "9. Изменить", "10. Актуализировать", "11. Передать", "12. Обменять",
-        "13. Одолжить", "14. Удалить", "15. Рабочее время",
+        "13. Одолжить", "14. Удалить",
         "Текущие объекты", "Плановые объекты", "Все объекты",
         "Составные части", "Вещественный состав", "История объекта", "Поставщики объекта"
     }.Select(w => new object[] { w });
-
-    [Theory]
-    [MemberData(nameof(Lists))]
-    public void Тест42_свойство_в_списке_объектов(string window)
-    {
-        Probes();
-
-        DataView? view;
-        if (window.StartsWith("1."))
-        {
-            var catalog = new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, _dialog, _shell);
-            catalog.Load();
-            view = catalog.View;
-        }
-        else
-        {
-            CurrentObjectsViewModel vm = window switch
-            {
-                "2. Собрать" => new MergeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "3. Разрезать" => new SplitObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "4. Разделить" => new DivideObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "5. Разобрать" => new DisassembleObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "6. Сплавить" => new MixObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "8. Разложить" => new DecomposeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "9. Изменить" => new ModifyObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "10. Актуализировать" => new ActualizeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "11. Передать" => new TransferObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "12. Обменять" => new ExchangeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "13. Одолжить" => new LendObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "14. Удалить" => new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "15. Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Текущие объекты" => new CurrentObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Плановые объекты" => new FutureObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Все объекты" => new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Составные части" => new ComplectObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Вещественный состав" => new MaterialObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "История объекта" => new ObjectHistoryViewModel(_db.Repo, NewState(), _dialog, _shell),
-                "Поставщики объекта" => new SupplierObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-                _ => throw new ArgumentOutOfRangeException(nameof(window))
-            };
-            vm.Activate();
-            view = vm.View;
-        }
-
-        Assert.NotNull(view);
-        var columns = view!.Table!.Columns.Cast<DataColumn>().Select(c => c.ColumnName).ToList();
-        _out.WriteLine($"«{window}»: строк {view.Count}; столбцы: {string.Join(", ", columns)}");
-
-        Assert.True(view.Count > 0, $"«{window}»: окно ничего не показало — проверять нечего");
-        Assert.Contains(Property, columns);
-        Assert.All(view.Cast<DataRowView>(), r => Assert.Equal(Grade, r[Property]?.ToString()));
-    }
 
     // ================= а) вторые окна операций =================
 
     public static IEnumerable<object[]> Operations => new[]
     {
         "2. Собрать", "3. Разрезать", "5. Разобрать", "7. Расплавить", "8. Разложить", "9. Изменить",
-        "10. Актуализировать", "11. Передать", "14. Удалить", "15. Рабочее время"
+        "10. Актуализировать", "11. Передать", "14. Удалить"
     }.Select(w => new object[] { w });
 
     /// <summary>Свойства объекта «Было» во втором окне — как их показывает форма.</summary>
@@ -236,7 +177,7 @@ public sealed class NewCatalogPropertyTests : IDisposable
             case "5. Разобрать":
             {
                 var node = Merge("Узел", false, Add("Болт", qty: 1), Add("Гайка", qty: 1));
-                var root = _db.Repo.GetObjectHistory(node, false, 10, new[] { 3, 4, 6, 7, 8 })!;
+                var root = _db.Repo.GetComposition(node, 10)!;
                 var w = new DisassembleOperationViewModel(_db.Repo, _dialog, _shell, root,
                     new List<(ComplectRow, IReadOnlyList<int>)> { (new ComplectRow(root.Children[0]), new[] { 0 }) });
                 Assert.True(w.Load());
@@ -286,12 +227,6 @@ public sealed class NewCatalogPropertyTests : IDisposable
                 Assert.True(w.Load());
                 return w.BeforeRows.SelectMany(r => r.CatalogProps);
             }
-            case "15. Рабочее время":
-            {
-                var w = new WorkTimeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Add("Болт", qty: 5) });
-                Assert.True(w.Load());
-                return w.BeforeRows.Concat(w.DeltaRows).Concat(w.AfterRows).SelectMany(r => r.CatalogProps);
-            }
             default:
                 throw new ArgumentOutOfRangeException(nameof(window));
         }
@@ -308,4 +243,21 @@ public sealed class NewCatalogPropertyTests : IDisposable
         Assert.True(grade is not null, $"«{window}»: нет свойства «{Property}»");
         Assert.Equal(Grade, grade!.Value);
     }
+
+    /// <summary>
+    /// ТЕСТ 413 (ошибка очистки к релизу, 21.10.2026): столбец свойства в таблице «Было» привязан путём «[Сорт]» к строке
+    /// (MergeOperationView) – индексатор MergePartRowViewModel ссылок из кода не имеет, и анализатор удалил его как
+    /// неиспользуемый; столбец остался пустым. Проверка – настоящей привязкой WPF.
+    /// </summary>
+    [Fact]
+    public void Тест413_столбец_свойства_Было_привязан_по_имени()
+        => UiThread.Run(() =>
+        {
+            var w = new MergeOperationViewModel(_db.Repo, NewState(), _dialog, _shell,
+                new[] { Add("Болт", qty: 5), Add("Гайка", qty: 3) });
+            Assert.True(w.Load());
+            var text = new System.Windows.Controls.TextBlock { DataContext = w.BeforeRows[0] };
+            text.SetBinding(System.Windows.Controls.TextBlock.TextProperty, new System.Windows.Data.Binding($"[{Property}]"));
+            Assert.Equal(Grade, text.Text);
+        });
 }

@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Data.OleDb;
@@ -78,10 +76,6 @@ public sealed class StaleCounterpartyTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -92,7 +86,7 @@ public sealed class StaleCounterpartyTests : IDisposable
     /// <summary>Удалить субъекта прямо в базе – как это делает очистка или справочник.</summary>
     private void DeleteSubject(int id)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand("DELETE FROM [Справочник субъектов] WHERE [ID] = ?", conn);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = id;

@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
-using AL.Services;
+﻿using System.Data.OleDb;
 
 namespace AL.Data;
 
@@ -30,27 +27,38 @@ public sealed partial class AccessReferenceRepository
     /// пришла, и объект фактический. То же правило, что во всех операциях Системы.
     /// </summary>
     public int ReceiveObjects(int subjectId, int counterpartyId,
-        IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput side)
+        IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput side, int? replacesOperationId = null)
     {
         var refByName = CheckAndResolve(subjectId, counterpartyId, items, "Не задано, что получено.");
 
         var step = "старт";
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+            {
+                step = "отмена исправляемой операции";
+                UndoLatestOperationTx(conn, tx, original, OperationAction.Receive, subjectId);
+            }
+
+            FillRefsTx(conn, tx, refByName);
+
             step = "блок";
             var blockId = InsertTx(conn, tx, "Операционные блоки",
                 ("Дата регистрации", OleDbType.DBTimeStamp, Sec(side.RegistrationDate)),
-                // ДЕЙСТВИЕ БЛОКА — «Передать/Получить» (11): человек выбрал этот пункт меню.
-                // Своего номера у получения нет и не нужно: сторону называет состав фаз.
-                ("Действие", OleDbType.Integer, AL.Services.OperationVerbs.Transfer));
+                // ДЕЙСТВИЕ БЛОКА — «Получить» (решение пользователя, 12.10.2026: Передать и Получить – разные действия; прежде 11).
+                ("Действие", OleDbType.Integer, OperationAction.Receive));
 
-            var opId = ReceiveCore(conn, tx, blockId, subjectId, counterpartyId, items, side, refByName);
+            var opId = ReceiveCore(conn, tx, blockId, subjectId, counterpartyId, items, side, refByName,
+                keepActualMoment: replacesOperationId.HasValue);
+            LinkDealReplacementTx(conn, tx, replacesOperationId, blockId);
+
             // Новые объекты операции ищут двойников для резерва (решение пользователя, 17.09.2026).
             AutoReserveOfBlock(conn, tx, blockId);
 
-            tx.Commit();
+            ApplyStagedReceivedWorkTx(conn, tx);   // Рв на полученное – в транзакции сделки (08.10.2026)
+            CommitTx(conn, tx);
             return opId;
         }
         catch (Exception ex)
@@ -64,8 +72,18 @@ public sealed partial class AccessReferenceRepository
                 // игнорируем: откат уже невозможен
             }
 
-            throw new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+            throw StepError(step, ex);
         }
+    }
+
+    private static void MoveReceivedDocumentTx(OleDbConnection conn, OleDbTransaction tx, int oldBlock, int newBlock)
+    {
+        using var cmd = new OleDbCommand(
+            $"UPDATE {Q(DealArchive.Table)} SET {Q(DealArchive.Block)} = ? " +
+            $"WHERE {Q(DealArchive.Block)} = ? AND {Q(DealArchive.Received)} = True", conn, tx);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = newBlock;
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = oldBlock;
+        cmd.ExecuteNonQuery();
     }
 
     /// <summary>
@@ -80,7 +98,7 @@ public sealed partial class AccessReferenceRepository
     /// </summary>
     public int BorrowObjects(int subjectId, int counterpartyId,
         IReadOnlyList<PlannedExchangeItem> items, ExchangeSideInput receiveSide,
-        IReadOnlyList<PlannedExchangeItem> toReturn, ExchangeSideInput returnSide)
+        IReadOnlyList<PlannedExchangeItem> toReturn, ExchangeSideInput returnSide, int? replacesOperationId = null)
     {
         var refByName = CheckAndResolve(subjectId, counterpartyId, items, "Не задано, что взято в долг.");
 
@@ -99,20 +117,29 @@ public sealed partial class AccessReferenceRepository
 
         var step = "старт";
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+            {
+                step = "отмена исправляемой операции";
+                UndoLatestOperationTx(conn, tx, original, OperationAction.Borrow, subjectId);
+            }
+
+            ForbidOwnSwapTx(conn, tx, subjectId, counterpartyId, swap: true);   // в долг – не у своего (12.10.2026)
+            FillRefsTx(conn, tx, refByName);
+
             // ОДИН БЛОК НА ОБЕ ЗАПИСИ: в «Текущих операциях» они идут вместе, одной группой.
             step = "блок";
             var blockId = InsertTx(conn, tx, "Операционные блоки",
                 ("Дата регистрации", OleDbType.DBTimeStamp, Sec(receiveSide.RegistrationDate)),
-                // ДЕЙСТВИЕ БЛОКА — «Одолжить» (13): взять и дать в долг суть одно действие,
-                // разные лишь стороны (см. OperationVerbs).
-                ("Действие", OleDbType.Integer, 13));
+                // ДЕЙСТВИЕ БЛОКА — «Взять в долг» (решение пользователя, 12.10.2026: Дать в долг и Взять в долг – разные
+                // действия; прежде 13 «Одолжить»).
+                ("Действие", OleDbType.Integer, OperationAction.Borrow));
 
             step = "получение";
             var opId = ReceiveCore(conn, tx, blockId, subjectId, counterpartyId, items,
-                receiveSide, refByName);
+                receiveSide, refByName, keepActualMoment: replacesOperationId.HasValue);
 
             // ОБЯЗАТЕЛЬСТВО ВЕРНУТЬ — ВТОРАЯ ОПЕРАЦИЯ ТОГО ЖЕ БЛОКА, служебная (Создание = 1):
             // человек её не заказывал, она следует из самого одалживания. Роли переставлены:
@@ -123,7 +150,9 @@ public sealed partial class AccessReferenceRepository
                 new List<PlannedExchangeItem>(), returnSide, returnSide,
                 operationNumber: 21, creation: 1, existingBlockId: blockId);
 
-            tx.Commit();
+            LinkDealReplacementTx(conn, tx, replacesOperationId, blockId);
+            ApplyStagedReceivedWorkTx(conn, tx);   // Рв на полученное – в транзакции сделки (08.10.2026)
+            CommitTx(conn, tx);
             return opId;
         }
         catch (Exception ex)
@@ -137,7 +166,7 @@ public sealed partial class AccessReferenceRepository
                 // игнорируем: откат уже невозможен
             }
 
-            throw new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+            throw StepError(step, ex);
         }
     }
 
@@ -168,7 +197,7 @@ public sealed partial class AccessReferenceRepository
 
             if (it.Magnitude <= 0m)
             {
-                throw new InvalidOperationException("Величина объекта должна быть больше нуля.");
+                throw new InvalidOperationException(NumericField.GreaterThanZeroMessage);
             }
         }
 
@@ -181,13 +210,19 @@ public sealed partial class AccessReferenceRepository
                 continue;
             }
 
-            using var refConn = OpenConnection();
-            refByName[name] = FindCatalogRefByName(refConn, null, name)
-                ?? InsertReturningId("Справочник объектов",
-                    new Dictionary<string, object?> { ["Название"] = name });
+            refByName[name] = 0;   // ключ – в транзакции действия (FillRefsTx; решение пользователя, 08.10.2026)
         }
 
         return refByName;
+    }
+
+    /// <summary>Ключи названий – в транзакции действия: нет названия – заводится там же (все записи действия – одной транзакцией).</summary>
+    private void FillRefsTx(OleDbConnection conn, OleDbTransaction tx, Dictionary<string, int> refByName)
+    {
+        foreach (var name in refByName.Keys.ToList())
+        {
+            refByName[name] = CatalogRefTx(conn, tx, name);
+        }
     }
 
     /// <summary>
@@ -197,11 +232,12 @@ public sealed partial class AccessReferenceRepository
     /// </summary>
     private int ReceiveCore(OleDbConnection conn, OleDbTransaction tx, int blockId,
         int subjectId, int counterpartyId, IReadOnlyList<PlannedExchangeItem> items,
-        ExchangeSideInput side, Dictionary<string, int> refByName)
+        ExchangeSideInput side, Dictionary<string, int> refByName, bool keepActualMoment = false)
     {
         var reg = Sec(side.RegistrationDate);
         var moment = Sec(side.OperationTime);
         var planned = moment > reg;
+        var arrival = planned || keepActualMoment ? moment : reg;
 
         var step = "операция";
         try
@@ -226,7 +262,7 @@ public sealed partial class AccessReferenceRepository
                     continue;
                 }
 
-                InsertTx(conn, tx, "Значения операции",
+                InsertRowTx(conn, tx, "Значения операции",
                     ("Операция", OleDbType.Integer, opId),
                     ("Поле", OleDbType.Integer, ov.FieldId),
                     ("Значение", OleDbType.LongVarWChar, val));
@@ -252,18 +288,20 @@ public sealed partial class AccessReferenceRepository
                     continue;
                 }
 
-                InsertTx(conn, tx, "Значения фазы",
+                InsertRowTx(conn, tx, "Значения фазы",
                     ("Фаза", OleDbType.Integer, incomeId),
                     ("Поле", OleDbType.Integer, pv.FieldId),
                     ("Значение", OleDbType.LongVarWChar, val));
             }
 
             step = "объекты";
-            var created = new List<(int Id, int ObjRef, int Qty, double Mass, decimal Sum)>();
+            var created = new List<(int Id, int ObjRef, Amounts A)>();
             foreach (var it in items)
             {
                 var objRef = refByName[it.Name.Trim()];
-                var (q, m, s) = NumForType(it.TypeField, it.Magnitude);
+                // Величина — по всем измерителям: ровно один показатель, в измерителе строки
+                // (этап 3 «новых измерителей», 27.09.2026).
+                var amounts = it.Amounts;
 
                 // ПРИЗНАКИ — ПО ОБРАЗЦУ: объект задан названием, и каким он устроен, известно
                 // только по одноимённому. Нет образца — простой элементарный: выдумывать
@@ -284,14 +322,11 @@ public sealed partial class AccessReferenceRepository
 
                 complex |= composite;
 
-                var id = InsertTx(conn, tx, "Объекты",
+                var id = InsertTx(conn, tx, "Объекты", ObjectFields(amounts,
                     ("Субъект", OleDbType.Integer, subjectId),
                     ("Объект", OleDbType.Integer, objRef),
                     // У ПЛАНОВОГО «Дата создания» — это СРОК, у фактического — миг поступления.
-                    ("Дата создания", OleDbType.DBTimeStamp, planned ? moment : reg),
-                    ("Количество", OleDbType.Integer, q),
-                    ("Масса", OleDbType.Double, m is null ? null : RoundMass(m)),
-                    ("Сумма", OleDbType.Currency, s),
+                    ("Дата создания", OleDbType.DBTimeStamp, arrival),
                     // ТРУД С ВЕЩЬЮ НЕ ПЕРЕХОДИТ (правило «в»): он остался у того, кто его вложил.
                     (WorkTimeRule.Column, OleDbType.Double, 0d),
                     ("Составной", OleDbType.Boolean, composite),
@@ -299,21 +334,23 @@ public sealed partial class AccessReferenceRepository
                     (ObjectTraits.Format, OleDbType.Integer, it.Traits.Format),
                     ("Плановый", OleDbType.Boolean, planned),
                     // ОТ КОГО ПРИШЛО — так же, как в обмене со своим (см. WriteSide).
-                    ("Контрагент", OleDbType.Integer, counterpartyId));
+                    ("Контрагент", OleDbType.Integer, counterpartyId)));
 
-                InsertTx(conn, tx, "Группы",
+                InsertRowTx(conn, tx, "Группы",
                     ("Фаза", OleDbType.Integer, incomeId), ("Объект", OleDbType.Integer, id));
 
-                created.Add((id, objRef, q ?? 0, m ?? 0d, s ?? 0m));
+                created.Add((id, objRef, amounts));
             }
 
             // АВТО-СОЕДИНЕНИЕ с одноимёнными: пришедшая вещь — обычная вещь, и держать её
             // особняком не за что. Правило и код те же, что у всех прочих операций.
+            // Величины — по всем измерителям (этап 4): прежняя тройка теряла объём, длину и площадь, и
+            // полученный объёмный объект с тёзкой не соединялся («другое числовое поле»).
             step = "авто-соединение";
             foreach (var c in created)
             {
                 MergeIdentical(conn, tx, subjectId, blockId, reg, c.Id, c.ObjRef,
-                    planned ? moment : reg, c.Qty, c.Mass, c.Sum, isFuture: planned);
+                    arrival, c.A.NullsToZero(), isFuture: planned);
             }
 
             return opId;
@@ -322,7 +359,7 @@ public sealed partial class AccessReferenceRepository
         {
             // Откат и сообщение — дело ОБЁРТКИ: транзакция здесь чужая, и распоряжаться ею
             // изнутри нельзя. Своё ядро добавляет только шаг, на котором споткнулось.
-            throw new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+            throw StepError(step, ex);
         }
     }
 
@@ -339,16 +376,26 @@ public sealed partial class AccessReferenceRepository
     public int ExchangeWithoutSync(int subjectId, int counterpartyId,
         IReadOnlyList<MergePartInput> given, ExchangeSideInput giveSide,
         IReadOnlyList<PlannedExchangeItem> received, ExchangeSideInput receiveSide,
-        string? mainCurrency = null)
+        string? mainCurrency = null, double givenWork = 0d, int? receivedFromCounterpartyId = null,
+        int? replacesOperationId = null)
     {
-        var refByName = CheckAndResolve(subjectId, counterpartyId, received,
+        var receiveCounterpartyId = receivedFromCounterpartyId ?? counterpartyId;
+        var refByName = CheckAndResolve(subjectId, receiveCounterpartyId, received,
             "Не задано, что получено взамен.");
 
         var step = "старт";
         using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
+        using var tx = BeginTx(conn);
         try
         {
+            if (replacesOperationId is int original)
+            {
+                step = "отмена исправляемой операции";
+                UndoLatestOperationTx(conn, tx, original, 12, subjectId);
+            }
+
+            FillRefsTx(conn, tx, refByName);
+
             step = "блок";
             var blockId = InsertTx(conn, tx, "Операционные блоки",
                 ("Дата регистрации", OleDbType.DBTimeStamp, Sec(giveSide.RegistrationDate)),
@@ -362,7 +409,8 @@ public sealed partial class AccessReferenceRepository
             foreach (var p in given)
             {
                 var o = ReadPendingObject(conn, tx, p.SourceId);
-                paid.Add((o.ObjRef, p.WholeObject ? o.Sum ?? 0m : p.TakenSum ?? 0m));
+                // Номинал — из величин по всем измерителям (этап 3, 27.09.2026); пусто — ноль.
+                paid.Add((o.ObjRef, p.WholeObject ? o.A.Value(Measures.Sum) : p.Taken.Value(Measures.Sum)));
             }
 
             // ПЕРЕДАЧА. «Сейчас» — обычным ядром, в этот же блок: половину контрагента оно не
@@ -385,33 +433,35 @@ public sealed partial class AccessReferenceRepository
                 ExchangePlannedCore(conn, tx, subjectId, counterpartyId, given,
                     new List<MergePartInput>(), giveSide, giveSide, 12, mainCurrency,
                     existingBlockId: blockId);
+                AddWorkToPlannedGivenTx(conn, tx, blockId, subjectId, givenWork, Sec(giveSide.RegistrationDate));
             }
             else
             {
                 opId = ExchangeObjectsCore(conn, tx, subjectId, counterpartyId, given,
                     new List<MergePartInput>(), giveSide, giveSide, 12, mainCurrency,
-                    existingBlockId: blockId);
+                    existingBlockId: blockId, givenWork: givenWork);
             }
 
             step = "получение";
-            ReceiveCore(conn, tx, blockId, subjectId, counterpartyId, received, receiveSide, refByName);
+            ReceiveCore(conn, tx, blockId, subjectId, receiveCounterpartyId, received, receiveSide, refByName,
+                keepActualMoment: replacesOperationId.HasValue);
 
             // ЦЕНА ПОКУПКИ — как у обмена со своим: отдали деньги, получили вещи (см.
             // WritePurchasePriceTx). Момент — регистрация обмена.
             step = "цена покупки";
+            // Величины — по всем измерителям (этап 6 «новых измерителей», 02.10.2026): прежняя тройка
+            // теряла объём, длину и площадь, и купленный объёмный объект оставался без цены.
             var bought = received
-                .Select(it =>
-                {
-                    var (q, m, s) = NumForType(it.TypeField, it.Magnitude);
-                    return (refByName[it.Name.Trim()], q ?? 0, m ?? 0d, s ?? 0m);
-                })
+                .Select(it => (refByName[it.Name.Trim()], it.Amounts.ZerosToNull()))
                 .ToList();
             WritePurchasePriceTx(conn, tx, paid, bought, Sec(giveSide.RegistrationDate), mainCurrency, blockId);
 
             // Новые объекты операции ищут двойников для резерва (решение пользователя, 17.09.2026).
             AutoReserveOfBlock(conn, tx, blockId);
 
-            tx.Commit();
+            LinkDealReplacementTx(conn, tx, replacesOperationId, blockId);
+            ApplyStagedReceivedWorkTx(conn, tx);   // Рв на полученное – в транзакции сделки (08.10.2026)
+            CommitTx(conn, tx);
             return opId;
         }
         catch (Exception ex)
@@ -425,7 +475,7 @@ public sealed partial class AccessReferenceRepository
                 // игнорируем: откат уже невозможен
             }
 
-            throw new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+            throw StepError(step, ex);
         }
     }
 
@@ -450,7 +500,7 @@ public sealed partial class AccessReferenceRepository
             using var conn = OpenConnection();
             using var cmd = new OleDbCommand(
                 $"SELECT [ID] FROM {Q(SubjectSide.Table)} WHERE [Имя] = ? " +
-                $"AND ({Q(SubjectSide.Column)} = True OR {Q(SubjectSide.Column)} IS NULL)", conn);
+                $"AND {SubjectSide.Where(SubjectSide.OwnTab)}", conn);
             cmd.Parameters.Add("?", OleDbType.VarWChar).Value = n;
             var v = cmd.ExecuteScalar();
             return v is null or DBNull ? 0 : Convert.ToInt32(v);
@@ -461,14 +511,17 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    /// <summary>Прочитать объект перед записью (он должен быть в наличии): чем заплатили при обмене.</summary>
-    private (int ObjRef, int? Qty, double? Mass, decimal? Sum, bool Composite, bool Complex, bool Planned)
+    /// <summary>
+    /// Прочитать объект перед записью (он должен быть в наличии): чем заплатили при обмене.
+    /// Величины — по всем измерителям (этап 3 «новых измерителей», 27.09.2026).
+    /// </summary>
+    private (int ObjRef, Amounts A, bool Composite, bool Complex, bool Planned)
         ReadPendingObject(OleDbConnection conn, OleDbTransaction tx, int id)
     {
         // Составность и вещественность — по эталону названия, ТЕМ ЖЕ ЗАПРОСОМ (подзапрос к
         // «Справочнику объектов», см. ObjectTraits.CompositeOfObjectSql).
         using var cmd = new OleDbCommand(
-            "SELECT [Объект], [Количество], [Масса], [Сумма], " +
+            $"SELECT [Объект], {Measures.ColumnsSql()}, " +
             $"{ObjectTraits.CompositeOfObjectSql()}, {ObjectTraits.ComplexOfObjectSql()}, " +
             "[Плановый], [Дата выбытия] FROM [Объекты] WHERE [ID] = ?", conn, tx);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = id;
@@ -485,9 +538,7 @@ public sealed partial class AccessReferenceRepository
 
         return (
             r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]),
-            r["Количество"] is null or DBNull ? null : Convert.ToInt32(r["Количество"]),
-            r["Масса"] is null or DBNull ? null : Convert.ToDouble(r["Масса"]),
-            r["Сумма"] is null or DBNull ? null : Convert.ToDecimal(r["Сумма"]),
+            Amounts.Read(r),
             r["Составной"] is not (null or DBNull) && Convert.ToBoolean(r["Составной"]),
             r["Сложный"] is not (null or DBNull) && Convert.ToBoolean(r["Сложный"]),
             r["Плановый"] is not (null or DBNull) && Convert.ToBoolean(r["Плановый"]));

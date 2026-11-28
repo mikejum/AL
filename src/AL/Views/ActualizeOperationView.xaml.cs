@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -48,17 +47,6 @@ public partial class ActualizeOperationView : UserControl
         => Dispatcher.BeginInvoke(
             new System.Action(() => EditFlow.FocusFirstValue(this)),
             System.Windows.Threading.DispatcherPriority.Background);
-    /// <summary>
-    /// В таблице объекта правятся только числа отделяемой части: название, поля
-    /// справочника и значки — просмотр.
-    /// </summary>
-    private void OnObjectBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
-    {
-        if (e.Row?.Item is FieldEntry { IsReadOnly: true })
-        {
-            e.Cancel = true;
-        }
-    }
 
 
     private void OnOk(object sender, RoutedEventArgs e)
@@ -78,6 +66,7 @@ public partial class ActualizeOperationView : UserControl
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();

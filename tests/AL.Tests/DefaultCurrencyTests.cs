@@ -1,4 +1,3 @@
-using System;
 using AL.Services;
 using Xunit;
 
@@ -24,6 +23,11 @@ public sealed class DefaultCurrencyTests : IDisposable
         Assert.Equal("Рубли", new UserSettings().MainCurrency);
         Assert.Equal("Рубли", UserSettings.DefaultMainCurrency);
     }
+
+    /// <summary>ТЕСТ 302: с 15.11.2026 «Включить резервирование» по умолчанию снят.</summary>
+    [Fact]
+    public void Тест302_резервирование_по_умолчанию_выключено()
+        => Assert.False(new UserSettings().ReserveEnabled);
 
     [Fact]
     public void Рубли_пишутся_в_словарь_валют_очищенной_базы()

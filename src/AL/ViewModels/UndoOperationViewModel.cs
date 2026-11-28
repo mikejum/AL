@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using AL.Data;
+﻿using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -41,7 +38,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
 
     public IShellHost Shell => _shell;
 
-    public string HeaderText => "2. " + "Отменить операцию";
+    public string HeaderText => "2. Отменить";
 
     /// <summary>Детализация отменяемой операции (стороны поменяны местами) — только чтение.</summary>
     [ObservableProperty]
@@ -106,7 +103,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось прочитать свойства операции.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось прочитать свойства операции. {ex.Message}");
             return false;
         }
 
@@ -174,7 +171,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
             new FieldEntry { Name = "Момент регистрации", Value = now.ToString(DateFmt), IsReadOnly = true }));
         // Время операции отмены РЕДАКТИРУЕМО (можно задать/сместить в прошлое); в будущее нельзя —
         // это сделало бы отмену плановой (проверяется в TryCommit).
-        CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = now.ToString(DateFmt), IsDate = true });
+        CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = now.ToString(DateFmt), IsDate = true, AllowsFutureMoment = () => false });
         CorrectionFields.Add(new FieldEntry
         {
             Name = FComment,
@@ -201,6 +198,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
     /// <summary>Записать отмену. false — не удалось (сообщение уже показано).</summary>
     public bool TryCommit()
     {
+        if (!TextLengthRule.Validate(_dialog, CorrectionFields)) return false;
         var undoComment = CorrectionFields
             .FirstOrDefault(f => f.FieldGroup is null && string.Equals(f.Name, FComment, StringComparison.Ordinal))
             ?.Value ?? string.Empty;
@@ -217,14 +215,14 @@ public sealed partial class UndoOperationViewModel : ObservableObject
         // После сообщения — курсор в «Момент операции» (общее правило, см. FieldFocus).
         if (timeField is not null && operationTime is null)
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 // Текст — общий для всех операций (решение пользователя, 14.09.2026).
                 "Ошибочный формат «Момента операции»: ожидается ДД-ММ-ГГГГ ЧЧ:ММ.", timeField);
         }
 
         if (operationTime is DateTime opTime && opTime > AppClock.Now)
         {
-            return FieldFocus.Fail(_dialog,
+            return OperationInputFeedback.Fail(_dialog,
                 "Отмену нельзя сделать плановой: укажите текущий или прошедший момент.", timeField);
         }
 
@@ -237,7 +235,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            _dialog.ShowError($"Не удалось отменить операцию.\n{ex.Message}");
+            _dialog.ShowError($"Не удалось отменить операцию. {ex.Message}");
             return false;
         }
     }

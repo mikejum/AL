@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using Xunit;
 using Xunit.Abstractions;
@@ -86,7 +83,7 @@ public sealed class ModifyAmountTests : IDisposable
     }
 
     [Fact]
-    public void Уменьшение_массы_сохраняет_рабочее_время()
+    public void Уменьшение_массы_излишек_уносит_долю_Труд()
     {
         Add("Песок", mass: 5d, work: 3d);
 
@@ -94,7 +91,8 @@ public sealed class ModifyAmountTests : IDisposable
 
         var info = Info("Песок");
         Assert.Equal(3.5d, info.Mass ?? 0d, 4);
-        Assert.Equal(3d, info.WorkTime ?? 0d, 4);
+        // Излишек 1,5 из 5 унёс свою долю Труд (решение пользователя, 10.10.2026): 3 × 3,5 / 5.
+        Assert.Equal(2.1d, info.WorkTime ?? 0d, 4);
     }
 
     [Fact]
@@ -120,7 +118,8 @@ public sealed class ModifyAmountTests : IDisposable
 
         Assert.Null(Find("Болт"));
         Assert.Equal(5, Info("Винт").Quantity);
-        Assert.Equal(new[] { 3m, 2m }, LotValues("Винт"));
+        // Переименование – превращение, без служебного «Добавить» (решение пользователя, 22.10.2026; прежде партии 3 и 2).
+        Assert.Equal(new[] { 5m }, LotValues("Винт"));
     }
 
     [Fact]

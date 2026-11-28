@@ -1,4 +1,3 @@
-using System;
 using System.Globalization;
 using AL.Services;
 
@@ -16,9 +15,8 @@ namespace AL.ViewModels;
 /// нормальный случай: поля задаются с точностью до минуты, и создать объект и тут же
 /// пустить его в дело — обычная работа.
 ///
-/// Правило касается только <b>времени операции</b>. Время регистрации — когда о событии
-/// узнали или его записали — с датами объектов не связано и проверяется отдельно
-/// (обычно «не позже текущего времени»).
+/// Время регистрации проверяется отдельно по регистрации приходной фазы,
+/// а не по дате выполнения поступления объекта.
 ///
 /// ПЛАНОВЫЙ ИСТОЧНИК ПОДЧИНЯЕТСЯ ТОМУ ЖЕ ПРАВИЛУ. У планового объекта «Дата создания» —
 /// планируемое поступление, и операция над ним не может быть раньше: до своего срока объекта
@@ -40,6 +38,25 @@ namespace AL.ViewModels;
 /// </summary>
 internal static class OperationTimeRule
 {
+    public const string RegistrationRefusal = "Момент регистрации выбытия объекта не может быть раньше момента регистрации его поступления (принятия к учету). Восстановите момент регистрации в Параметрах учета.";
+    public const string PlannedDeletionBeforeRegistrationRefusal = "Момент удаления планового объекта не может быть раньше момента регистрации его поступления (принятия к учету).";
+
+    public static bool ValidateRegistration(AL.Data.IReferenceRepository repo, IReadOnlyList<int> ids,
+        DateTime registration, IDialogService dialog, FieldEntry? field)
+        => ValidateLowerBound(registration, repo.GetLatestArrivalRegistration(ids),
+            RegistrationRefusal, dialog, field);
+
+    public static bool ValidatePlannedDeletion(AL.Data.IReferenceRepository repo, IReadOnlyList<int> ids,
+        DateTime operation, IDialogService dialog, FieldEntry? field)
+        => ValidateLowerBound(operation, repo.GetLatestArrivalRegistration(ids, plannedOnly: true),
+            PlannedDeletionBeforeRegistrationRefusal, dialog, field);
+
+    // В полях дата задаётся до минуты. В пределах одной минуты операция разрешена.
+    private static bool ValidateLowerBound(DateTime value, DateTime? lower, string message,
+        IDialogService dialog, FieldEntry? field)
+        => lower is not DateTime bound || Truncate(value) >= Truncate(bound)
+            || OperationInputFeedback.Fail(dialog, message, field);
+
     /// <summary>
     /// Время операции по умолчанию: текущий момент, если он не раньше поступления всех
     /// участвующих объектов. Иначе — само поступление: так подставленное значение не
@@ -96,12 +113,11 @@ internal static class OperationTimeRule
         }
 
         var when = arrival.ToString(format, CultureInfo.CurrentCulture);
-        dialog.ShowMessage(anySourcePlanned
+        return OperationInputFeedback.Fail(dialog, anySourcePlanned
             ? $"Момент операции не может быть раньше планируемого поступления объекта ({when}): "
                 + "до этого момента объекта нет даже в планах."
             : $"Момент операции не может быть раньше поступления объекта ({when}): "
-                + "объект до своего поступления отсутствует.");
-        return false;
+                + "объект до своего поступления отсутствует.", operationTimeField);
     }
 
     /// <summary>
@@ -126,10 +142,29 @@ internal static class OperationTimeRule
             operationTimeField.Invalid = true;
         }
 
-        return FieldFocus.Fail(dialog,
+        return OperationInputFeedback.Fail(dialog,
             "Плановая операция над фактическими объектами не допускается: укажите момент операции "
                 + "не позже момента регистрации.",
             operationTimeField);
+    }
+
+    /// <summary>Отклонить будущий момент сразу при завершённом вводе даты или выборе в календаре.</summary>
+    public static void RejectPlannedOnChange(FieldEntry field, Func<DateTime> registrationTime,
+        Func<bool> anySourceFact, IDialogService dialog, string format)
+    {
+        field.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName != nameof(FieldEntry.Value)
+                || !DateTime.TryParseExact(field.Value.Trim(), format, CultureInfo.CurrentCulture,
+                    DateTimeStyles.None, out var moment)) return;
+            var registration = registrationTime();
+            if (!anySourceFact() || moment <= registration)
+            {
+                OperationInputFeedback.ClearWarning(field);
+                return;
+            }
+            ValidateNotPlannedOverFact(moment, registration, true, dialog, field);
+        };
     }
 
     private static DateTime Truncate(DateTime value)

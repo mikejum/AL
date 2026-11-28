@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using AL.Data;
+﻿using AL.Data;
 using Xunit;
 using Xunit.Abstractions;
 

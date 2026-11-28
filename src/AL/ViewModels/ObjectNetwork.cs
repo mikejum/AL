@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 
 namespace AL.ViewModels;
@@ -50,6 +47,21 @@ public static class ObjectNetwork
         var edges = new HashSet<(int Older, int Newer)>();
         Collect(tree, items, edges, olderIsChild: !forward);
 
+        // СЕТЬ «ТРАССИРОВКИ» – В ПОРЯДКЕ ХРОНОЛОГИИ (решение пользователя, 22.10.2026): связи обхода (трудовые, «во все стороны») не всегда
+        // идут от нового к старому, поэтому старше в паре – кто раньше появился (при равенстве – меньший ключ); строки встают по времени.
+        if (tree.ShowWork is not null)
+        {
+            var byTime = new HashSet<(int Older, int Newer)>();
+            foreach (var (a, b) in edges)
+            {
+                var ta = items.TryGetValue(a, out var ia) ? ia.EditDate : DateTime.MinValue;
+                var tb = items.TryGetValue(b, out var ib) ? ib.EditDate : DateTime.MinValue;
+                byTime.Add(ta < tb || ta == tb && a < b ? (a, b) : (b, a));
+            }
+
+            edges = byTime;
+        }
+
         var nodes = items.ToDictionary(p => p.Key, p => NodeOf(p.Value));
         foreach (var node in nodes.Values)
         {
@@ -98,7 +110,21 @@ public static class ObjectNetwork
             ComplectRow.PlannedCode(item.Planned, item.Obligation, item.EditDate),
             item.Subject, item.IsChange,
             item.Quantity, item.Mass, item.Sum, item.IsAuto, item.Creation,
-            item.Obligation, item.Departed, item.Truncated, item.WorkTime);
+            item.Obligation, item.Departed, item.Truncated, item.WorkTime)
+        {
+            // Все измерители (этап 6 «новых измерителей», 02.10.2026).
+            Values = item.Amounts,
+            // ПОЛЯ ТРУДА И ПОДСВЕТКА «ТРАССИРОВКИ» – как у узла дерева (ошибка пользователя, 19.10.2026: в сети Ов и Пв были пусты –
+            // узел сети их не перенимал).
+            IsFind = item.IsFind,
+            Impossible = item.Impossible,
+            ShowWork = item.ShowWork,
+            ShowSpent = item.ShowSpent,
+            ShowConsumed = item.ShowConsumed,
+            ShowMissingMeasures = item.ShowMissingMeasures,
+            Spent = item.Spent,
+            Consumed = item.Consumed,
+        };
 
     /// <summary>
     /// ПОРЯДОК СТРОК: корень сверху, всякий объект НИЖЕ тех, от кого к нему идёт связь — иначе

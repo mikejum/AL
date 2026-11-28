@@ -1,8 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
-using AL.Services;
+using AL.Data;
 
 namespace AL.ViewModels;
 
@@ -13,12 +10,17 @@ namespace AL.ViewModels;
 /// (<see cref="SplitOperationViewModel"/>), он же подписывается на изменения значений.
 /// Для составного объекта части только для просмотра; для элементарного — правятся
 /// (числовые поля последней части — авто-баланс, только чтение).
+///
+/// ПОКАЗАТЕЛИ — ПО ПЕРЕЧНЮ ИЗМЕРИТЕЛЕЙ (этап 1 «новых измерителей», 26.09.2026): поле и последнее
+/// верное значение — по одному на измеритель (<see cref="Measures.All"/>); прежние
+/// <see cref="QtyField"/>/<see cref="MassField"/>/<see cref="SumField"/> и <see cref="LastQty"/>…
+/// остались свойствами для окон.
 /// </summary>
-public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INotifyPropertyChanged
+public sealed partial class SplitPartRowViewModel : IFieldRow, IMeasureRow, System.ComponentModel.INotifyPropertyChanged
 {
     /// <summary>
-    /// СТРОКА УВЕДОМЛЯЕТ ТОЛЬКО О «ТИПЕ». Все прочие значения живут в <see cref="FieldEntry"/> и
-    /// уведомляют сами; тип же вычисляется по трём полям сразу, и своего хранилища у него нет.
+    /// Строка уведомляет о «Типе» и «Пл». Прочие значения живут в <see cref="FieldEntry"/> и
+    /// уведомляют сами; тип же вычисляется по числовым полям сразу, и своего хранилища у него нет.
     ///
     /// Без уведомления значок «Тип» в ТАБЛИЦЕ читался ровно один раз — при первом показе строки,
     /// когда числа ещё не расставлены, — и навсегда оставался «штучным». В ФОРМЕ тот же значок
@@ -34,23 +36,62 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     public FieldEntry? FieldForColumn(string? columnHeader) => columnHeader switch
     {
         "Название" => NameField,
-        "Количество" or "К" => QtyField,
-        "Масса" or "М" => MassField,
-        "Номинал" or "Н" => SumField,
-        AL.Data.WorkTimeRule.Column or AL.Data.WorkTimeRule.Short => WorkField,
+        // Новый интерфейс величин (05.10.2026): «Число» – посредник поля измерителя выбранной единицы.
+        "Число" => UnitNumberField,
+        "Ед." or "Единица измерения" or "Ед. измерения" => UnitField, // список единиц – в рамке, как прочие правимые (06.10.2026)
+        // Словари свойств названия и «Рз» – тоже в рамке, когда открыты (просьба пользователя, 06.10.2026).
+        "Фт" => Traits?.Format,
+        "Сч" => Traits?.Structure,
+        "Вщ" => Traits?.Matter,
+        "Рз" => ReserveField,
+        WorkTimeRule.Column or WorkTimeRule.Short => WorkField,
+        Labor.ConsumedShort => ConsumedField,
+        Labor.SpentShort => SpentField,
         "Контрагент" => CounterpartyField,
-        // Пользовательские свойства объекта — по имени столбца (общий приём). Нужно, чтобы
-        // механизм ввода пускал их в правку или блокировал по
-        // <see cref="FieldEntry.IsReadOnly"/> строки.
-        _ => CatalogProps.FirstOrDefault(p =>
-                 string.Equals(p.Name, columnHeader, StringComparison.OrdinalIgnoreCase))
+        _ => Measures.ByShortOrField(columnHeader) is { } m
+            ? Fld(m)
+            // Пользовательские свойства объекта — по имени столбца (общий приём). Нужно, чтобы
+            // механизм ввода пускал их в правку или блокировал по
+            // <see cref="FieldEntry.IsReadOnly"/> строки.
+            : CatalogProps.FirstOrDefault(p =>
+                string.Equals(p.Name, columnHeader, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ObjectStorage.FieldCaption(p.Name), columnHeader, StringComparison.OrdinalIgnoreCase))
     };
 
+    private readonly FieldEntry[] _fields = new FieldEntry[Measures.Count];
+    private readonly string[] _last = Enumerable.Repeat(string.Empty, Measures.Count).ToArray();
+
     public SplitPartRowViewModel(string name, bool editable, bool hasQty, bool hasMass, bool hasSum,
-        bool withFlags = false, System.Collections.Generic.IReadOnlyList<string>? nameSuggestions = null,
-        bool withWork = false, bool workEditable = false, bool withCounterparty = false,
+        bool withFlags = false, IReadOnlyList<string>? nameSuggestions = null,
+        bool withWork = false, bool workEditable = false, bool withCounterparty = true,
         bool withPlanned = false,
-        System.Collections.Generic.IReadOnlyCollection<string>? currencyNames = null)
+        IReadOnlyCollection<string>? currencyNames = null)
+        : this(name, editable, HasOf(hasQty, hasMass, hasSum), withFlags, nameSuggestions, withWork, workEditable,
+            withCounterparty, withPlanned, currencyNames)
+    {
+    }
+
+    /// <summary>Какие показатели у строки правятся (прежняя тройка признаков).</summary>
+    private static IReadOnlyCollection<Measure> HasOf(bool hasQty, bool hasMass, bool hasSum)
+    {
+        var list = new List<Measure>();
+        if (hasQty) list.Add(Measures.Qty);
+        if (hasMass) list.Add(Measures.Mass);
+        if (hasSum) list.Add(Measures.Sum);
+        return list;
+    }
+
+    /// <param name="editableMeasures">
+    /// Показатели, которые у строки правятся (при <paramref name="editable"/>). Номинал редактируем
+    /// только у ДЕНЕЖНОГО объекта: штучному/весовому его задать нельзя — иначе объект превратился бы в
+    /// денежный (правило: штучные/весовые не переводятся в денежные). У денежного, наоборот,
+    /// недоступны прочие показатели.
+    /// </param>
+    public SplitPartRowViewModel(string name, bool editable, IReadOnlyCollection<Measure> editableMeasures,
+        bool withFlags = false, IReadOnlyList<string>? nameSuggestions = null,
+        bool withWork = false, bool workEditable = false, bool withCounterparty = true,
+        bool withPlanned = false,
+        IReadOnlyCollection<string>? currencyNames = null)
     {
         _currencyNames = currencyNames;
         // Редактируемое «Название» — с выпадающим списком существующих имён (общий механизм
@@ -61,12 +102,11 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
             Name = "Название", Value = name, IsReadOnly = !editable, Highlight = editable,
             Suggestions = editable ? nameSuggestions : null
         };
-        QtyField = new FieldEntry { Name = "Количество", IsReadOnly = !editable || !hasQty };
-        MassField = new FieldEntry { Name = "Масса", IsReadOnly = !editable || !hasMass };
-        // Номинал редактируем только у ДЕНЕЖНОГО объекта (hasSum). Штучному/весовому его
-        // задать нельзя — иначе объект превратился бы в денежный (правило: штучные/весовые
-        // не переводятся в денежные). У денежного qty/mass, наоборот, недоступны.
-        SumField = new FieldEntry { Name = "Номинал", IsReadOnly = !editable || !hasSum };
+        foreach (var m in Measures.All)
+        {
+            _fields[m.Code] = new FieldEntry { Name = m.Field, IsReadOnly = !editable || !editableMeasures.Contains(m) };
+        }
+
         FormFields = new System.Collections.ObjectModel.ObservableCollection<FieldEntry>();
 
         // «ТИП» (штучный/весовой/денежный) — первым, как и столбец таблицы, и БЕЗ УСЛОВИЙ:
@@ -80,9 +120,10 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
         // а пересчёт при каждой правке числа.
         TypeField = new FieldEntry { Name = "Фт", IconKind = "ObjectType", IconValue = ObjectType, IsReadOnly = true };
         FormFields.Add(TypeField);
-        QtyField.PropertyChanged += OnTypeSourceChanged;
-        MassField.PropertyChanged += OnTypeSourceChanged;
-        SumField.PropertyChanged += OnTypeSourceChanged;
+        foreach (var m in Measures.All)
+        {
+            Fld(m).PropertyChanged += OnTypeSourceChanged;
+        }
 
         // НАЗВАНИЕ ТОЖЕ РЕШАЕТ ТИП: имя из допсправочника валют делает объект денежным, какие
         // бы числа в строке ни стояли (см. ObjectType). Имя здесь правится, значит и значок
@@ -119,7 +160,7 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
                 {
                     ReserveField = new FieldEntry
                     {
-                        Name = AL.Data.ObjectReserve.ShortName, IconKind = "Reserve",
+                        Name = ObjectReserve.ShortName, IconKind = "Reserve",
                         IconValue = false, IsReadOnly = true
                     };
                     FormFields.Add(ReserveField);
@@ -128,9 +169,10 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
         }
 
         FormFields.Add(NameField);
-        FormFields.Add(QtyField);
-        FormFields.Add(MassField);
-        FormFields.Add(SumField);
+        foreach (var m in Measures.All)
+        {
+            FormFields.Add(Fld(m));
+        }
 
         // РАБОЧЕЕ ВРЕМЯ — только там, где о нём просили (withWork). Правится оно НЕ везде:
         // «Изменить» открывает его лишь при включённом показе рабочего времени в параметрах,
@@ -138,30 +180,31 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
         // подчиняется — труд есть у объекта любого измерителя (см. WorkTimeRule).
         WorkField = new FieldEntry
         {
-            Name = AL.Data.WorkTimeRule.Column,
+            Name = WorkTimeRule.Column,
             IsReadOnly = !workEditable,
             Highlight = workEditable
         };
 
+        // ТРУД – РАСЧЁТНЫЙ (решение пользователя, 16.10.2026): в форме вместо него Пв и Ов (правятся только в «Изменить»).
         if (withWork)
         {
-            FormFields.Add(WorkField);
+            FormFields.Add(ConsumedField);
+            FormFields.Add(SpentField);
         }
 
-        // ДЕНЬГИ И ТРУД НЕСОВМЕСТИМЫ (решение пользователя). Операция «15. Рабочее время»
-        // денежные объекты не принимает вовсе, а вот «Добавить», «Разрезать» и «Изменить»
-        // денежный объект берут — и труд ему до сих пор вписать было можно: одно и то же
-        // правило действовало в одном окне и не действовало в трёх соседних.
-        //
-        // Измеритель здесь не задан наперёд: в «Добавить» пользователь выбирает его на ходу,
-        // вписывая одно из трёх чисел. Поэтому не разовая проверка в конструкторе, а слежение
-        // за самими числами — доступность «Рв» пересчитывается при каждой правке.
+        ConsumedField.PropertyChanged += OnLaborFieldChanged;
+        SpentField.PropertyChanged += OnLaborFieldChanged;
+
+        // Доступность «Рв» (см. ApplyWorkAllowed). Прежний запрет труда деньгам снят (решение
+        // пользователя, 30.09.2026) – поле зависит только от того, правится ли оно в окне.
         _workEditable = workEditable;
         if (withWork && workEditable)
         {
-            QtyField.PropertyChanged += OnMeasureChanged;
-            MassField.PropertyChanged += OnMeasureChanged;
-            SumField.PropertyChanged += OnMeasureChanged;
+            foreach (var m in Measures.All)
+            {
+                Fld(m).PropertyChanged += OnMeasureChanged;
+            }
+
             ApplyWorkAllowed();
         }
 
@@ -180,12 +223,17 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     /// <summary>
     /// ПОКАЗЫВАТЬ ЛИ СТРОКУ «Рв» В ФОРМЕ. Зовётся, когда показ рабочего времени переключили при
     /// открытом окне: САМО ПОЛЕ живёт всегда и значения не теряет — меняется лишь то, стои́т ли
-    /// оно в списке строк формы. Место у строки прежнее: сразу за «Номиналом», перед
+    /// оно в списке строк формы. Место у строки прежнее: сразу за последним числовым полем, перед
     /// «Контрагентом» и свойствами справочника.
     /// </summary>
     public void ShowWorkRow(bool show)
     {
-        var at = FormFields.IndexOf(WorkField);
+        ShowWorkRowCore(show);
+    }
+
+    private void ShowWorkRowCore(bool show)
+    {
+        var at = FormFields.IndexOf(ConsumedField);
         if (show == (at >= 0))
         {
             return;
@@ -193,18 +241,20 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
 
         if (!show)
         {
-            FormFields.RemoveAt(at);
+            FormFields.Remove(ConsumedField);
+            FormFields.Remove(SpentField);
             return;
         }
 
-        var afterSum = FormFields.IndexOf(SumField);
-        FormFields.Insert(afterSum < 0 ? FormFields.Count : afterSum + 1, WorkField);
+        var afterLast = ShownMeasures.LastMeasureIndex(FormFields, Fld);
+        var insertAt = afterLast < 0 ? FormFields.Count : afterLast + 1;
+        FormFields.Insert(insertAt, ConsumedField);
+        FormFields.Insert(insertAt + 1, SpentField);
     }
 
     /// <summary>
     /// РАЗРЕШИТЬ ИЛИ ЗАПРЕТИТЬ ПРАВКУ «Рв» на ходу. Нужно «Изменить»: там поле правится ровно
-    /// по той же галочке, что и показывается. Запрет денежному объекту остаётся за
-    /// <see cref="ApplyWorkAllowed"/> — он сильнее и проверяется тут же.
+    /// по той же галочке, что и показывается.
     /// </summary>
     public void SetWorkEditable(bool editable)
     {
@@ -216,17 +266,14 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
         _workEditable = editable;
 
         // Слежение за измерителем заводится только у правимого поля (см. конструктор):
-        // подключаем и отключаем его вместе с правкой, иначе после включения запрет
-        // «деньгам труд не назначается» перестал бы срабатывать.
-        QtyField.PropertyChanged -= OnMeasureChanged;
-        MassField.PropertyChanged -= OnMeasureChanged;
-        SumField.PropertyChanged -= OnMeasureChanged;
-
-        if (editable)
+        // подключаем и отключаем его вместе с правкой.
+        foreach (var m in Measures.All)
         {
-            QtyField.PropertyChanged += OnMeasureChanged;
-            MassField.PropertyChanged += OnMeasureChanged;
-            SumField.PropertyChanged += OnMeasureChanged;
+            Fld(m).PropertyChanged -= OnMeasureChanged;
+            if (editable)
+            {
+                Fld(m).PropertyChanged += OnMeasureChanged;
+            }
         }
 
         ApplyWorkAllowed();
@@ -258,40 +305,17 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     }
 
     /// <summary>
-    /// ДЕНЕЖНОМУ ОБЪЕКТУ РАБОЧЕЕ ВРЕМЯ НЕ НАЗНАЧАЕТСЯ. Деньги — мера чужого труда, а не
-    /// вместилище своего: вложить труд можно в вещь, но не в сумму. Денежным считается объект,
-    /// у которого задан ТОЛЬКО номинал, — тот же признак, по которому Система определяет
-    /// измеритель везде.
-    ///
-    /// УЖЕ ВПИСАННОЕ ЧИСЛО СТИРАЕМ: пользователь мог вписать труд, а потом набрать номинал —
-    /// молча оставить число значило бы записать в базу то, что окно запрещает.
+    /// ДОСТУПНОСТЬ «Рв» – ТОЛЬКО ПО ОКНУ. Прежде у денежного объекта (задан один номинал) поле
+    /// запиралось и стиралось («деньгам труд не назначается»); запрет снят – труд на деньги
+    /// относят в общем порядке (решение пользователя, 30.09.2026). Слежение за числами оставлено:
+    /// оно дёшево и держит поле в согласии с окном при правке.
     /// </summary>
     private void ApplyWorkAllowed()
     {
-        var money = HasNumber(SumField) && !HasNumber(QtyField) && !HasNumber(MassField);
-
-        WorkField.IsReadOnly = !_workEditable || money;
+        WorkField.IsReadOnly = !_workEditable;
         WorkField.Highlight = !WorkField.IsReadOnly;
-
-        if (money && !string.IsNullOrWhiteSpace(WorkField.Value))
-        {
-            WorkField.Value = string.Empty;
-            LastWork = string.Empty;
-        }
-    }
-
-    /// <summary>Задано ли в поле ненулевое число (пустое и «0» — не задано).</summary>
-    private static bool HasNumber(FieldEntry field)
-    {
-        var text = (field.Value ?? string.Empty).Trim();
-        if (text.Length == 0)
-        {
-            return false;
-        }
-
-        return !double.TryParse(text.Replace('.', ','), NumberStyles.Any,
-                   CultureInfo.CurrentCulture, out var v)
-               || v != 0d;
+        ConsumedField.IsReadOnly = SpentField.IsReadOnly = WorkField.IsReadOnly;
+        ConsumedField.Highlight = SpentField.Highlight = WorkField.Highlight;
     }
 
     /// <summary>
@@ -300,15 +324,95 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     /// уметь сменить контрагента, не теряя себя. У ФАКТИЧЕСКОГО объекта поле пустое и закрыто:
     /// обязательства нет — и контрагента нет (его затирает сама запись объекта).
     /// </summary>
-    public FieldEntry CounterpartyField { get; } = new() { Name = "Контрагент", IsReadOnly = true };
+    public FieldEntry CounterpartyField { get; } = new() { Name = "Контрагент", IsReadOnly = true, IsObjectLevel = true };
 
     public FieldEntry NameField { get; }
-    public FieldEntry QtyField { get; }
-    public FieldEntry MassField { get; }
-    public FieldEntry SumField { get; }
+    public FieldEntry QtyField => Fld(Measures.Qty);
+    public FieldEntry MassField => Fld(Measures.Mass);
+    public FieldEntry SumField => Fld(Measures.Sum);
+    // Новые измерители (этап 3, 27.09.2026) — те же поля перечня, для привязок разметки.
+    public FieldEntry VolumeField => Fld(Measures.Volume);
+    public FieldEntry LengthField => Fld(Measures.Length);
+    public FieldEntry AreaField => Fld(Measures.Area);
+
+    /// <summary>Поле показателя по измерителю.</summary>
+    public FieldEntry FieldOf(Measure m) => Fld(m);
+
+    /// <summary>Есть ли правимое число (окно действия начинает ввод с «Было», если там оно есть; 08.10.2026).</summary>
+    public bool HasEditableNumber => Measures.All.Any(m => !Fld(m).IsReadOnly);
+
+    /// <summary>Строки формы – по показываемым измерителям окна (см. ShownMeasures).</summary>
+    public void ApplyShownMeasures(Func<Measure, bool> shown) => ShownMeasures.Sync(FormFields, Fld, shown);
+
+    private FieldEntry Fld(Measure m) => _fields[m.Code];
+
+    /// <summary>Имя свойства-поля в разметке («QtyField», «VolumeField»…) по измерителю (этап 3, 27.09.2026).</summary>
+    public static string FieldNameOf(Measure m) => m.Code switch
+    {
+        0 => nameof(QtyField),
+        1 => nameof(MassField),
+        2 => nameof(SumField),
+        3 => nameof(VolumeField),
+        4 => nameof(LengthField),
+        _ => nameof(AreaField)
+    };
+
+    /// <summary>Измеритель по имени свойства-поля (null — не измеритель).</summary>
+    public static Measure? MeasureOfFieldName(string? name) => Measures.All.FirstOrDefault(m => FieldNameOf(m) == name);
 
     /// <summary>Рабочее время порождаемого объекта (см. конструктор, withWork/workEditable).</summary>
-    public FieldEntry WorkField { get; } = new() { Name = AL.Data.WorkTimeRule.Column, IsReadOnly = true };
+    public FieldEntry WorkField { get; } = new() { Name = WorkTimeRule.Column, IsReadOnly = true };
+
+    /// <summary>«Потребленное время» (Пв); правится, как и Ов, только там, где правился Труд («Изменить»; 16.10.2026).</summary>
+    public FieldEntry ConsumedField { get; } = new() { Name = Labor.ConsumedShort, IsReadOnly = true, TimeValueInHours = true };
+
+    /// <summary>«Отработанное время» (Ов).</summary>
+    public FieldEntry SpentField { get; } = new() { Name = Labor.SpentShort, IsReadOnly = true, TimeValueInHours = true };
+
+    public void AttachLaborTimeUnits(IReadOnlyList<MeasureUnit> units)
+    {
+        if (units.Count == 0) return;
+        foreach (var field in new[] { ConsumedField, SpentField })
+        {
+            field.TimeUnits = units;
+            field.TimeUnit = units.FirstOrDefault(u => u.IsBase) ?? units[0];
+        }
+    }
+
+    private bool _syncingLabor;
+
+    /// <summary>
+    /// ПВ И ОВ ВМЕСТО ТРУДА (решение пользователя, 16.10.2026: Труд – расчётный, в таблицах объектов не выводится). Труд строки
+    /// (<see cref="WorkField"/>, его читают окна) – их разница.
+    /// </summary>
+    public void ShowLabor(Labor labor)
+    {
+        _syncingLabor = true;
+        ConsumedField.Value = WorkTimeRule.EditText(labor.Consumed);
+        SpentField.Value = WorkTimeRule.EditText(labor.Spent);
+        WorkField.Value = WorkTimeRule.EditText(labor.Work);
+        _syncingLabor = false;
+    }
+
+    /// <summary>Пв и Ов строки (пусто либо ошибка – null).</summary>
+    public Labor? CurrentLabor
+        => Parse(ConsumedField.Value) is { } c && Parse(SpentField.Value) is { } s ? new Labor(c, s) : null;
+
+    private static double? Parse(string? text)
+        => string.IsNullOrWhiteSpace(text) ? 0d : WorkTimeRule.TryParse(text, out var v) ? v : null;
+
+    // Правка Пв или Ов («Изменить») – Труд строки следом.
+    private void OnLaborFieldChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (_syncingLabor || e.PropertyName != nameof(FieldEntry.Value) || CurrentLabor is not { } l)
+        {
+            return;
+        }
+
+        _syncingLabor = true;
+        WorkField.Value = WorkTimeRule.EditText(l.Work);
+        _syncingLabor = false;
+    }
 
     /// <summary>
     /// Последнее значение рабочего времени, ПРЕДЛОЖЕННОЕ САМОЙ СИСТЕМОЙ (при загрузке и при
@@ -316,6 +420,9 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     /// трогал, и операция должна перенести труд по своим правилам, а не по числу из окна.
     /// </summary>
     public string LastWork { get; set; } = string.Empty;
+
+    /// <summary>Пв и Ов строкой – по ней «Изменить» видит, правил ли пользователь накопители (16.10.2026).</summary>
+    public string LaborText => $"{ConsumedField.Value}|{SpentField.Value}";
 
     /// <summary>Значок «Тип» (штучный/весовой/денежный) для формы — есть всегда.</summary>
     public FieldEntry TypeField { get; }
@@ -330,14 +437,6 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     /// разряд знает не всякое окно, а незаполненный значок рисуется пустым.</summary>
     public FieldEntry? PlannedField { get; }
 
-    /// <summary>
-    /// Разряд объекта для значка «Пл»: 0 — фактический, 1/2 — ОБЯЗАТЕЛЬСТВО в срок/просроченное,
-    /// 3/4 — плановый без контрагента в срок/просроченный. Те же коды, что во всех списках
-    /// (см. <c>ComplectRow.PlannedCode</c>). Значение ставит окно; по умолчанию фактический.
-    ///
-    /// Присваивание тянет за собой и строку формы: столбец таблицы читает это свойство прямо,
-    /// а форме нужен FieldEntry — держать их порознь значило бы однажды забыть про один из двух.
-    /// </summary>
     /// <summary>
     /// ЗАРЕЗЕРВИРОВАН ЛИ ОБЪЕКТ (решение пользователя, 12.09.2026): по нему в таблице окна
     /// рисуется значок «Рз» — звёздочка. Значение ставит окно из сведений об объекте
@@ -361,16 +460,27 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
 
     private bool _reserved;
 
+    /// <summary>
+    /// Разряд объекта для значка «Пл»: 0 — фактический, 1/2 — ОБЯЗАТЕЛЬСТВО в срок/просроченное,
+    /// 3/4 — плановый без контрагента в срок/просроченный. Те же коды, что во всех списках
+    /// (см. <c>ComplectRow.PlannedCode</c>). Значение ставит окно; по умолчанию фактический.
+    ///
+    /// Присваивание тянет за собой и строку формы: столбец таблицы читает это свойство прямо,
+    /// а форме нужен FieldEntry — держать их порознь значило бы однажды забыть про один из двух.
+    /// </summary>
     public int PlannedStatus
     {
         get => _plannedStatus;
         set
         {
+            var changed = _plannedStatus != value;
             _plannedStatus = value;
             if (PlannedField is not null)
             {
                 PlannedField.IconValue = value;
             }
+            if (changed)
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(PlannedStatus)));
         }
     }
 
@@ -448,7 +558,8 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
     }
 
     /// <summary>
-    /// Строки формы «Поле/Значение»: [Сч, Вщ,] Название, [свойства,] Количество, Масса, Сумма.
+    /// Строки формы «Поле/Значение»: [Сч, Вщ,] Название, [свойства,] числовые показатели по перечню
+    /// измерителей.
     ///
     /// НАБЛЮДАЕМЫЙ СПИСОК, А НЕ ОБЫЧНЫЙ: строка «Рв» появляется и исчезает, пока окно открыто
     /// (галочка показа рабочего времени, Shift+Ctrl+W). С обычным списком таблица-форма о
@@ -477,25 +588,31 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
             FormFields.Insert(insertAt + i, props[i]);
         }
     }
+    public string LastMass { get => LastOf(Measures.Mass); set => SetLast(Measures.Mass, value); }
+    public string LastSum { get => LastOf(Measures.Sum); set => SetLast(Measures.Sum, value); }
 
-    /// <summary>Последние корректные значения числовых полей (для возврата при ошибке ввода).</summary>
-    public string LastQty { get; set; } = string.Empty;
-    public string LastMass { get; set; } = string.Empty;
-    public string LastSum { get; set; } = string.Empty;
+    /// <summary>Последнее корректное значение показателя по измерителю.</summary>
+    public string LastOf(Measure m) => _last[m.Code];
+
+    /// <summary>Запомнить последнее корректное значение показателя.</summary>
+    public void SetLast(Measure m, string value) => _last[m.Code] = value ?? string.Empty;
 
     /// <summary>Отображаемое название (для заголовков/сообщений).</summary>
     public string Name => NameField.Value;
 
     /// <summary>Названия из допсправочника валют — их окно передаёт при создании строки
     /// (один запрос на окно). null — окно о валютах не спрашивало.</summary>
-    private readonly System.Collections.Generic.IReadOnlyCollection<string>? _currencyNames;
+    private readonly IReadOnlyCollection<string>? _currencyNames;
 
     /// <summary>
-    /// Тип объекта для значка столбца «Тип»: 0 — штучный (есть количество),
+    /// Тип объекта для значка столбца «Тип» — код измерителя: 0 — штучный (есть количество),
     /// 1 — весовой (есть масса), 2 — денежный (есть номинал). Значения читаются из
     /// строковых полей (пусто/невалидно — ноль).
     /// </summary>
-    public int ObjectType
+    public int ObjectType => AL.Services.AbstractNames.TypeCode(ObjectMeasure.Code, Name);
+
+    /// <summary>Измеритель строки по набранным числам и названию (см. <see cref="ObjectType"/>).</summary>
+    public Measure ObjectMeasure
     {
         get
         {
@@ -506,17 +623,14 @@ public sealed class SplitPartRowViewModel : IFieldRow, System.ComponentModel.INo
             // количеством, был денежным в списке и штучным в операции.
             if (ObjectNumericRule.IsCurrencyName(_currencyNames, Name))
             {
-                return 2;
+                return Measures.Sum;
             }
 
             // ПО ВЕЛИЧИНЕ, А НЕ ПО ЗНАКУ. У части ОТРИЦАТЕЛЬНОГО объекта (планового выбытия,
             // обязательства) все числа отрицательные, но тип объекта тот же: проверка «> 0»
             // не находила ни одного заполненного поля и всем частям ставила значок штучного.
             // Точно так же исправлен отбор в CurrentObjectsViewModel.AddObjectTypeStatus.
-            var quantity = Math.Abs(ParseNum(QtyField.Value));
-            var mass = Math.Abs(ParseNum(MassField.Value));
-            var nominal = Math.Abs(ParseNum(SumField.Value));
-            return quantity > 0 ? 0 : (mass > 0 ? 1 : (nominal > 0 ? 2 : 0));
+            return Measures.All.FirstOrDefault(m => Math.Abs(ParseNum(Fld(m).Value)) > 0) ?? Measures.Qty;
         }
     }
 

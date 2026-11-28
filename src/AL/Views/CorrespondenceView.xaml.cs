@@ -11,12 +11,28 @@ namespace AL.Views;
 /// </summary>
 public partial class CorrespondenceView : UserControl
 {
-    public CorrespondenceView() => InitializeComponent();
+    public CorrespondenceView()
+    {
+        InitializeComponent();
+        DataContextChanged += (_, e) => (e.OldValue as CorrespondenceViewModel)?.CommitCommonFolder();
+    }
 
     private CorrespondenceViewModel? Vm => DataContext as CorrespondenceViewModel;
 
     /// <summary>Список перечитывается при КАЖДОМ показе: файлы могли появиться и снаружи.</summary>
     private void OnLoaded(object sender, RoutedEventArgs e) => Vm?.Reload();
+
+    private void OnUnloaded(object sender, RoutedEventArgs e) => Vm?.CommitCommonFolder();
+
+    private void OnCommonFolderLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        => Vm?.CommitCommonFolder();
+
+    private void OnCommonFolderKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        Vm?.CommitCommonFolder();
+        e.Handled = true;
+    }
 
     /// <summary>
     /// ШИРИНА СТОЛБЦОВ ЗАПОМИНАЕТСЯ МЕЖДУ СЕАНСАМИ — как во всех таблицах Системы.
@@ -58,7 +74,7 @@ public partial class CorrespondenceView : UserControl
     private void OnOpenDocument(object sender, RoutedEventArgs e) => Vm?.OpenDocument();
 
     /// <summary>Двойной щелчок по документу архива — открыть его (просмотр либо решение).</summary>
-    private void OnArchiveReview(object sender, MouseButtonEventArgs e) => Vm?.Archive.Review();
+    private void OnArchiveReview(object sender, MouseButtonEventArgs e) => Vm?.OpenDocument();
 
     /// <summary>
     /// ОТМЕЧЕННЫЕ ПИСЬМА — из таблицы в модель: таблица живёт в общей разметке ярлыков, и

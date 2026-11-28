@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -71,10 +68,6 @@ public sealed class DocumentButtonTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -132,11 +125,6 @@ public sealed class DocumentButtonTests : IDisposable
         "12. Обменять" => new ExchangeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "13. Одолжить" => new LendObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "14. Удалить" => new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "15. Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Составные части" => new ComplectObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Вещественный состав" => new MaterialObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "История объекта" => new ObjectHistoryViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Поставщики объекта" => new SupplierObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         _ => throw new ArgumentOutOfRangeException(nameof(name))
     };
 
@@ -144,8 +132,7 @@ public sealed class DocumentButtonTests : IDisposable
     {
         "2. Собрать", "3. Разрезать", "4. Разделить", "5. Разобрать", "6. Сплавить",
         "8. Разложить", "9. Изменить", "10. Актуализировать", "11. Передать", "12. Обменять",
-        "13. Одолжить", "14. Удалить", "15. Рабочее время",
-        "Составные части", "Вещественный состав", "История объекта", "Поставщики объекта"
+        "13. Одолжить", "14. Удалить"
     }.Select(w => new object[] { w });
 
     [Theory]
@@ -164,6 +151,6 @@ public sealed class DocumentButtonTests : IDisposable
         _dialog.Messages.Clear();
         vm.OpenDocument();
 
-        Assert.Contains("Документ отсутствует.", _dialog.Messages);
+        Assert.Contains(DealListViewModel.DocumentMissing, _dialog.Messages);
     }
 }

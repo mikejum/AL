@@ -1,7 +1,4 @@
-using System;
 using System.Collections;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using AL.Data;
 using AL.Services;
@@ -101,10 +98,6 @@ public sealed class OperationTimeFormatTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -205,8 +198,6 @@ public sealed class OperationTimeFormatTests : IDisposable
                 return new DeleteOperationViewModel(_db.Repo, state, _dialog, _shell, new[] { Add("Болт", qty: 5) });
             case "Удалить по названию":
                 return new ManualDepartureViewModel(_db.Repo, state, _dialog, _shell);
-            case "Рабочее время":
-                return new WorkTimeOperationViewModel(_db.Repo, state, _dialog, _shell, new[] { Add("Болт", qty: 5) });
             case "Исправить":
                 Add("Болт", qty: 5);
                 return new CorrectOperationViewModel(_db.Repo, state, _dialog, _shell, LastUserOperation());
@@ -286,7 +277,7 @@ public sealed class OperationTimeFormatTests : IDisposable
     {
         "Собрать", "Сплавить", "Разрезать", "Разделить", "Расплавить", "Разложить", "Изменить",
         "Актуализировать", "Передать", "Обменять", "Одолжить", "Удалить", "Удалить по названию",
-        "Рабочее время", "Исправить", "Отменить"
+        "Исправить", "Отменить"
     }.Select(o => new object[] { o });
 
     [Theory]
@@ -316,9 +307,15 @@ public sealed class OperationTimeFormatTests : IDisposable
         var commit = window.GetType().GetMethod("TryCommit", Type.EmptyTypes)!;
         var committed = (bool)commit.Invoke(window, null)!;
 
+        Assert.False(committed);
+        Assert.Empty(_dialog.Messages);
+        Assert.Equal(Bad, field.Value);
+        committed = (bool)commit.Invoke(window, null)!;
+
         foreach (var m in _dialog.Messages) _out.WriteLine($"«{operation}»: {m}");
 
         Assert.False(committed);
+        Assert.Equal(Bad, field.Value);
         Assert.Contains(_dialog.Messages, m => m.Contains("формат", StringComparison.OrdinalIgnoreCase)
                                               || m.Contains("ДД-ММ-ГГГГ", StringComparison.Ordinal));
         bool requested;

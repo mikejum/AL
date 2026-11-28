@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -85,7 +82,7 @@ public sealed class PieceHeapShareTests : IDisposable
     /// <summary>Живые партии объекта: (количество, масса).</summary>
     private List<(int Qty, double Mass)> LiveLots(int owner)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(
             $"SELECT [{Lots.Quantity}], [{Lots.Mass}] FROM [{Lots.Table}] WHERE [{Lots.Owner}] = ? AND [Выбыл] IS NULL", conn);
@@ -115,6 +112,10 @@ public sealed class PieceHeapShareTests : IDisposable
         }
     }
 
+    /// <remarks>
+    /// Единственный штучный итог сохраняет источники целиком (22.11.2026). Половина кучи содержит половину
+    /// известной массы источника «А»: 1 кг, даже если собственная масса штучного итога не задана.
+    /// </remarks>
     [Fact]
     public void Состав_половины_штучной_кучи_без_массы()
     {

@@ -1,15 +1,10 @@
-using System;
-using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using System.Text;
 
 namespace AL.Services;
 
 /// <summary>
-/// ЖУРНАЛ СОБЫТИЙ для разбора неполадок. Пишет в <c>AL.log</c> — РЯДОМ С ИСПОЛНЯЕМЫМ ФАЙЛОМ и в
-/// <c>%LOCALAPPDATA%\AL</c>. Два места нарочно: программа может стоять в папке, куда писать
-/// нельзя, и тогда останется второе.
+/// ЖУРНАЛ СОБЫТИЙ для разбора неполадок. Пишет только в папку exe (в тестах — в заданную временную папку).
 ///
 /// ЧИСТИТСЯ ПРИ КАЖДОМ ЗАПУСКЕ (<see cref="Reset"/>). Журнал нужен, чтобы после сбоя прислать
 /// ОДИН файл, описывающий ровно этот сеанс; накопленный за месяц он бесполезен — в нём не найти,
@@ -57,63 +52,16 @@ public static class DebugLog
     /// </summary>
     private static string[] BuildPaths()
     {
-        var list = new List<string>(2);
-
-        foreach (var dir in new[] { Root(), LocalAppData() })
+        try
         {
-            try
-            {
-                if (string.IsNullOrEmpty(dir))
-                {
-                    continue;
-                }
-
-                var path = Path.Combine(dir, FileName);
-
-                // ПАПКУ СОЗДАЁМ ЗДЕСЬ, при первом же обращении к журналу, а не в Reset:
-                // перехват сбоев ставится в конструкторе App, ДО Reset, и на первом в жизни
-                // запуске папки %LOCALAPPDATA%\AL ещё нет — запись такого сбоя пропала бы.
-                // Один раз за работу программы (BuildPaths зовётся из статического поля).
-                Directory.CreateDirectory(dir);
-
-                // Оба места могут совпасть (программу поставили в %LOCALAPPDATA%\AL) — тогда
-                // каждая строка писалась бы в один файл дважды.
-                if (!list.Contains(path, StringComparer.OrdinalIgnoreCase))
-                {
-                    list.Add(path);
-                }
-            }
-            catch
-            {
-                // это место записи недоступно — останется второе
-            }
+            var directory = UserSettings.SettingsDirectory;
+            Directory.CreateDirectory(directory);
+            return new[] { Path.Combine(directory, FileName) };
         }
-
-        return list.ToArray();
-
-        static string? Root()
+        catch
         {
-            try
-            {
-                return AppContext.BaseDirectory;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        static string? LocalAppData()
-        {
-            try
-            {
-                var appData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-                return string.IsNullOrEmpty(appData) ? null : Path.Combine(appData, "AL");
-            }
-            catch
-            {
-                return null;
-            }
+            // Недоступная папка программы: не переносим журнал в скрытое внешнее место.
+            return Array.Empty<string>();
         }
     }
 
@@ -178,10 +126,14 @@ public static class DebugLog
         }
     }
 
+    /// <summary>Пишут и фоновые потоки (сторож зависаний, 09.10.2026) – строки не перемешиваются и не теряются на занятом файле.</summary>
+    private static readonly object WriteLock = new();
+
     public static void Write(string what)
     {
         var line = $"{DateTime.Now:HH:mm:ss.fff}  {what}{Environment.NewLine}";
 
+        lock (WriteLock)
         foreach (var path in Paths)
         {
             try

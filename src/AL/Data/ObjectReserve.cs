@@ -1,5 +1,4 @@
-﻿using System;
-
+﻿
 namespace AL.Data;
 
 /// <summary>
@@ -45,11 +44,26 @@ public static class ObjectReserve
     /// <summary>Значение словами: отложен под основание.</summary>
     public const string HeldWord = "Зарезервировано";
 
-    /// <summary>Оба значения — для словаря узла дерева и отбора в отчёте.</summary>
-    public static IReadOnlyList<string> Values { get; } = new[] { FreeWord, HeldWord };
+    /// <summary>Значение словами: отложен под обязательство (основание – плановый с контрагентом).</summary>
+    public const string ObligationWord = "Зарезервировано обязательством";
 
-    /// <summary>Значение словами по ключу второй половины.</summary>
-    public static string WordOf(object? value) => IsReserved(value) ? HeldWord : FreeWord;
+    /// <summary>Значение словами: отложен под необязательство (основание – плановый без контрагента).</summary>
+    public const string NonObligationWord = "Зарезервировано необязательством";
+
+    /// <summary>
+    /// Значения для словаря узла дерева и отчётной иерархии – те же, что у отбора «Рз» (решение
+    /// пользователя, 02.10.2026; прежде только «Свободно»/«Зарезервировано»). «Зарезервировано» любым
+    /// основанием – это оба вида вместе: у строки отчёта значение одно, и зарезервированный объект
+    /// всегда отложен под основание одного из видов.
+    /// «ЗАРЕЗЕРВИРОВАНО» – ПОСЛЕДНИМ, КАК В ОТБОРЕ «Рз» (решение пользователя, 07.10.2026; прежде его в словаре не было):
+    /// выбранное допкритерием уровня, оно отбирает оба вида (и висячую ссылку) – см. BalanceReportViewModel.ReserveAnyKind;
+    /// строкой отчёта оно встаёт только у висячей ссылки.
+    /// </summary>
+    public static IReadOnlyList<string> Values { get; } = new[] { FreeWord, ObligationWord, NonObligationWord, HeldWord };
+
+    /// <summary>Ключи оснований нужного вида (обязательство либо необязательство) – подзапрос.</summary>
+    public static string GroundIdsSql(bool obligation)
+        => $"SELECT [ID] FROM [{Table}] WHERE {GroundSql} AND {(obligation ? HasContraSql : NoContraSql)}";
 
     /// <summary>Это ли столбец резерва (по короткому имени поля в отчёте и дереве).</summary>
     public static bool IsField(string? name)
@@ -84,9 +98,54 @@ public static class ObjectReserve
     public static string ReservedWhere(string? alias = null)
         => $"({ColumnSql(alias)} IS NOT NULL AND {ColumnSql(alias)} <> 0)";
 
+    // ===== ЗНАЧЕНИЯ ОТБОРА «Рз» (решение пользователя, 01.10.2026) =====
+    // null – «Все»; затем «Свободно», «Зарезервировано обязательством» (звёздочка с белой «О»),
+    // «Зарезервировано необязательством» (с белой «Н») и «Зарезервировано» – любым основанием.
+
+    /// <summary>Отбор «Рз»: свободно.</summary>
+    public const int FilterFree = 0;
+
+    /// <summary>Отбор «Рз»: зарезервировано обязательством (основание – плановый с контрагентом).</summary>
+    public const int FilterObligation = 1;
+
+    /// <summary>Отбор «Рз»: зарезервировано необязательством (основание – плановый без контрагента).</summary>
+    public const int FilterNonObligation = 2;
+
+    /// <summary>Отбор «Рз»: зарезервировано (любым основанием).</summary>
+    public const int FilterReserved = 3;
+
+    /// <summary>Основание: отрицательный плановый объект (без псевдонима – для подзапроса). Знак – по всем
+    /// измерителям (этап 6 «новых измерителей», 02.10.2026: прежде только К, М, Н).</summary>
+    private static readonly string GroundSql = "[Плановый] = True AND " + Measures.AnyNegativeSql();
+
+    private const string HasContraSql = "([Контрагент] IS NOT NULL AND [Контрагент] <> 0)";
+
+    private const string NoContraSql = "([Контрагент] IS NULL OR [Контрагент] = 0)";
+
     /// <summary>
-    /// Отбор по значению фильтра «Рз»: null — «Все», false — «Свободно», true — «Зарезервировано».
+    /// Зарезервировано ОСНОВАНИЕМ нужного вида: сам объект – такое основание, либо его вторая половина.
+    /// Подзапрос НЕкоррелированный (IN по ключам): коррелированный и NOT IN Access в отборах молча
+    /// не исполнял (см. CLAUDE.md).
     /// </summary>
-    public static string? Where(bool? reserved, string? alias = null)
-        => reserved is null ? null : reserved.Value ? ReservedWhere(alias) : FreeWhere(alias);
+    private static string ByGroundWhere(bool obligation, string? alias)
+    {
+        var contra = obligation ? HasContraSql : NoContraSql;
+        var p = string.IsNullOrEmpty(alias) ? string.Empty : alias + ".";
+        var self = $"({p}[Плановый] = True AND {Measures.AnyNegativeSql(alias)} AND "
+                   + (obligation
+                       ? $"({p}[Контрагент] IS NOT NULL AND {p}[Контрагент] <> 0))"
+                       : $"({p}[Контрагент] IS NULL OR {p}[Контрагент] = 0))");
+        return $"({ReservedWhere(alias)} AND ({self} OR {ColumnSql(alias)} IN "
+               + $"(SELECT [ID] FROM [{Table}] WHERE {GroundSql} AND {contra})))";
+    }
+
+    /// <summary>Отбор по коду фильтра «Рз» (null – не отбирать).</summary>
+    public static string? Where(int? filter, string? alias = null) => filter switch
+    {
+        null => null,
+        FilterFree => FreeWhere(alias),
+        FilterObligation => ByGroundWhere(true, alias),
+        FilterNonObligation => ByGroundWhere(false, alias),
+        _ => ReservedWhere(alias)
+    };
 }

@@ -1,8 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.ExceptionServices;
-using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -41,6 +37,8 @@ internal static class UiThread
 
             // То, что программа заводит при запуске для всех таблиц (App.OnStartup).
             AL.Views.ColumnResizeGap.Register();
+            AL.Views.NumberOverflowStars.Register();
+            AL.Views.FormRowMemory.Register();
 
             dispatcher = Dispatcher.CurrentDispatcher;
             ready.Set();
@@ -187,10 +185,6 @@ public sealed class ColumnShrinkGapTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; } = true;
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -225,7 +219,7 @@ public sealed class ColumnShrinkGapTests : IDisposable
         var m = _t0.AddMinutes(++_step);
         _db.Repo.MergeObjectParts(ids.Select(i => new MergePartInput(i, true, null, null, null)).ToList(),
             m, m, name, new Dictionary<string, object?>(), null, NoValues, NoValues, NoValues,
-            mix: mix, newSum: null, newQty: mix ? 0 : 1, newMass: mix ? 15d : null);
+            mix: mix, newSum: null, newQty: mix ? 0 : 1, newMass: mix ? 5d : null); // итог сплавления = сумма взятого (3 + 2; правило 05.10.2026)
         return Id(name);
     }
 
@@ -254,11 +248,10 @@ public sealed class ColumnShrinkGapTests : IDisposable
     public static IEnumerable<object[]> Windows => new[]
     {
         "1: Собрать", "1: Разрезать", "1: Разделить", "1: Разобрать", "1: Сплавить", "1: Разложить",
-        "1: Изменить", "1: Актуализировать", "1: Передать", "1: Обменять", "1: Одолжить", "1: Удалить", "1: Рабочее время",
+        "1: Изменить", "1: Актуализировать", "1: Передать", "1: Обменять", "1: Одолжить", "1: Удалить",
         "Текущие объекты", "Плановые объекты", "Все объекты", "Текущие операции", "Справочник объектов",
-        "Составные части", "Вещественный состав", "История объекта", "Поставщики объекта",
         "2: Собрать", "2: Сплавить", "2: Разрезать", "2: Разделить", "2: Разобрать", "2: Разложить",
-        "2: Изменить", "2: Обменять", "2: Удалить", "2: Рабочее время",
+        "2: Изменить", "2: Обменять", "2: Удалить",
         // Исправлены по итогам теста (решение пользователя, 16.09.2026): у «Умолчаний» последний
         // столбец не сужался (минимум 200), у «Актуализировать» «Название» тянулось на всю ширину.
         "Умолчания", "2: Актуализировать"
@@ -280,24 +273,19 @@ public sealed class ColumnShrinkGapTests : IDisposable
             case "1: Обменять": return new ExchangeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
             case "1: Одолжить": return new LendObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
             case "1: Удалить": return new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "1: Рабочее время": return new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
             case "Текущие объекты": return new CurrentObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "Плановые объекты": return new FutureObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "Все объекты": return new AllObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
+            case "Плановые объекты": return ObjectListTestFactory.Planned(_db.Repo, NewState(), _dialog, _shell);
+            case "Все объекты": return ObjectListTestFactory.All(_db.Repo, NewState(), _dialog, _shell);
             case "Текущие операции": return new CurrentOperationsViewModel(_db.Repo, NewState(), _dialog, _shell);
             case "Справочник объектов":
                 return new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, _dialog, _shell);
-            case "Составные части": return new ComplectObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "Вещественный состав": return new MaterialObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "История объекта": return new ObjectHistoryViewModel(_db.Repo, NewState(), _dialog, _shell);
-            case "Поставщики объекта": return new SupplierObjectsViewModel(_db.Repo, NewState(), _dialog, _shell);
             case "2: Собрать": return new MergeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Болт"), Id("Гайка") });
             case "2: Сплавить": return new MergeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Песок"), Id("Глина") }, true);
             case "2: Разрезать": return new SplitOperationViewModel(_db.Repo, NewState(), _dialog, _shell, Id("Песок"));
             case "2: Разделить": return new SplitOperationViewModel(_db.Repo, NewState(), _dialog, _shell, Id("Болт"), true);
             case "2: Разобрать":
             {
-                var root = _db.Repo.GetObjectHistory(Id("Узел"), false, 10, new[] { 3, 4, 6, 7, 8 })!;
+                var root = _db.Repo.GetComposition(Id("Узел"), 10)!;
                 return new DisassembleOperationViewModel(_db.Repo, _dialog, _shell, root,
                     new List<(ComplectRow, IReadOnlyList<int>)> { (new ComplectRow(root.Children[0]), new[] { 0 }) });
             }
@@ -308,17 +296,80 @@ public sealed class ColumnShrinkGapTests : IDisposable
                     p.ObjectRef, p.Name, p.Mass, null, Chosen: i == 0, Quantity: p.Quantity, SourceId: p.SourceId)).ToList();
                 return new DecomposeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, alloy, input);
             }
+            case "2: Расплавить": return new RemeltOperationViewModel(_db.Repo, NewState(), _dialog, _shell, Id("Узел"), meltUnits: false);
             case "2: Изменить": return new ModifyOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Болт") });
             case "2: Обменять":
                 return new ExchangeOperationViewModel(_db.Repo, _dialog, _shell, _db.Me, "Я сам",
                     _db.AddSubject("Павел", own: true), "Павел", new[] { Id("Болт") }, Array.Empty<int>(), operationNumber: 12);
             case "2: Удалить": return new DeleteOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Болт") });
-            case "2: Рабочее время": return new WorkTimeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Болт") });
             case "Умолчания": return new DefaultsViewModel(_db.Repo, _dialog);
             case "2: Актуализировать":
                 return new ActualizeOperationViewModel(_db.Repo, NewState(), _dialog, _shell, new[] { Id("Гвоздь") });
             default: throw new ArgumentOutOfRangeException(nameof(window));
         }
+    }
+
+    /// <summary>
+    /// ТЕСТ 128 «в» (02.10.2026, ошибка пользователя): переключатель режима просмотра – выпадающий список
+    /// (ViewModeBox) – в каждом окне переключается туда и обратно без исключения. Событие выбора списка
+    /// всплывает к родителям, а прежняя кнопка-переключатель его не давала: обработчик выбора таблицы
+    /// принимал его за своё и трогал SelectedItems («…только в режимах множественного выделения»).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Windows))]
+    public void Тест128_переключатель_режима_без_исключения(string window)
+    {
+        Data();
+        UiThread.Run(() =>
+        {
+            var vm = Open(window);
+            var type = vm.GetType();
+            var loaded = (type.GetMethod("Activate", Type.EmptyTypes) ?? type.GetMethod("Load", Type.EmptyTypes))?.Invoke(vm, null);
+            Assert.True(loaded is not false, $"«{window}»: окно не открылось");
+
+            var win = new Window
+            {
+                Width = 1000, Height = 900, Left = -3000, Top = 0, ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None, Content = new ContentControl { Content = vm }
+            };
+            win.Show();
+            try
+            {
+                for (var i = 0; i < 4; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+
+                // Выделение в таблицах – как у пользователя: по возврате из формы окно его восстанавливает
+                // (у множественного выбора – отложенно, см. CurrentObjectsView.RestoreSelection).
+                foreach (var grid in UiThread.Find<DataGrid>(win).Where(g => g.IsVisible && g.Items.Count > 0).ToList())
+                {
+                    if (grid.SelectionMode == DataGridSelectionMode.Extended)
+                    {
+                        grid.SelectAll();
+                    }
+                    else
+                    {
+                        grid.SelectedIndex = 0;
+                    }
+                }
+
+                UiThread.DoEvents();
+                foreach (var box in UiThread.Find<AL.Views.ViewModeBox>(win).ToList())
+                {
+                    var start = box.SelectedIndex;
+                    for (var k = 0; k < box.Items.Count; k++)
+                    {
+                        box.SelectedIndex = k;
+                        UiThread.DoEvents();
+                    }
+
+                    box.SelectedIndex = start;
+                    UiThread.DoEvents();
+                }
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
     }
 
     [Theory]
@@ -338,7 +389,9 @@ public sealed class ColumnShrinkGapTests : IDisposable
             Assert.True(loaded is not false, $"«{window}»: окно не открылось");
 
             // Режим «Таблица» у всех частей окна.
-            foreach (var p in type.GetProperties().Where(p => p.Name.EndsWith("IsFormMode") && p.CanWrite && p.PropertyType == typeof(bool)))
+            // И не «Иконки» (06.10.2026): режим помнится в настройках, а тесты берут копию настоящего settings.json.
+            foreach (var p in type.GetProperties().Where(p => (p.Name.EndsWith("IsFormMode") || p.Name.EndsWith("IsIconMode"))
+                                                              && p.CanWrite && p.PropertyType == typeof(bool)))
             {
                 p.SetValue(vm, false);
             }
@@ -469,4 +522,251 @@ public sealed class ColumnShrinkGapTests : IDisposable
         Assert.True(checkedGrids > 0, $"«{window}»: не нашлось таблицы режима «Таблица»");
         Assert.True(failures.Count == 0, $"«{window}»: {string.Join("; ", failures)}");
     }
+
+    /// <summary>
+    /// ЗАПРОС ПОЛЬЗОВАТЕЛЯ 08.10.2026: если в «Было» есть редактируемые поля, после перехода в окно действия курсор –
+    /// там (правка открыта). Проверка по всем вторым окнам: ярлык «Было» выбран, курсор в его таблице.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ActionWindows))]
+    public void Курсор_в_Было_при_открытии(string window)
+    {
+        Data();
+        UiThread.Run(() =>
+        {
+            var vm = Open(window);
+            var type = vm.GetType();
+            var loaded = (type.GetMethod("Activate", Type.EmptyTypes) ?? type.GetMethod("Load", Type.EmptyTypes))?.Invoke(vm, null);
+            Assert.True(loaded is not false, $"«{window}»: окно не открылось");
+
+            var win = new Window
+            {
+                Width = 1000, Height = 900, Left = -3000, Top = 0, ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None, Content = new ContentControl { Content = vm }
+            };
+            win.Show();
+            win.Activate();
+            try
+            {
+                for (var i = 0; i < 6; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+
+                var next = typeof(AL.Views.EditFlow).GetMethod("NextEditable",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                bool Editable(DataGrid g) => g.Items.Count > 0 && next.Invoke(null, new object?[] { g, default(DataGridCellInfo) }) is not null;
+
+                // Ярлык «Было» – первый ярлык окна с таким заголовком.
+                var before = UiThread.Find<TabItem>(win).FirstOrDefault(t => Header(t) == "Было");
+                var editing = UiThread.Find<DataGrid>(win).FirstOrDefault(g => g.IsKeyboardFocusWithin);
+                var where = editing is null ? "нигде" : editing.Name;
+                _out.WriteLine($"{window}: курсор – {where}");
+
+                if (before is null)
+                {
+                    return;
+                }
+
+                // Есть ли в «Было» что править: таблицы ярлыка (видимые, когда ярлык выбран).
+                before.IsSelected = true;
+                for (var i = 0; i < 3; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+                var beforeGrids = before.Content is DependencyObject c ? UiThread.Find<DataGrid>(c).ToList() : new List<DataGrid>();
+                var beforeEditable = beforeGrids.Any(g => g.IsVisible && Editable(g));
+                _out.WriteLine($"  в «Было» правимое: {beforeEditable}");
+                if (beforeEditable)
+                {
+                    Assert.True(editing is not null && beforeGrids.Contains(editing), $"«{window}»: курсор – {where}");
+                }
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
+
+        static string? Header(TabItem? t) => t?.Header switch
+        {
+            string s => s,
+            FrameworkElement f => (f as TextBlock)?.Text ?? UiThread.Find<TextBlock>(f).FirstOrDefault()?.Text,
+            _ => t?.Header?.ToString()
+        };
+    }
+
+    /// <summary>
+    /// ТЕСТ 329 (ошибка пользователя, 17.10.2026): стрелка вверх с кнопки окна действия («Назад») ставит курсор на последнее
+    /// РЕДАКТИРУЕМОЕ значение (правка открыта), а не на подпись поля – прежде штатная навигация WPF вела к «Работе выполнена» в
+    /// столбце «Поле».
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ActionWindows))]
+    public void Тест329_стрелка_вверх_с_кнопки_на_правимое(string window)
+    {
+        Data();
+        UiThread.Run(() =>
+        {
+            var vm = Open(window);
+            var type = vm.GetType();
+            (type.GetMethod("Activate", Type.EmptyTypes) ?? type.GetMethod("Load", Type.EmptyTypes))?.Invoke(vm, null);
+            var win = new Window
+            {
+                Width = 1000, Height = 900, Left = -3000, Top = 0, ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None, Content = new ContentControl { Content = vm }
+            };
+            win.Show();
+            win.Activate();
+            try
+            {
+                for (var i = 0; i < 6; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+                var back = UiThread.Find<Button>(win).FirstOrDefault(b => b.IsVisible && Equals(b.Content, "Назад"));
+                if (back is null)
+                {
+                    _out.WriteLine($"{window}: кнопки «Назад» нет");
+                    return;
+                }
+
+                back.Focus();
+                UiThread.DoEvents();
+                var up = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(back)!, 0, System.Windows.Input.Key.Up)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                back.RaiseEvent(up);
+                for (var i = 0; i < 6; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+
+                // НЕ ПО КЛАВИАТУРНОМУ ФОКУСУ (19.10.2026): его WPF даёт только окну на переднем плане, а окну теста Windows это позволяет
+                // не всегда – тест падал изредка и в разных окнах («курсор не в таблице»). Проверяем сделанное обработчиком: стрелка
+                // обработана, в таблице открыта правка (фокус – если окно всё же впереди).
+                Assert.True(up.Handled, $"«{window}»: стрелка вверх с кнопки не обработана");
+                var grid = UiThread.Find<DataGrid>(win).FirstOrDefault(g => g.IsKeyboardFocusWithin)
+                           ?? UiThread.Find<DataGrid>(win).FirstOrDefault(g => g.IsVisible && UiThread.Find<DataGridCell>(g).Any(c => c.IsEditing));
+                Assert.True(grid is not null, $"«{window}»: правка не открыта ни в одной таблице");
+                var isStop = typeof(AL.Views.EditFlow).GetMethod("IsStop",
+                    System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+                var cell = grid!.CurrentCell;
+                _out.WriteLine($"{window}: курсор – {grid.Name}, столбец «{cell.Column?.Header}»");
+                Assert.True((bool)isStop.Invoke(null, new object?[] { grid, cell.Item, cell.Column })!,
+                    $"«{window}»: курсор не на редактируемом значении (столбец «{cell.Column?.Header}»)");
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
+    }
+
+    public static IEnumerable<object[]> ActionWindows => new[]
+    {
+        "2: Собрать", "2: Сплавить", "2: Разрезать", "2: Разделить", "2: Разобрать", "2: Разложить",
+        "2: Изменить", "2: Расплавить", "2: Обменять", "2: Удалить", "2: Актуализировать"
+    }.Select(w => new object[] { w });
+
+    /// <summary>
+    /// ТЕСТ 432 (решение пользователя, 21.10.2026): «МЕСТО ХРАНЕНИЯ» – ВО ВСЕХ ВТОРЫХ ОКНАХ ДЕЙСТВИЙ, И В ТАБЛИЦЕ, И В ФОРМЕ: прежде в таблицах
+    /// «Выполнить работу», «Удалить»/«Потребить» его не было (свойства – только в форме), а «Актуализировать» не показывало его вовсе. Проверяются
+    /// все ярлыки окна: таблица объектов (есть столбец «Название»/«Объект») – столбец места, форма объекта – строка места.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PlaceWindows))]
+    public void Тест432_место_хранения_в_таблицах_и_формах(string window)
+    {
+        Data();
+        UiThread.Run(() =>
+        {
+            object vm;
+            switch (window)
+            {
+                case "2: Выполнить работу":
+                    vm = new DoWorkOperationViewModel(_db.Repo, _dialog, _shell, _db.Me,
+                        new[] { new WorkTool(Id("Гайка"), "Гайка", false, null, null, null, false) }, new[] { Id("Болт") },
+                        Array.Empty<WorkPaymentDraft>());
+                    break;
+                case "2: Актуализировать расход":
+                    _db.Repo.RegisterPlannedDeparture(_db.Me, "Болт", Measures.Qty.Code, 2m, DateTime.Today.AddDays(5), null);
+                    var minus = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).Single(i => i.Name.Trim() == "Болт" && i.Planned);
+                    vm = ActualizeDeleteViewModel.TryCreate(_db.Repo, _dialog, _shell, minus.Id)!;
+                    break;
+                default:
+                    vm = Open(window);
+                    break;
+            }
+
+            var type = vm.GetType();
+            (type.GetMethod("Activate", Type.EmptyTypes) ?? type.GetMethod("Load", Type.EmptyTypes))?.Invoke(vm, null);
+            var place = _db.Repo.StorageColumn;
+            var placeCaption = ObjectStorage.FieldCaption(place);
+            var win = new Window
+            {
+                Width = 1400, Height = 900, Left = -3000, Top = 0, ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None, Content = new ContentControl { Content = vm }
+            };
+            win.Show();
+            try
+            {
+                for (var i = 0; i < 4; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+                var checkedTables = 0;
+                var checkedForms = 0;
+
+                void CheckShown()
+                {
+                    foreach (var grid in UiThread.Find<DataGrid>(win).Where(g => g.IsVisible).ToList())
+                    {
+                        var headers = grid.Columns.Select(c => AL.Services.Lang.Ru(c.Header as string)).ToList();
+                        if (headers.Contains("Название") || headers.Contains("Объект"))
+                        {
+                            checkedTables++;
+                            Assert.True(headers.Contains(placeCaption), $"«{window}», таблица {grid.Name}: нет столбца «{placeCaption}» ({string.Join(", ", headers)})");
+                        }
+                        else if (grid.Items.OfType<FieldEntry>().ToList() is { Count: > 0 } fields && fields.Any(f => f.Name == "Название"))
+                        {
+                            checkedForms++;
+                            Assert.True(fields.Any(f => f.Name == place), $"«{window}», форма {grid.Name}: нет строки «{place}»");
+                        }
+                    }
+                }
+
+                void Pass()
+                {
+                    foreach (var tabs in UiThread.Find<TabControl>(win).Where(t => t.IsVisible).ToList())
+                    {
+                        for (var t = 0; t < tabs.Items.Count; t++)
+                        {
+                            if (tabs.ItemContainerGenerator.ContainerFromIndex(t) is TabItem { IsEnabled: true })
+                            {
+                                tabs.SelectedIndex = t;
+                                for (var i = 0; i < 3; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+                                CheckShown();
+                            }
+                        }
+                    }
+
+                    CheckShown();
+                }
+
+                // Все режимы («Таблица», «Форма») каждого переключателя; переключателя нет – как есть.
+                var boxes = UiThread.Find<AL.Views.ViewModeBox>(win).ToList();
+                if (boxes.Count == 0)
+                {
+                    Pass();
+                }
+
+                foreach (var box in boxes)
+                {
+                    for (var k = 0; k < box.Items.Count; k++)
+                    {
+                        box.SelectedIndex = k;
+                        for (var i = 0; i < 3; i++) { UiThread.DoEvents(); win.UpdateLayout(); }
+                        Pass();
+                    }
+                }
+
+                _out.WriteLine($"{window}: таблиц {checkedTables}, форм {checkedForms}");
+                Assert.True(checkedTables > 0 || window == "2: Расплавить", $"«{window}»: таблица объектов не найдена");   // «Расплавить» – только форма (объект один)
+                Assert.True(checkedForms > 0, $"«{window}»: форма объекта не найдена");
+            }
+            finally
+            {
+                win.Close();
+            }
+        });
+    }
+
+    public static IEnumerable<object[]> PlaceWindows => ActionWindows.Select(w => (string)w[0])
+        .Concat(new[] { "2: Выполнить работу", "2: Актуализировать расход" }).Select(w => new object[] { w });
 }

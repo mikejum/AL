@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -123,8 +120,7 @@ public sealed class WriteOffMethodCompositionTests : IDisposable
         Assert.Equal(1, _db.Repo.GetObjectsInfo(new[] { rest })[0].Quantity);
 
         // «Составные части» оставшейся штуки — тот же вызов, что у окна (ComplectViewModel.Load).
-        var tree = _db.Repo.GetObjectHistory(rest, forward: false,
-            UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth), StopOperations);
+        var tree = _db.Repo.GetComposition(rest, UserSettings.ClampTreeDepth(UserSettings.Current.TreeDepth));
         Assert.NotNull(tree);
         Dump(tree!);
 

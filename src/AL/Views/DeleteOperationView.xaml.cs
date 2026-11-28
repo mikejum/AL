@@ -1,8 +1,7 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using AL.Data;
 using AL.ViewModels;
 using AL.Services;
 
@@ -26,10 +25,18 @@ public partial class DeleteOperationView : UserControl
     /// </summary>
     private void OnDeleteLoaded(object sender, RoutedEventArgs e)
     {
+        if (DataContext is ExchangeOperationViewModel exchange)
+        {
+            CatalogPropColumns.Insert(BeforeGrid, exchange.CatalogPropertyColumns);
+            return;
+        }
         if (DataContext is not DeleteOperationViewModel vm)
         {
             return;
         }
+
+        // Свойства объекта (место хранения – первым) – столбцами и в таблице, как в прочих окнах действий (21.10.2026).
+        CatalogPropColumns.Insert(BeforeGrid, vm.CatalogPropertyColumns);
 
         // ПРОСЬБА МОДЕЛИ СТАРШЕ: после сообщения об ошибке курсор ставит общий механизм
         // (FieldFocus) — своим здесь лишь помешали бы (см. FieldFocus.Pending).
@@ -99,13 +106,8 @@ public partial class DeleteOperationView : UserControl
         // Отсутствующую у объекта свойство (пустое поле) редактировать нельзя.
         if (e.Row?.Item is MergePartRowViewModel row)
         {
-            var f = Lang.Ru(e.Column?.Header as string) switch
-            {
-                "Количество" => row.QtyField,
-                "Масса" => row.MassField,
-                "Номинал" => row.SumField,
-                _ => null
-            };
+            // Поле — по перечню измерителей (этап 3, 27.09.2026): и К, М, Н, и О, Д, П.
+            var f = Measures.ByShortOrField(Lang.Ru(e.Column?.Header as string)) is { } measure ? row.FieldOf(measure) : null;
             if (f is { IsReadOnly: true })
             {
                 e.Cancel = true;
@@ -125,6 +127,11 @@ public partial class DeleteOperationView : UserControl
 
     private void OnOk(object sender, RoutedEventArgs e)
     {
+        if (DataContext is ExchangeOperationViewModel exchange)
+        {
+            CommitTransfer(exchange);
+            return;
+        }
         if (DataContext is not DeleteOperationViewModel vm)
         {
             return;
@@ -144,7 +151,12 @@ public partial class DeleteOperationView : UserControl
         // КУРСОР ОЖИДАНИЯ НА ВРЕМЯ ЗАПИСИ. Операция идёт в базу одной транзакцией и на
         // большом хозяйстве занимает заметное время; без часов окно выглядит замершим, и
         // пользователь жмёт кнопку второй раз.
+        // ШАБЛОН (решение пользователя, 22.10.2026): название занято – вопрос о перезаписи до записи; «Нет» – шаблон пропускается.
+        var template = TemplateSaveBox.Begin(this);
+        if (!template.CanProceed) return;
+
         bool ok;
+        AL.Data.DbCounter.WriteStarts(GetType().Name);   // счётчик обращений к базе: ввод и запись – разными строками журнала
         using (AL.Services.UiBusy.Scope())
         {
             ok = vm.TryCommit();
@@ -152,6 +164,7 @@ public partial class DeleteOperationView : UserControl
 
         if (ok)
         {
+            template.Complete();
             vm.Shell.CloseModal(true);
         }
         else
@@ -162,9 +175,46 @@ public partial class DeleteOperationView : UserControl
 
     private void OnCancel(object sender, RoutedEventArgs e)
     {
+        if (DataContext is ExchangeOperationViewModel exchange) exchange.Shell.CloseModal(false);
         if (DataContext is DeleteOperationViewModel vm)
         {
             vm.Shell.CloseModal(false);
+        }
+    }
+
+    private void OnOkPreview(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is ExchangeOperationViewModel exchange) exchange.BeginSaveCommit();
+    }
+
+    private void CommitTransfer(ExchangeOperationViewModel vm)
+    {
+        vm.TemplateName = TemplateBox.TemplateName;
+        vm.BeginSaveCommit();
+        EditFlow.CommitAllEdits(this);
+        if (vm.FinishSaveCommit()) { EditFlow.FocusInvalid(this); return; }
+        var deferred = vm.DeferWrite || vm.GiveSwitch is { Collects: true };
+        var template = !deferred || vm.FinalCommit ? TemplateSaveBox.Begin(this) : TemplateSaving.Pending.None;
+        if (!template.CanProceed) return;
+        bool ok;
+        using (AL.Services.UiBusy.Scope()) ok = vm.TryCommit();
+        if (!ok) { EditFlow.FocusInvalid(this); return; }
+        FieldErrorGate.Disarm();
+        if (deferred) vm.DeferredTemplate = template;
+        else
+        {
+            template.Complete();
+            AL.Services.Exchange.DealFlow.SendNew();
+        }
+        vm.Shell.CloseModal(true);
+    }
+
+    /// <summary>Список кнопки «Удалить» новой кнопки «1. Объекты» (27.10.2026).</summary>
+    private void OnGiveList(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is IGiveWindow window)
+        {
+            GiveMenu.Open(OkButton, GiveArrow, window);
         }
     }
 }

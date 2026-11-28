@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -12,8 +9,12 @@ namespace AL.Tests;
 
 /// <summary>
 /// ТЕСТ 93 (решения пользователя, 25.09.2026):
-/// а) «Справочник объектов», корневая таблица: невозможный коэффициент – крестик «×» («М→К» у
-///    штучного, «К→М» у весового); у денежного и не определённого – число (или пусто);
+/// а) «Справочник объектов», корневая таблица: невозможный коэффициент – крестик «×». С этапа 4
+///    «новых измерителей» (один «К↔М» и пары с О, Д, П) невозможна пара без собственного измерителя
+///    названия: у штучного – «М↔О», «М↔Д», «М↔П», у весового – «К↔О», «К↔Д», «К↔П», у объёмного –
+///    все, кроме «М↔О» и «К↔О», у денежного – все; у не определённого – число (или пусто).
+///    С 13.10.2026 коэффициенты с количеством – у пар, у названия – М↔П, М↔О, М↔Д: у штучного крестики все,
+///    у весового – ни одного, у объёмного – «М↔П», «М↔Д»;
 /// б) отчётная иерархия: свойство из склейки убирается СРАЗУ, без вопроса «Убрать вместе со склейкой?».
 /// </summary>
 public sealed class FactorCrossGlueTests : IDisposable
@@ -29,14 +30,20 @@ public sealed class FactorCrossGlueTests : IDisposable
     [Fact]
     public void а_Невозможный_коэффициент_крестик()
     {
-        // 0 штучный, 1 весовой, 2 денежный, −1 не определён.
-        Assert.Equal("×", Cell(null, 0, PriceCatalog.ToQty));
-        Assert.Equal("×", Cell(null, 1, PriceCatalog.ToMass));
-        Assert.Equal(0.5.ToString("0.####", CultureInfo.CurrentCulture), Cell(0.5, 0, PriceCatalog.ToMass));
-        Assert.Equal(string.Empty, Cell(null, 1, PriceCatalog.ToQty));
-        Assert.Equal(string.Empty, Cell(null, 2, PriceCatalog.ToMass));
-        Assert.Equal(string.Empty, Cell(null, 2, PriceCatalog.ToQty));
-        Assert.Equal(string.Empty, Cell(null, -1, PriceCatalog.ToQty));
+        // Код измерителя названия (Measure.Code): 0 штучный, 1 весовой, 2 денежный, 3 объёмный, −1 не определён.
+        static string[] Crossed(int measure)
+            => Factors.All.Where(f => Cell(null, measure, f.Column) == "×").Select(f => f.Column).ToArray();
+
+        // 13.10.2026: коэффициенты с количеством – у пар; у названия – М↔П, М↔О, М↔Д.
+        Assert.Equal(Factors.All.Select(f => f.Column).ToArray(), Crossed(Measures.Qty.Code));   // штучный – все (К – у пар)
+        Assert.Empty(Crossed(Measures.Mass.Code));                                                // весовой – ни одного
+        Assert.Equal(Factors.All.Select(f => f.Column).ToArray(), Crossed(Measures.Sum.Code));   // денежный – все
+        Assert.Equal(new[] { "М↔П", "М↔Д" }, Crossed(Measures.Volume.Code));                     // применим «М↔О»
+        Assert.Empty(Crossed(-1));                                                                // не определён – ни одного
+
+        // «М↔О» применим и у объёмного, и у весового: число либо пусто, не крестик.
+        Assert.Equal(0.5.ToString("0.####", CultureInfo.CurrentCulture), Cell(0.5, Measures.Volume.Code, Factors.MassVolume.Column));
+        Assert.Equal(string.Empty, Cell(null, Measures.Mass.Code, Factors.MassVolume.Column));
     }
 
     private sealed class Dialog : IDialogService
@@ -77,10 +84,6 @@ public sealed class FactorCrossGlueTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -93,17 +96,20 @@ public sealed class FactorCrossGlueTests : IDisposable
     {
         var m = System.DateTime.Now.AddMinutes(-5);
         m = new System.DateTime(m.Year, m.Month, m.Day, m.Hour, m.Minute, m.Second);
-        var catalog = _db.Repo.InsertReturningId("Справочник объектов", new Dictionary<string, object?> { ["Название"] = "Болт" });
-        _db.Repo.AddObjectsWithMerge(_db.Me, null, m, new[] { new ObjectAddData(catalog, m, 5, null, null) },
+        // 13.10.2026: коэффициенты с количеством – у пар; в архиве у названия – М↔П, М↔О, М↔Д. Объёмное «Масло».
+        var catalog = _db.Repo.InsertReturningId("Справочник объектов", new Dictionary<string, object?> { ["Название"] = "Масло" });
+        _db.Repo.AddObjectsWithMerge(_db.Me, null, m,
+            new[] { new ObjectAddData(catalog, m, null, null, null, Values: Amounts.Single(Measures.Volume, 5m)) },
             System.Array.Empty<PhaseValueData>(), System.Array.Empty<PhaseValueData>());
-        Assert.True(_db.Repo.SetNameFactor("Болт", toMass: true, 0.1));
+        Assert.True(_db.Repo.SetNameFactor("Масло", Factors.MassVolume, 0.9));
 
         var archive = PriceArchiveViewModel.Create(_db.Repo, new Dialog(), new Shell(), 1);
         archive.Load();
-        var row = archive.View!.Cast<System.Data.DataRowView>().First(r => r["Название"]?.ToString() == "Болт");
-        Assert.Equal(0, System.Convert.ToInt32(row[ObjectsRefViewModel.TraitType]));
-        Assert.True(ObjectsRefViewModel.FactorImpossible(row.Row, PriceCatalog.ToQty));
-        Assert.False(ObjectsRefViewModel.FactorImpossible(row.Row, PriceCatalog.ToMass));
+        var row = archive.View!.Cast<System.Data.DataRowView>().First(r => r["Название"]?.ToString() == "Масло");
+        Assert.Equal(Measures.Volume.Code, System.Convert.ToInt32(row[ObjectsRefViewModel.TraitType]));
+        Assert.True(ObjectsRefViewModel.FactorImpossible(row.Row, Factors.MassArea.Column));
+        Assert.True(ObjectsRefViewModel.FactorImpossible(row.Row, Factors.MassLength.Column));
+        Assert.False(ObjectsRefViewModel.FactorImpossible(row.Row, Factors.MassVolume.Column));
     }
 
     [Fact]

@@ -19,9 +19,13 @@ public sealed class FormEditTemplateSelector : DataTemplateSelector
     {
         var key = item switch
         {
+            FieldEntry { IsLabour: true } => "FormEditLabour",
+            FieldEntry { HasTimeUnits: true } => "FormEditTime",
             FieldEntry { IsTrait: true } => "FormTraitValue", // свойство названия: словарь значков
+            FieldEntry { IsLinkChoice: true } => "FormIcon_LinkChoice", // ссылка на субъекта: только выбор (10.10.2026)
             FieldEntry { IsDate: true } => "FormEditDate",
             FieldEntry { HasQuickInput: true } => "FormQuickCombo", // словарь: быстрый ввод
+            FieldEntry { IsUnitNumber: true } => "FormEditUnitNumber",
             _ => "FormEditText",
         };
 

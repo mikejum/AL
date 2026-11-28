@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
@@ -24,6 +22,10 @@ public sealed class DeleteObjectsViewModel : CurrentObjectsViewModel
 
     public override string Title => "13. Удалить";
 
+    // ПОДПИСЬ В МЕНЮ (решение пользователя, 03.10.2026): заголовок окна, ключи настроек и тема
+    // Помощи – прежние (Title).
+    public override string MenuTitle => "14. Удалить (Пл.–)";
+
     /// <summary>
     /// Крайний правый столбец «Контрагент» — тот, перед кем обязательство (или от кого объект
     /// получен). Виден и у фактических объектов: контрагент остаётся у объекта и после
@@ -31,16 +33,15 @@ public sealed class DeleteObjectsViewModel : CurrentObjectsViewModel
     /// </summary>
     protected override bool ShowCounterparty => true;
 
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
-
     public override string HeaderText => Step(1, "Выбрать текущие объекты");
 
     /// <summary>
-    /// Экран операции: фильтр всегда от текущего времени. Иначе только что добавленный
-    /// объект не попадает в прежнее окно и выглядит пропавшим.
+    /// При каждом открытии восстанавливаем умолчание, чтобы случайный старый отбор не скрывал объекты.
     /// </summary>
     protected override bool RememberFilter => false;
+
+    /// <summary>Удаление и отмена плана доступны до его срока, в том числе для будущих обязательств.</summary>
+    protected override DateTime DefaultFilterMoment => AppClock.FarFuture;
 
     public override bool IsMergeable => true;
 
@@ -50,10 +51,16 @@ public sealed class DeleteObjectsViewModel : CurrentObjectsViewModel
     /// <summary>Ctrl+«Удалить» открывает пустое окно ручного ввода (см. RunSelectionAction без выбора).</summary>
     public override bool SupportsManualEntry => true;
 
+    /// <summary>«Ctrl+» перед «Выбрать для удаления» (решение пользователя, 03.10.2026).</summary>
+    public override bool ShowsCtrlHint => true;
+
 
     public override string MergeActionText => "Выбрать для удаления";
 
     public override string MergeActionTooltip => "Удалить выбранные объекты из базы (Ctrl – вписать объект вручную)";
+
+    /// <summary>План с фактом в одном выборе – кнопка притушена, в правом меню действия нет (11.10.2026).</summary>
+    protected override bool SamePlannedKindOnly => true;
 
     /// <summary>
     /// Открыть окно удаления для выбранных строк (не менее одного объекта).
@@ -66,11 +73,17 @@ public sealed class DeleteObjectsViewModel : CurrentObjectsViewModel
         // плановый объект, который затем актуализируют.
         if (rows is null || rows.Count < 1)
         {
-            var manual = new ManualDepartureViewModel(Repo, AppState, Dialog, _shell);
+            // Окно строится в области чтения – одним соединением (18.10.2026; прежде 17 соединений, 222 → 52 мс).
+            ManualDepartureViewModel manual;
+            using (Repo.ReadMemo())
+            {
+                manual = new ManualDepartureViewModel(Repo, AppState, Dialog, _shell);
+            }
+
             var done = _shell.ShowModal(manual);
             if (done == true)
             {
-                Load();
+                ReloadIfShown();
                 return true;
             }
 
@@ -114,10 +127,15 @@ public sealed class DeleteObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new DeleteOperationViewModel(Repo, AppState, Dialog, _shell, targets);
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        DeleteOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new DeleteOperationViewModel(Repo, AppState, Dialog, _shell, targets);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         // ОБЯЗАТЕЛЬСТВО — ПРЕДУПРЕЖДАЕМ СРАЗУ, на входе во второе окно, а не перед записью:

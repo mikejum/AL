@@ -1,0 +1,730 @@
+[
+  {
+    "name": "accept_1",
+    "rows": 1,
+    "warmup": 2,
+    "samples": [
+      {
+        "ms": 105.3433,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 39.081700000000005
+      },
+      {
+        "ms": 107.9649,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 37.85619999999999
+      },
+      {
+        "ms": 103.0229,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 38.1235
+      },
+      {
+        "ms": 106.6367,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 35.1914
+      },
+      {
+        "ms": 109.8136,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 39.0865
+      },
+      {
+        "ms": 120.6095,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 48.571100000000015
+      },
+      {
+        "ms": 98.2225,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 33.561600000000006
+      },
+      {
+        "ms": 104.3981,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 38.3463
+      },
+      {
+        "ms": 112.0917,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 39.605
+      },
+      {
+        "ms": 107.7734,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 39.524
+      },
+      {
+        "ms": 109.8303,
+        "queries": 29,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 43.27759999999999
+      }
+    ]
+  },
+  {
+    "name": "insert_2000_id_True",
+    "rows": 2000,
+    "warmup": 3,
+    "samples": [
+      {
+        "ms": 4202.2714,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3558.710499999998
+      },
+      {
+        "ms": 4172.5895,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3528.8751999999963
+      },
+      {
+        "ms": 4252.1855,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3593.9748000000136
+      },
+      {
+        "ms": 4273.3484,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3614.0270999999984
+      },
+      {
+        "ms": 5600.4417,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 4773.682099999996
+      },
+      {
+        "ms": 4781.1534,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 4060.9037000000117
+      },
+      {
+        "ms": 4547.3596,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3861.9463000000005
+      },
+      {
+        "ms": 4229.297,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3583.3395000000014
+      },
+      {
+        "ms": 4372.6561,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3706.29289999999
+      },
+      {
+        "ms": 4344.3922,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3678.1936000000064
+      },
+      {
+        "ms": 4216.1829,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3575.464799999991
+      },
+      {
+        "ms": 4372.3416,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3707.0915000000027
+      },
+      {
+        "ms": 4448.1146,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3776.0941999999995
+      },
+      {
+        "ms": 4233.6163,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3591.593899999992
+      },
+      {
+        "ms": 4205.9586,
+        "queries": 4000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3565.8396000000075
+      }
+    ]
+  },
+  {
+    "name": "begin_transaction_prices",
+    "rows": 0,
+    "warmup": 5,
+    "samples": [
+      {
+        "ms": 1.9237,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.55
+      },
+      {
+        "ms": 1.8441,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4817
+      },
+      {
+        "ms": 1.838,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4775
+      },
+      {
+        "ms": 2.0032,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.6096
+      },
+      {
+        "ms": 1.8824,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5133999999999999
+      },
+      {
+        "ms": 1.8338,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4747
+      },
+      {
+        "ms": 1.8258,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4659
+      },
+      {
+        "ms": 1.8192,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4618000000000002
+      },
+      {
+        "ms": 1.8217,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4666000000000001
+      },
+      {
+        "ms": 1.8273,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4713
+      },
+      {
+        "ms": 1.8351,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4737
+      },
+      {
+        "ms": 1.8775,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5039
+      },
+      {
+        "ms": 1.9988,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.6000999999999999
+      },
+      {
+        "ms": 1.8387,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.476
+      },
+      {
+        "ms": 1.8094,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4552
+      },
+      {
+        "ms": 1.8254,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.4683000000000002
+      },
+      {
+        "ms": 2.3795,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 2.0005
+      },
+      {
+        "ms": 1.9122,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5413
+      },
+      {
+        "ms": 1.9395,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5760999999999998
+      },
+      {
+        "ms": 2.0164,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.6244999999999998
+      },
+      {
+        "ms": 2.3062,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.8963999999999999
+      },
+      {
+        "ms": 1.9287,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5457
+      },
+      {
+        "ms": 1.8977,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5278
+      },
+      {
+        "ms": 1.8845,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5158
+      },
+      {
+        "ms": 1.9044,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5230000000000001
+      },
+      {
+        "ms": 1.8923,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.525
+      },
+      {
+        "ms": 1.8843,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5175
+      },
+      {
+        "ms": 2.057,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.678
+      },
+      {
+        "ms": 1.9603,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5694
+      },
+      {
+        "ms": 2.1873,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.7959
+      },
+      {
+        "ms": 1.964,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5745
+      },
+      {
+        "ms": 1.9001,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5295
+      },
+      {
+        "ms": 1.8825,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.517
+      },
+      {
+        "ms": 1.8795,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5125000000000002
+      },
+      {
+        "ms": 1.8901,
+        "queries": 2,
+        "connections": 0,
+        "maxima": 2,
+        "sqlMs": 1.5234999999999999
+      }
+    ]
+  },
+  {
+    "name": "accept_200",
+    "rows": 200,
+    "warmup": 2,
+    "samples": [
+      {
+        "ms": 3355.7703,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2790.4200000000005
+      },
+      {
+        "ms": 3023.9505,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2528.985799999999
+      },
+      {
+        "ms": 2590.4236,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2151.969300000001
+      },
+      {
+        "ms": 2703.7894,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2252.0794999999985
+      },
+      {
+        "ms": 2604.2185,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2165.7071999999994
+      },
+      {
+        "ms": 2598.4389,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2167.6106
+      },
+      {
+        "ms": 2815.1952,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2352.0106999999957
+      },
+      {
+        "ms": 2637.2478,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2185.3876000000014
+      },
+      {
+        "ms": 2699.5029,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2242.4286000000034
+      },
+      {
+        "ms": 3301.4672,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2677.9415
+      },
+      {
+        "ms": 3185.8844,
+        "queries": 1621,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 2543.599499999997
+      }
+    ]
+  },
+  {
+    "name": "insert_2000_id_False",
+    "rows": 2000,
+    "warmup": 3,
+    "samples": [
+      {
+        "ms": 3890.7358,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3150.986499999997
+      },
+      {
+        "ms": 3734.2091,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3004.877199999998
+      },
+      {
+        "ms": 3812.1174,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3064.029700000001
+      },
+      {
+        "ms": 3719.7771,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2992.847100000001
+      },
+      {
+        "ms": 3691.1814,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2967.5910999999974
+      },
+      {
+        "ms": 3675.7693,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2963.1967999999997
+      },
+      {
+        "ms": 3736.6477,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3009.1611999999996
+      },
+      {
+        "ms": 3617.9614,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2906.19359999999
+      },
+      {
+        "ms": 4059.0956,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3266.3729
+      },
+      {
+        "ms": 3630.1783,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2918.3693999999973
+      },
+      {
+        "ms": 3620.7545,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2909.780100000008
+      },
+      {
+        "ms": 3615.6867,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2907.2464000000045
+      },
+      {
+        "ms": 3694.3841,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2972.610699999999
+      },
+      {
+        "ms": 3705.2386,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 2978.9237999999973
+      },
+      {
+        "ms": 4063.1935,
+        "queries": 2000,
+        "connections": 0,
+        "maxima": 0,
+        "sqlMs": 3278.467400000002
+      }
+    ]
+  },
+  {
+    "name": "accept_50",
+    "rows": 50,
+    "warmup": 2,
+    "samples": [
+      {
+        "ms": 993.0848,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 739.9688000000003
+      },
+      {
+        "ms": 907.5336,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 661.7075
+      },
+      {
+        "ms": 949.0974,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 691.5801
+      },
+      {
+        "ms": 895.7303,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 651.721
+      },
+      {
+        "ms": 903.5691,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 660.7659
+      },
+      {
+        "ms": 876.7635,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 645.5329999999998
+      },
+      {
+        "ms": 937.653,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 695.3262000000004
+      },
+      {
+        "ms": 880.7205,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 650.7959999999998
+      },
+      {
+        "ms": 857.895,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 629.9641
+      },
+      {
+        "ms": 857.8694,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 632.5599000000001
+      },
+      {
+        "ms": 1139.8674,
+        "queries": 421,
+        "connections": 6,
+        "maxima": 1,
+        "sqlMs": 854.2314000000003
+      }
+    ]
+  }
+]

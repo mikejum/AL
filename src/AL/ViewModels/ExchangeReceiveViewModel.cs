@@ -1,8 +1,6 @@
-using System.Collections.Generic;
 using System.Data;
 using AL.Data;
 using AL.Services;
-using AL.Views;
 
 namespace AL.ViewModels;
 
@@ -47,7 +45,7 @@ public sealed class ExchangeReceiveViewModel : CurrentObjectsViewModel
     /// Строки выбора контрагента здесь нет — он выбран раньше.
     /// </summary>
     public override string HeaderText
-        => Step(2, AL.Services.Lang.F("Выбрать объекты контрагента «{0}» (получение)", _counterpartyName));
+        => Step(2, AL.Services.Lang.T("Выбрать объекты для получения"));
 
     /// <summary>
     /// ОТБОР ЗАПЕРТ НА ФАКТИЧЕСКИХ (решение пользователя) — и у своего контрагента, и у чужого.
@@ -91,6 +89,9 @@ public sealed class ExchangeReceiveViewModel : CurrentObjectsViewModel
 
     /// <summary>Список показывает объекты контрагента: он назван в первом окне.</summary>
     protected override object? SubjectFilterId() => _counterpartyId == 0 ? null : _counterpartyId;
+
+    /// <summary>План с фактом в одном выборе – кнопка притушена, в правом меню действия нет (11.10.2026).</summary>
+    protected override bool SamePlannedKindOnly => true;
 
     /// <summary>Открыть окно операции обмена.</summary>
     public override bool RunSelectionAction(IReadOnlyList<DataRowView> rows)
@@ -137,8 +138,14 @@ public sealed class ExchangeReceiveViewModel : CurrentObjectsViewModel
         // задаются названиями (их ещё нет в списках). Открываем окно ручного ввода обмена.
         if (_given.Count == 0 && taken.Count == 0)
         {
-            var manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
-                _counterpartyId, _counterpartyName);
+            // Окно строится в области чтения – одним соединением (18.10.2026).
+            ManualExchangeViewModel manual;
+            using (Repo.ReadMemo())
+            {
+                manual = new ManualExchangeViewModel(Repo, AppState, Dialog, _shell,
+                    _counterpartyId, _counterpartyName);
+            }
+
             if (_shell.ShowModal(manual) == true)
             {
                 Load();
@@ -161,13 +168,16 @@ public sealed class ExchangeReceiveViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var editor = new ExchangeOperationViewModel(
-            Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
-            _counterpartyId, _counterpartyName, _given, taken);
-
-        if (!editor.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        ExchangeOperationViewModel editor;
+        using (Repo.ReadMemo())
         {
-            return false;
+            editor = new ExchangeOperationViewModel(Repo, Dialog, _shell, subjectId, AppState.CurrentSubjectName,
+                _counterpartyId, _counterpartyName, _given, taken);
+            if (!editor.Load())
+            {
+                return false;
+            }
         }
 
         if (_shell.ShowModal(editor) != true)

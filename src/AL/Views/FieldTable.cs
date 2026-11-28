@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -62,6 +59,9 @@ public static class FieldTable
     /// образец меняется на каждом шаге навигации (это поля текущего объекта), а столбцы у
     /// всех объектов одни и те же, и пересборка сбрасывала бы ширины, заданные пользователем.
     /// </summary>
+    /// <summary>Множитель ширины по умолчанию у столбца с комбобоксом в ячейке (решение пользователя, 15.10.2026).</summary>
+    public const double ComboWidthFactor = 1.5;
+
     private static void BuildColumns(DataGrid grid, IReadOnlyList<FieldEntry>? sample)
     {
         if (sample is null || sample.Count == 0)
@@ -72,14 +72,23 @@ public static class FieldTable
 
         if (SameColumns(grid, sample))
         {
+            for (var i = 0; i < sample.Count; i++) BindActionCaption(grid.Columns[i], sample[i]);
             return;
         }
 
         grid.Columns.Clear();
 
+        // ПОДСКАЗКА ЯРЛЫКА ОКНА НЕ ПРОСАЧИВАЕТСЯ В ТАБЛИЦУ (замечание пользователя, 04.10.2026): у ячейки без своей
+        // подсказки поиск шёл вверх до ярлыка «Было»/«Станет» – на всякой ячейке всплывало «Переключение ярлыков».
+        // Невидимая подсказка самой таблицы останавливает поиск; у ячеек со своей подсказкой она не мешает.
+        if (grid.ToolTip is null)
+        {
+            grid.ToolTip = new ToolTip { Visibility = Visibility.Collapsed };
+        }
+
         // Столбцы не растягиваются под окно — не поместились, значит прокрутка (как у GridColumns).
         ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Auto);
-        grid.CanUserResizeColumns = true;
+        // Разрешение растягивать столбцы принадлежит окну; при пересборке его не переключаем.
 
         // ЗАГОЛОВКИ – МАЛИНОВЫЕ, как в таблицах «Станет» прочих действий (решение пользователя,
         // 25.09.2026): прежде столбцы брали чёрную шапку формы (GridEditorHeader) у таблицы. Подсказку
@@ -99,7 +108,7 @@ public static class FieldTable
                 // ЗАГОЛОВОК — ПЕРЕВЕДЁННОЕ ИМЯ ПОЛЯ, как в шапке формы. Обратно в русское
                 // общий механизм ввода переводит сам (EditFlow.FieldOf → Lang.Ru), и по нему
                 // же строка находит своё поле (FieldTableRow.FieldForColumn).
-                Header = Lang.Field(TraitTooltipConverter.ShortOf(field.Name)),
+                Header = Lang.Field(AL.Data.ObjectStorage.FieldCaption(TraitTooltipConverter.ShortOf(field.Name))),
                 // Свойство названия — тот же выпадающий словарь, что в форме: это окно ввода, а не
                 // список (решение пользователя, 11.09.2026).
                 CellTemplate = Cell(i, view),
@@ -110,6 +119,7 @@ public static class FieldTable
                 IsReadOnly = icon,
                 HeaderStyle = header
             };
+            BindActionCaption(column, field);
 
             // ОБЩЕЕ ПРАВИЛО ШИРИН, БЕЗ РАСТЯЖЕНИЯ (решение пользователя, 16.09.2026, по тесту № 43):
             // у каждого столбца своя ширина по умолчанию, лишнее место остаётся справа, при
@@ -133,11 +143,25 @@ public static class FieldTable
                 column.Width = new DataGridLength(i == firstText ? GridColumns.DefaultFirstText : GridColumns.DefaultText);
             }
 
+            // КОМБОБОКС В ЯЧЕЙКЕ – ШИРИНА ПО УМОЛЧАНИЮ ×1,5 (решение пользователя, 15.10.2026): число и список единиц, словарь, выбор в
+            // ячейке – обычной ширины им тесно. Без комбобокса – обычная; значковые столбцы – по содержимому.
+            if (!icon && field.HasComboBox && column.Width.IsAbsolute)
+            {
+                column.Width = new DataGridLength(column.Width.Value * ComboWidthFactor);
+            }
+
             grid.Columns.Add(column);
         }
     }
 
     /// <summary>Столбцы уже стоя́т ровно по этому образцу (те же имена в том же порядке)?</summary>
+    private static void BindActionCaption(DataGridColumn column, FieldEntry field)
+    {
+        if (field.FieldGroup == ActionPriceFields.Group)
+            BindingOperations.SetBinding(column, DataGridColumn.HeaderProperty,
+                new Binding(nameof(FieldEntry.Name)) { Source = field, Converter = new LocFieldConverter() });
+    }
+
     private static bool SameColumns(DataGrid grid, IReadOnlyList<FieldEntry> sample)
     {
         if (grid.Columns.Count != sample.Count)
@@ -147,7 +171,7 @@ public static class FieldTable
 
         for (var i = 0; i < sample.Count; i++)
         {
-            if (!string.Equals(grid.Columns[i].Header as string, Lang.Field(TraitTooltipConverter.ShortOf(sample[i].Name)),
+            if (!string.Equals(grid.Columns[i].Header as string, Lang.Field(AL.Data.ObjectStorage.FieldCaption(TraitTooltipConverter.ShortOf(sample[i].Name))),
                     StringComparison.Ordinal))
             {
                 return false;
@@ -171,6 +195,16 @@ public static class FieldTable
         return -1;
     }
 
+    private static DataGridCell? FindCell(DependencyObject? d)
+    {
+        while (d is not null and not DataGridCell)
+        {
+            d = System.Windows.Media.VisualTreeHelper.GetParent(d);
+        }
+
+        return d as DataGridCell;
+    }
+
     /// <summary>
     /// Шаблон ячейки: содержимым ячейки становится САМО ПОЛЕ (строка отдаёт его по номеру
     /// столбца), а вид ему выбирает общий селектор формы. Через ContentPresenter, потому что
@@ -185,6 +219,17 @@ public static class FieldTable
         {
             presenter.SetValue(ContentPresenter.ContentTemplateSelectorProperty, selector);
         }
+
+        // ПОДСКАЗКА С ЕДИНИЦЕЙ – У САМОЙ ЯЧЕЙКИ (замечание пользователя, 04.10.2026): у ячейки «Единица измерения» –
+        // выбранная единица, и над краями ячейки, и при переходе клавиатурой. Привязка – через строку: ячейки переиспользуются.
+        presenter.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler((sender, _) =>
+        {
+            if (FindCell(sender as DependencyObject) is { } cell
+                && BindingOperations.GetBindingExpression(cell, FrameworkElement.ToolTipProperty) is null)
+            {
+                cell.SetBinding(FrameworkElement.ToolTipProperty, new Binding($"[{index}].{nameof(FieldEntry.UnitTip)}"));
+            }
+        }));
 
         var template = new DataTemplate { VisualTree = presenter };
         template.Seal();

@@ -1,6 +1,4 @@
-﻿using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
+﻿using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -21,22 +19,27 @@ public partial class BalanceReportView : UserControl
     /// <summary>Отрицательные числа в отчёте — ярко-красным (тот же приём, что в списках объектов).</summary>
     private static readonly NegativeToRedBrushConverter NegRed = new();
 
-    /// <summary>Родство столбца формы с текущим → фон ячейки (цвета те же, что у строк таблицы).</summary>
-    private static readonly FormRelationBrushConverter FormRel = new();
-
     public BalanceReportView()
     {
         InitializeComponent();
+        _formGrid = new TransposedFormGrid(FormGrid, this, nameof(BalanceReportViewModel.FormRelations), i => Vm?.SetFormColumn(i), ReportKey + ": форма");
         DataContextChanged += OnDataContextChanged;
+        _chartPane = new ChartPane(ReportBody, ChartSplitter, ChartView, BalanceReportViewModel.ChartShownKey + ": доля");
+        // Диаграмма следует за выбранной строкой (ветвь); столбец – только выбор в списке «Столбец» (решение пользователя, 25.10.2026;
+        // прежде, с 23.10.2026, – и столбец ячейки).
+        Grid.CurrentCellChanged += (_, _) => Vm?.FollowChart(null);
     }
+
+    /// <summary>Диаграмма рядом с таблицей (решение пользователя, 23.10.2026).</summary>
+    private readonly ChartPane _chartPane;
 
     private BalanceReportViewModel? Vm => DataContext as BalanceReportViewModel;
 
     /// <summary>Отпустить подписку на ширины прежнего набора столбцов (см. BuildColumns).</summary>
     private System.Action? _widthsRelease;
 
-    /// <summary>Номер сборки формы, по которой построены её столбцы (-1 — столбцов нет).</summary>
-    private int _formVersionBuilt = -1;
+    /// <summary>Таблица режима «Форма» – общий механизм повёрнутой таблицы (15.10.2026).</summary>
+    private readonly TransposedFormGrid _formGrid;
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
@@ -50,6 +53,7 @@ public partial class BalanceReportView : UserControl
             newVm.PropertyChanged += OnVmPropertyChanged;
             BuildColumns();
             BuildFormColumns();
+            _chartPane.Apply(newVm.ChartShown);
             // При открытии отчёта — сразу активная (синяя) первая строка под фокусом.
             ActivateSelectedRow();
         }
@@ -75,6 +79,11 @@ public partial class BalanceReportView : UserControl
         {
             SyncGridSelection();
             SyncFormColumn();
+            Vm?.FollowChart(null);
+        }
+        else if (e.PropertyName == nameof(BalanceReportViewModel.ChartShown))
+        {
+            _chartPane.Apply(Vm?.ChartShown == true);
         }
     }
 
@@ -136,62 +145,18 @@ public partial class BalanceReportView : UserControl
     }
 
     /// <summary>
-    /// ТЕКУЩИЙ СТОЛБЕЦ ФОРМЫ СЛЕДУЕТ ЗА ВЫБРАННОЙ СТРОКОЙ. Форма — повёрнутая таблица: строка
-    /// отчёта там стала столбцом, и кнопки перехода по записям (◄ ► и счётчик «2 / 4») должны
-    /// двигать именно столбец. Иначе счётчик менялся, а в форме не двигалось ничего.
+    /// ТЕКУЩИЙ СТОЛБЕЦ ФОРМЫ СЛЕДУЕТ ЗА ВЫБРАННОЙ СТРОКОЙ: строка отчёта в форме стала столбцом, и кнопки перехода по записям
+    /// (◄ ► и счётчик) должны двигать именно его.
     /// </summary>
     private void SyncFormColumn()
     {
-        if (_formSyncing || Vm is null || !Vm.IsFormMode)
+        if (Vm is null || !Vm.IsFormMode)
         {
             return;
         }
 
-        var idx = Vm.Selected is null ? -1 : Vm.Rows.IndexOf(Vm.Selected);
-        var colIndex = idx + FormFixedColumns;
-        if (idx < 0 || colIndex >= FormGrid.Columns.Count)
-        {
-            return;
-        }
-
-        var column = FormGrid.Columns[colIndex];
-
-        // Подсветку ставим ВСЕГДА: пересборка формы её сбрасывает, и вернуть надо даже тогда,
-        // когда курсор и так стои́т в нужном столбце.
-        Vm.SetFormColumn(idx);
-
-        if (ReferenceEquals(FormGrid.CurrentCell.Column, column))
-        {
-            return;
-        }
-
-        // Строку оставляем ту же, на которой стоял курсор; её ещё нет — берём первую.
-        var item = FormGrid.CurrentCell.Item;
-        if (item is null || item == System.Windows.Data.CollectionView.NewItemPlaceholder
-            || FormGrid.Items.IndexOf(item) < 0)
-        {
-            item = FormGrid.Items.Count > 0 ? FormGrid.Items[0] : null;
-        }
-
-        if (item is null)
-        {
-            return;
-        }
-
-        _formSyncing = true;
-        try
-        {
-            FormGrid.CurrentCell = new DataGridCellInfo(item, column);
-            FormGrid.ScrollIntoView(item, column);
-        }
-        finally
-        {
-            _formSyncing = false;
-        }
+        _formGrid.SyncColumn(Vm.Selected is null ? -1 : Vm.Rows.IndexOf(Vm.Selected));
     }
-
-    /// <summary>Идёт согласование текущей ячейки формы с выбранной строкой — не зациклиться.</summary>
-    private bool _formSyncing;
 
     /// <summary>Собрать столбцы DataGrid по описанию из view-модели (двухстрочная шапка).</summary>
     private void BuildColumns()
@@ -202,12 +167,15 @@ public partial class BalanceReportView : UserControl
         }
 
         Grid.Columns.Clear();
+        // СТРОКА ЕДИНИЦ – под строкой поля, за чертой, во ВСЕХ столбцах, если единица есть хоть у одного (решение
+        // пользователя, 08.10.2026): «Обороты+ / К / штуки»; столбцы без единицы – пустая строка, черта сплошная.
+        var withUnits = Vm.Columns.Any(c => c.UnitLine.Length > 0);
         foreach (var col in Vm.Columns)
         {
             var column = new DataGridTextColumn
             {
                 Binding = new Binding("[" + col.Key + "]"),
-                Header = MakeHeader(col.GroupLine1, col.GroupLine2, col.FieldCaption, col.ComboLine),
+                Header = MakeHeader(col.GroupLine1, col.GroupLine2, col.FieldCaption, col.ComboLine, withUnits ? col.UnitLine : null),
                 HeaderStyle = ReportHeaderStyle(),
                 // Ширины в пикселях, раздвигаются мышью — как во всех таблицах (GridColumns).
                 // Изменённые пользователем ширины запоминаются (GridStatePersistence, ниже).
@@ -253,7 +221,7 @@ public partial class BalanceReportView : UserControl
                 column.ElementStyle = style;
             }
 
-            Grid.Columns.Add(column);
+            Grid.Columns.Add(col.Key == "char" ? ReportTreeColumn.From(column, "[char]") : column);
         }
 
         // ШИРИНА ПО ЗАГОЛОВКУ И СОДЕРЖИМОМУ, но не шире предела (решение пользователя, 13.09.2026).
@@ -318,7 +286,8 @@ public partial class BalanceReportView : UserControl
                     {
                         Measure(Lang.T(desc.GroupLine1), FontWeights.SemiBold),
                         Measure(string.IsNullOrEmpty(desc.GroupLine2) ? null : Lang.T(desc.GroupLine2), FontWeights.SemiBold),
-                        Measure(Abbrev(desc.FieldCaption), FontWeights.Normal)
+                        Measure(Abbrev(desc.FieldCaption), FontWeights.Normal),
+                        Measure(desc.UnitLine, FontWeights.Normal)
                     }
                     .Concat((desc.ComboLine ?? string.Empty).Split('\n').Select(l => Measure(l, FontWeights.SemiBold)))
                     .Max();
@@ -331,6 +300,12 @@ public partial class BalanceReportView : UserControl
                     .DefaultIfEmpty(0d)
                     .Max()
                 : 0d;
+
+            // Дерево: кружок и отступ шире пробелов подписи.
+            if (desc.Key == "char")
+            {
+                content += ReportTreeColumn.ExtraWidth;
+            }
 
             var width = System.Math.Max(header + HeaderPad, content + CellPad);
             Grid.Columns[i].Width = new DataGridLength(System.Math.Clamp(width, GridColumns.MinAny, MaxFitWidth));
@@ -432,163 +407,21 @@ public partial class BalanceReportView : UserControl
     private const string ReportKey = "Остатки и обороты";
 
     /// <summary>
-    /// Число столбцов формы ПЕРЕД столбцами значений. Постоянных в разметке два («Фаза» и
-    /// «Измеритель»), а перед ними встают столбцы значений заголовка — по одному на каждое
-    /// вынесенное в заголовок свойство, приклеенные наравне с прочими. Число их зависит от
-    /// отчёта, поэтому и счёт не постоянный.
-    /// </summary>
-    private int FormFixedColumns => 2 + _formNameColumns;
-
-    /// <summary>Сколько столбцов значений заголовка вставлено слева (их вставляет BuildFormColumns).</summary>
-    private int _formNameColumns;
-
-    /// <summary>
-    /// Столбцы ЗНАЧЕНИЙ формы: по одному на строку отчёта, подпись — значение этой строки
-    /// («Я сам», «2026-08-15», …). Число их зависит от отчёта, поэтому строятся в коде — как и
-    /// столбцы самой таблицы. Здесь же строятся столбцы значений ЗАГОЛОВКА (слева): их столько,
-    /// сколько свойств вынесено в заголовок, считая приклеенные. Постоянных в разметке два —
-    /// «Фаза» и «Измеритель».
+    /// Столбцы ФОРМЫ (повёрнутой таблицы) – общим механизмом (<see cref="TransposedFormGrid"/>, 15.10.2026). Пока форма не показана,
+    /// столбцы не строятся: их столько же, сколько строк в отчёте, а пересобирать невидимую сетку на каждую букву поиска незачем.
     /// </summary>
     private void BuildFormColumns()
     {
-        // Пока форма не показана, столбцы не строим: их столько же, сколько строк в отчёте, и
-        // пересобирать их на каждую букву в поиске (ApplyFilter → RebuildForm) ради невидимой
-        // сетки незачем. Переключились на форму — соберём тогда (см. OnVmPropertyChanged).
         if (Vm is null || !Vm.IsFormMode)
         {
-            // Прежние столбцы значений убираем: они привязаны к полям УЖЕ ДРУГОЙ таблицы
-            // формы, и в невидимой сетке такие привязки только сорят в отладочный вывод.
-            while (FormGrid.Columns.Count > FormFixedColumns)
-            {
-                FormGrid.Columns.RemoveAt(FormGrid.Columns.Count - 1);
-            }
-
-            // Столбцов больше нет — собирать их заново придётся при любом возвращении в форму,
-            // даже если сама форма с тех пор не менялась.
-            _formVersionBuilt = -1;
+            _formGrid.Clear();
             return;
         }
 
-        // ДВАЖДЫ ОДНО И ТО ЖЕ НЕ СОБИРАЕМ. Переключение режима приходит сюда двумя вестями
-        // подряд (сборка формы и сам признак режима), а столбцов здесь столько же, сколько
-        // строк в отчёте: на большом отчёте вторая сборка — это тысячи столбцов впустую.
-        if (Vm.FormColumnsVersion == _formVersionBuilt)
-        {
-            return;
-        }
-
-        _formVersionBuilt = Vm.FormColumnsVersion;
-
-        // СТОЛБЦЫ ЗНАЧЕНИЙ ЗАГОЛОВКА. Пересобираем их вместе со столбцами значений: свойства
-        // заголовка меняются при провале по уровням и при смене настроек.
-        while (_formNameColumns > 0)
-        {
-            FormGrid.Columns.RemoveAt(0);
-            _formNameColumns--;
-        }
-
-        foreach (var n in Vm.FormNameColumns)
-        {
-            FormGrid.Columns.Insert(_formNameColumns, new DataGridTextColumn
-            {
-                // Заголовок — ИМЯ СВОЙСТВА: через Lang.Field, как в шапке режима таблицы
-                // (встроенные переводятся, пользовательские остаются как названы).
-                Header = Lang.Field(n.Caption),
-                Binding = new Binding("[" + n.Key + "]"),
-                Width = DataGridLength.Auto,
-                MinWidth = 140,
-                ElementStyle = (Style?)TryFindResource(
-                    n.RightAlign ? "FormNameCellRight" : "FormNameCell")
-            });
-            _formNameColumns++;
-        }
-
-        while (FormGrid.Columns.Count > FormFixedColumns)
-        {
-            FormGrid.Columns.RemoveAt(FormGrid.Columns.Count - 1);
-        }
-
-        var index = -1;
-        foreach (var c in Vm.FormColumns)
-        {
-            index++;
-
-            // Числа — вправо, отрицательные ярко-красным; на выделенной строке — белым.
-            // Ровно как в самой таблице (см. BuildColumns).
-            var style = new Style(typeof(TextBlock));
-            style.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right));
-            style.Setters.Add(new Setter(TextBlock.PaddingProperty, new Thickness(6, 0, 8, 0)));
-            style.Setters.Add(new Setter(TextBlock.ForegroundProperty,
-                new Binding("Text")
-                {
-                    RelativeSource = new RelativeSource(RelativeSourceMode.Self),
-                    Converter = NegRed
-                }));
-            SelectedText.WhiteOnSelection(style);
-
-            // ПОДСВЕТКА СТОЛБЦА. Фон ячейки берётся из общего списка родства (у view-модели),
-            // а НОМЕР СВОЕГО столбца передаётся параметром — он задаётся здесь, при построении,
-            // и потому у каждого столбца свой. Список заменяется целиком, и по смене ссылки
-            // перерисовываются сразу все ячейки.
-            var cellStyle = new Style(typeof(DataGridCell));
-            cellStyle.Setters.Add(new Setter(DataGridCell.BackgroundProperty,
-                new Binding("DataContext.FormRelations")
-                {
-                    RelativeSource = new RelativeSource(RelativeSourceMode.FindAncestor)
-                    {
-                        AncestorType = typeof(DataGrid)
-                    },
-                    Converter = FormRel,
-                    ConverterParameter = index
-                }));
-
-            // Свой фон перекрыл бы штатную подсветку выделения — возвращаем её триггерами.
-            // Условий ДВА (как всюду в Системе, см. SelectedText): потеряв фокус, выделение из
-            // синего становится светло-серым, и безусловный триггер оставил бы ячейку синей
-            // под чёрным текстом — текст-то белеет только у АКТИВНОГО выделения.
-            var selectedActive = new MultiTrigger();
-            selectedActive.Conditions.Add(new Condition(DataGridCell.IsSelectedProperty, true));
-            selectedActive.Conditions.Add(new Condition(Selector.IsSelectionActiveProperty, true));
-            selectedActive.Setters.Add(new Setter(DataGridCell.BackgroundProperty,
-                SystemColors.HighlightBrush));
-            cellStyle.Triggers.Add(selectedActive);
-
-            var selectedInactive = new MultiTrigger();
-            selectedInactive.Conditions.Add(new Condition(DataGridCell.IsSelectedProperty, true));
-            selectedInactive.Conditions.Add(new Condition(Selector.IsSelectionActiveProperty, false));
-            selectedInactive.Setters.Add(new Setter(DataGridCell.BackgroundProperty,
-                SystemColors.InactiveSelectionHighlightBrush));
-            cellStyle.Triggers.Add(selectedInactive);
-
-            FormGrid.Columns.Add(new DataGridTextColumn
-            {
-                CellStyle = cellStyle,
-                Binding = new Binding("[" + c.Key + "]"),
-                // Подпись переносится по словам: значение строки бывает длинным
-                // («Заначка на чёрный день»), а обрезать его нельзя — по нему и читают столбец.
-                Header = new TextBlock
-                {
-                    Text = c.Caption,
-                    TextWrapping = TextWrapping.Wrap,
-                    TextAlignment = TextAlignment.Center
-                },
-                Width = new DataGridLength(110),
-                MinWidth = GridColumns.MinAny,
-                CanUserSort = false,
-                ElementStyle = style
-            });
-        }
-
-        // Столбцы собраны — поставить запись и столбец. ОТЛОЖЕННО: строки формы добавляются
-        // сразу после столбцов, и без задержки ставить курсор было бы некуда.
-        Dispatcher.BeginInvoke(new System.Action(SyncFormPosition),
-            System.Windows.Threading.DispatcherPriority.Background);
+        _formGrid.Build(Vm.Form, SyncFormPosition);
     }
 
-    /// <summary>
-    /// Поставить в форме ЗАПИСЬ (строку) и текущий столбец. Пересобрав строки, сетка сбрасывает
-    /// выделение — счётчик показал бы «0 / N»; ставим первую строку, если своей нет.
-    /// </summary>
+    /// <summary>Поставить в форме запись и текущий столбец (выбранная строка отчёта).</summary>
     private void SyncFormPosition()
     {
         if (Vm is null || !Vm.IsFormMode)
@@ -596,63 +429,7 @@ public partial class BalanceReportView : UserControl
             return;
         }
 
-        if (FormGrid.Items.Count > 0 && FormGrid.SelectedIndex < 0)
-        {
-            FormGrid.SelectedIndex = 0;
-        }
-
-        SyncFormColumn();
-    }
-
-    /// <summary>Запись формы сменилась (щелчком или кнопками перехода) — показать её.</summary>
-    private void OnFormSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (FormGrid.SelectedItem is not { } row)
-        {
-            return;
-        }
-
-        FormGrid.ScrollIntoView(row);
-
-        // Курсор ЯЧЕЙКИ — на выбранную запись, столбец тот же (подсветка столбца не мигнёт).
-        // Иначе после кнопок перехода стрелки ↑↓ шли бы от прежней строки: выделение по строке
-        // курсор ячейки за собой не тянет.
-        var column = FormGrid.CurrentCell.Column;
-        if (column is not null && !ReferenceEquals(FormGrid.CurrentCell.Item, row))
-        {
-            _formSyncing = true;
-            try
-            {
-                FormGrid.CurrentCell = new DataGridCellInfo(row, column);
-            }
-            finally
-            {
-                _formSyncing = false;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Текущая ячейка формы сменилась — сообщаем view-модели НОМЕР СТОЛБЦА, и та пересчитывает
-    /// родство (подсветку). Именно ячейка: выделение в таблице строчное, и по нему столбец не
-    /// определить. Первые столбцы формы постоянные (подписи) — на них подсветки нет.
-    /// </summary>
-    private void OnFormCurrentCellChanged(object? sender, System.EventArgs e)
-    {
-        if (_formSyncing || Vm is null)
-        {
-            return;
-        }
-
-        // Курсор ушёл в столбец ПОДПИСЕЙ (или сетка пересобирается) — подсветку НЕ снимаем:
-        // столбец, на котором стоя́л пользователь, остаётся подсвеченным, пока он не выберет
-        // другой. Снимать её на каждый заход в «Название» значило бы мигать без причины.
-        var column = FormGrid.CurrentCell.Column;
-        var idx = column is null ? -1 : FormGrid.Columns.IndexOf(column) - FormFixedColumns;
-        if (idx >= 0)
-        {
-            Vm.SetFormColumn(idx);
-        }
+        _formGrid.SyncPosition(Vm.Selected is null ? -1 : Vm.Rows.IndexOf(Vm.Selected));
     }
 
     /// <summary>Стиль шапки столбцов отчёта: свой шаблон без штатных полей/гриппера (в разметке
@@ -670,6 +447,9 @@ public partial class BalanceReportView : UserControl
     /// у грида): название свойства и обозначения числовых полей стоят на одном уровне со строками.</summary>
     private const double FieldRowHeight = 26;
 
+    /// <summary>Высота строки единиц под строкой поля (решение пользователя, 08.10.2026).</summary>
+    private const double UnitRowHeight = 22;
+
     /// <summary>
     /// Шапка столбца сверху вниз: вынесенное в заголовок свойство (только в перекрёстном
     /// отчёте) — ПО ЦЕНТРУ всего места над измерителем; группа (Остатки/Обороты) жирным
@@ -678,7 +458,7 @@ public partial class BalanceReportView : UserControl
     /// Так измерители всех столбцов стоя́т на одной высоте независимо от длины имени над ними.
     /// Столбец свойства (первый) — только название, по центру всей шапки и БЕЗ черты.
     /// </summary>
-    private static object MakeHeader(string groupLine1, string groupLine2, string field, string comboLine = "")
+    internal static object MakeHeader(string groupLine1, string groupLine2, string field, string comboLine = "", string? unitLine = null)
     {
         // ВАЖНО: у окна есть поле Grid (x:Name таблицы), которое перекрывает имя типа Grid, поэтому
         // тип и его attached-свойства указываем полным именем System.Windows.Controls.Grid.
@@ -694,11 +474,16 @@ public partial class BalanceReportView : UserControl
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = GroupRowHeight });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(FieldRowHeight) });
+            if (unitLine is not null)
+            {
+                grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(UnitRowHeight) });
+            }
+
             // ИМЯ ПОЛЯ — через Lang.Field: встроенные («Название», «Контрагент») переводятся,
             // пользовательские остаются как их назвал человек.
             var name = HeaderLine(Lang.Field(field), bold: true, black: true, wrap: true);
             name.VerticalAlignment = VerticalAlignment.Center;
-            System.Windows.Controls.Grid.SetRowSpan(name, 2);
+            System.Windows.Controls.Grid.SetRowSpan(name, grid.RowDefinitions.Count);
             grid.Children.Add(name);
             return grid;
         }
@@ -740,6 +525,10 @@ public partial class BalanceReportView : UserControl
         }
 
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(FieldRowHeight) });
+        if (unitLine is not null)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(UnitRowHeight) });
+        }
 
         var measureRow = hasCombo ? comboLines.Length : 0;
         var fieldRow = measureRow + 1;
@@ -823,6 +612,24 @@ public partial class BalanceReportView : UserControl
         System.Windows.Controls.Grid.SetRow(cell, fieldRow);
         grid.Children.Add(cell);
 
+        // ЕДИНИЦА – своей строкой под полем, за такой же чертой (решение пользователя, 08.10.2026). Название единицы –
+        // как записано в «Единицах измерения» (строчными), не переводится.
+        if (unitLine is not null)
+        {
+            var unit = HeaderLine(unitLine, bold: false, black: true);
+            unit.VerticalAlignment = VerticalAlignment.Center;
+            var unitCell = new Border
+            {
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xC0, 0xC0, 0xC0)),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true,
+                Child = unit
+            };
+            System.Windows.Controls.Grid.SetRow(unitCell, fieldRow + 1);
+            grid.Children.Add(unitCell);
+        }
+
         return grid;
     }
 
@@ -855,22 +662,33 @@ public partial class BalanceReportView : UserControl
     /// названия с этими же сокращениями в скобках («Количество (К)») стоя́т в первом окне, где
     /// поля выбирают, — там и место есть, и смотрят туда осознанно.
     /// </summary>
-    private static string Abbrev(string field) => field switch
+    internal static string Abbrev(string field) => field switch
     {
         // Сокращения — наши, переводятся словарём. ПРОЧЕЕ — имя поля: через Lang.Field, иначе
         // пользовательское название переписывалось бы общим словарём (см. HeaderLine).
         "Количество" => Lang.T("К"),
         "Масса" => Lang.T("М"),
         "Номинал" => Lang.T("Н"),
+        // Объём, длина, площадь (этап 6 «новых измерителей»).
+        "Объём" => Lang.T("О"),
+        "Длина" => Lang.T("Д"),
+        "Площадь" => Lang.T("П"),
         "Стоимость" => Lang.T("Ст"),
-        "Рабочее время" => Lang.T("Рв"),
+        "Себестоимость" => Lang.T("Сс"),
+        "Труд" => Lang.T("Тр"),   // в отчётах – «Тр» (решение пользователя, 21.10.2026)
+        "Потребленное время" => Lang.T("Пв"),   // 14.10.2026
+        "Отработанное время" => Lang.T("Ов"),
+        "Износ" => Lang.T("Из"),
+        "Прибыль/Убыток" => Lang.T("П/У"),   // 11.10.2026
+        "Число объектов" => Lang.T("Чо"),   // 12.10.2026
         _ => Lang.Field(field)
     };
 
     /// <summary>Подсказка к сокращению поля в шапке (см. <see cref="Abbrev"/>); прочим полям – нет.</summary>
     private static string? FieldTip(string field) => field switch
     {
-        "Количество" or "Масса" or "Номинал" or "Стоимость" or "Рабочее время" => Lang.T(field),
+        "Количество" or "Масса" or "Номинал" or "Объём" or "Длина" or "Площадь" or "Стоимость" or "Себестоимость" or "Износ" or "Прибыль/Убыток" or "Число объектов" or "Потребленное время" or "Отработанное время" => Lang.T(field),
+        "Труд" => Lang.T(AL.Data.WorkTimeRule.Tip),
         _ => null
     };
 
@@ -898,6 +716,12 @@ public partial class BalanceReportView : UserControl
     /// </summary>
     private void OnGridDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        // Двойное нажатие на кружок дерева – два переключения кружком, провала (раскрытия) сверху не нужно.
+        if (ReportTreeColumn.IsToggle(e.OriginalSource as DependencyObject))
+        {
+            return;
+        }
+
         if (e.OriginalSource is DependencyObject src && !InsideCell(src))
         {
             return;
@@ -946,6 +770,13 @@ public partial class BalanceReportView : UserControl
     /// </summary>
     private void OnViewKeyDown(object sender, KeyEventArgs e)
     {
+        if (Keyboard.Modifiers == ModifierKeys.Shift && e.Key == Key.Space && Vm is not null && Keyboard.FocusedElement is not TextBox)
+        {
+            e.Handled = true;
+            Vm.ToggleHideEmptyBranchesCommand.Execute(null);   // Shift+Пробел (12.10.2026)
+            return;
+        }
+
         if (Keyboard.Modifiers != ModifierKeys.Control || Vm is null)
         {
             return;
@@ -970,20 +801,8 @@ public partial class BalanceReportView : UserControl
     {
         var ctrl = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
 
-        // Ctrl+Стрелка вверх — подъём на уровень ВВЕРХ (как кнопка «▲»). Прежде то же делал
-        // и Ctrl+Enter, но эта пара стала ОБЩЕЙ клавишей «нажать кнопку действия» на всех
-        // экранах (MainWindow.OnWindowPreviewKeyDown), и держать её здесь за другое значило
-        // бы завести единственное исключение из общего правила.
-        if (ctrl && e.Key == Key.Up)
-        {
-            e.Handled = true;
-            Vm?.UpCommand.Execute(null);
-            return;
-        }
-
-        // Просто Enter (БЕЗ Ctrl) — провал на уровень вниз, в выбранную строку (как двойной
-        // щелчок). Условие «без Ctrl» существенно: Ctrl+Enter — общая клавиша действия, и без
-        // проверки она проваливалась бы вниз там, где на этом экране кнопки действия нет.
+        // Просто Enter (БЕЗ Ctrl) – раскрыть либо свернуть ветвь выбранной строки (как двойной щелчок). Ctrl+Enter – общая
+        // клавиша действия, его не трогаем.
         if (!ctrl && e.Key == Key.Enter)
         {
             e.Handled = true;

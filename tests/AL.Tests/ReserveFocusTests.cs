@@ -1,7 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -86,14 +83,6 @@ public sealed class ReserveFocusTests : IDisposable
 
         public bool ShowWorkTime { get; set; }
 
-        public bool ShowElementaryIcon { get; set; }
-
-        public bool ShowSimpleIcon { get; set; }
-
-        public bool ShowNonPlannedIcon { get; set; }
-
-        public bool ShowUserTypeIcon { get; set; }
-
         public int TreeDepth { get; set; } = 10;
 
         public bool UseSystemTime { get; set; } = true;
@@ -123,6 +112,26 @@ public sealed class ReserveFocusTests : IDisposable
         => row is null ? 0 : Convert.ToInt32(row["ID"]);
 
     [Fact]
+    public void Переход_в_общие_Объекты_снимает_отборы_и_сохраняет_плановую_строку_при_первом_показе()
+    {
+        var state = new TestState { CurrentSubjectId = _db.Me };
+        var at = Moment();
+        _db.Repo.AddObjectsWithMerge(_db.Me, null, at,
+            new[] { new ObjectAddData(CatalogRef("Плановый резерв"), AppClock.FarFuture, 1, null, null) }, NoValues, NoValues);
+        var id = _db.Repo.GetObjectsInfo(_db.LiveObjectIds()).Single(o => o.Name.Trim() == "Плановый резерв").Id;
+        var window = new CurrentObjectsViewModel(_db.Repo, state, new SilentDialog());
+        window.SearchText = "несовпадающий поиск";
+        Assert.True(window.ShowAllObjects(id));
+        Assert.Equal(string.Empty, window.SearchText);
+        Assert.Equal(CurrentObjectsViewModel.PresenceAll, window.FilterPresence);
+        Assert.Null(window.FilterPlanned);
+        Assert.Equal(id, IdOf(window.SelectedRow));
+        window.Activate();
+        Assert.Equal(AppClock.FarFuture.Date, window.FilterDate);
+        Assert.Equal(id, IdOf(window.SelectedRow));
+    }
+
+    [Fact]
     public void Переход_выделяет_строку_в_окне_которое_ещё_не_открывали()
     {
         var state = new TestState { CurrentSubjectId = _db.Me };
@@ -131,7 +140,7 @@ public sealed class ReserveFocusTests : IDisposable
 
         // Окно НЕ открывали: именно так и бывает при переходе «Посмотреть резерв» — страница
         // меню есть, а окна ещё нет (замечено пользователем: «в других окнах не выделяет»).
-        var window = new AllObjectsViewModel(_db.Repo, state, new SilentDialog());
+        var window = ObjectListTestFactory.All(_db.Repo, state, new SilentDialog());
 
         Assert.True(window.RequestFocus(board));
         Assert.Equal(board, IdOf(window.SelectedRow as DataRowView));
@@ -148,7 +157,7 @@ public sealed class ReserveFocusTests : IDisposable
         var brick = Add("Кирпич", 10);
         var board = Add("Доска", 3);
 
-        var window = new AllObjectsViewModel(_db.Repo, state, new SilentDialog());
+        var window = ObjectListTestFactory.All(_db.Repo, state, new SilentDialog());
         window.Activate();
 
         // Просим выделить «Доску» — как это делает переход «Посмотреть резерв».

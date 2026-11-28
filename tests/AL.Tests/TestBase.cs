@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
+﻿using System.Data.OleDb;
 using System.IO;
 using AL.Data;
 using Microsoft.Extensions.Options;
@@ -58,6 +56,28 @@ public sealed class TestBase : IDisposable
         // ЧИСТЫЙ ЛИСТ. Эталон и так пуст, но очистка страхует от того, что в него однажды
         // попадут чужие данные: тест обязан начинаться с известного состояния.
         Repo.ClearAllData();
+        // Как при запуске приложения: единицы относятся к базе текущего теста,
+        // а не к уже закрытой базе предыдущей проверки.
+        UnitShow.Invalidate();
+        UnitShow.Init(Repo);
+
+        // ВВОД «ДОБАВИТЬ» – ПРЕЖНИМИ ПОЛЯМИ ИЗМЕРИТЕЛЕЙ (ветка units, 05.10.2026): галочка «Число + Ед.» живёт в
+        // настоящем settings.json пользователя; только в памяти, без записи. Тесты двух полей включают её сами.
+        AL.Services.UserSettings.Current.NumberUnitMode = false;
+
+        // «ПРИНУДИТЕЛЬНЫЙ РАСЧЁТ ТРУДОВОЙ СТОИМОСТИ» – СНЯТ (07.10.2026): галочка тоже живёт в settings.json пользователя (умолчание
+        // с 01.10.2026 – включена), и при ней всякая запись без «Работа выполнена» отказывала – так падали тесты «Изменить» и
+        // ReserveDragToAddTests по чужой причине. Тесты самой галочки включают её сами.
+        AL.Services.UserSettings.Current.ForceCostCalculation = false;
+        // «Выборка по запросу» (09.10.2026) – тоже из настоящего settings.json: при поставленном списки окон выбора открываются пустыми.
+        AL.Services.UserSettings.Current.LoadOnDemand = false;
+        // Последний режим итога «Трассировки» (19.10.2026) – из прошлого теста не тянется: запомненная «Сеть» открыла бы окно поверх итога.
+        AL.Services.UserSettings.Current.ViewModeByReport.Remove("Трассировка: режим итога");
+        // СИСТЕМНОЕ ВРЕМЯ (09.10.2026): у пользователя в «Параметрах системы» может стоять своё время (было 10.09.2026 18:29) –
+        // «сейчас» окон уходило на месяц назад, засеянный тестом объект в списки не попадал (тесты окон выбора, PageCacheTests).
+        AL.Services.AppClock.UseSystemTime = true;
+        AL.Data.LabourTool.ObjectId = null;   // орудие «Работы выполнена» (27.10.2026) – статическое, от прошлого теста не остаётся
+        AL.Data.LabourTool.DisplayName = string.Empty;
 
         // Субъект, от имени которого ведётся учёт: после очистки он один и зовётся «Я сам».
         Me = Convert.ToInt32(Repo.FindId("Справочник субъектов", "Имя", "Я сам")
@@ -67,6 +87,13 @@ public sealed class TestBase : IDisposable
     /// <summary>Настройки базы — для моделей окон, которые строятся по ним (справочники).</summary>
     public DatabaseOptions DbOptions { get; }
 
+    /// <summary>
+    /// Прямые подключения тестов используют те же настройки ACE, что и репозиторий.
+    /// Отключение OLE DB Services предотвращает ошибку COM statistics у ACE при параллельных
+    /// тестах и соответствует ConnectionString рабочего репозитория.
+    /// </summary>
+    public string ConnectionString => $"Provider={DbOptions.Provider};Data Source={DbOptions.Path};OLE DB Services=-4;";
+
     /// <summary>Репозиторий на копии эталона — то же, чем пользуется программа.</summary>
     public IReferenceRepository Repo { get; }
 
@@ -74,13 +101,17 @@ public sealed class TestBase : IDisposable
     public int Me { get; }
 
     /// <summary>
-    /// Завести субъекта и вернуть его номер. Признак половины в базе зовётся «Свой» (в
-    /// единственном числе); «Свои» — это лишь заголовок столбца в окне (см. SubjectSide).
-    /// По умолчанию заводим ЧУЖОГО: контрагент сделки в тестах обычно сторонний.
+    /// Завести субъекта и вернуть его номер. Группа в базе — число «Группа» (0 свой, 1 чужой,
+    /// 2 работник; см. SubjectSide). По умолчанию заводим ЧУЖОГО: контрагент сделки в тестах
+    /// обычно сторонний.
     /// </summary>
     public int AddSubject(string name, bool own = false)
+        => AddSubject(name, own ? SubjectSide.OwnTab : SubjectSide.OtherTab);
+
+    /// <summary>Завести субъекта заданной группы (0 свой, 1 чужой, 2 работник).</summary>
+    public int AddSubject(string name, int group)
         => Repo.InsertReturningId("Справочник субъектов",
-            new Dictionary<string, object?> { ["Имя"] = name, [SubjectSide.Column] = own });
+            new Dictionary<string, object?> { ["Имя"] = name, [SubjectSide.Column] = group });
 
     /// <summary>
     /// КЛЮЧИ ВСЕХ ЖИВЫХ ОБЪЕКТОВ. Поиск по образцу отдаёт ОДИН объект и предпочитает фактический,
@@ -90,7 +121,7 @@ public sealed class TestBase : IDisposable
     public IReadOnlyList<int> LiveObjectIds()
     {
         var ids = new List<int>();
-        using var conn = new OleDbConnection($"Provider={DbOptions.Provider};Data Source={DbOptions.Path}");
+        using var conn = new OleDbConnection(ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(
             "SELECT [ID] FROM [Объекты] WHERE [Дата выбытия] IS NULL ORDER BY [ID]", conn);
@@ -110,7 +141,7 @@ public sealed class TestBase : IDisposable
     /// </summary>
     public int OperationThatCreated(int objectId)
     {
-        using var conn = new OleDbConnection($"Provider={DbOptions.Provider};Data Source={DbOptions.Path}");
+        using var conn = new OleDbConnection(ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(
             "SELECT o.[Номер операции] FROM (([Группы] AS g " +
@@ -127,10 +158,16 @@ public sealed class TestBase : IDisposable
     /// пользователя, 17.09.2026): <c>using var _ = TestBase.ReserveOn();</c>. Прежнее значение
     /// возвращается при выходе. Класс с таким тестом — в коллекции «Настройки программы».
     /// </summary>
-    public static IDisposable ReserveOn()
+    public static IDisposable ReserveOn() => Reserve(true);
+
+    /// <summary>
+    /// РЕЗЕРВИРОВАНИЕ ВКЛЮЧЕНО ЛИБО ВЫКЛЮЧЕНО НА ВРЕМЯ ТЕСТА – явно: без этого тест берёт параметр из
+    /// настоящих настроек пользователя (settings.json) и его итог зависит от них (02.10.2026).
+    /// </summary>
+    public static IDisposable Reserve(bool on)
     {
         var was = AL.Services.UserSettings.Current.ReserveEnabled;
-        AL.Services.UserSettings.Current.ReserveEnabled = true;
+        AL.Services.UserSettings.Current.ReserveEnabled = on;
         return new Restore(() => AL.Services.UserSettings.Current.ReserveEnabled = was);
     }
 

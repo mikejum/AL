@@ -2,6 +2,9 @@
 bin/
 obj/
 .vs/
+/artifacts/
+/.artifacts/
+/TestResults/
 *.user
 *.suo
 
@@ -15,7 +18,26 @@ desktop.ini
 
 # Журналы и настройки сеанса
 AL*.log
+settings*.json
+settings*.json.tmp
+settings*.json.bad
+dbguard-*.dat
+Temp/
+pics/
+default-pics/
+profiles/
+**/Properties/launchSettings.json
 Корреспонденция/
 
 # Служебная папка Claude Code (настройки сессий)
 .claude/
+
+# Локальные результаты проверок 28.11.2026 (журналы, TRX, сборки и рендеры помощи)
+/artifacts/action-menu-fix-20261128/
+/artifacts/price-unit-fix-20261128/
+/artifacts/requests-20261128/
+/artifacts/template-detail-fix-20261128/
+/artifacts/template-detail-*.log
+
+# Coin candidates whose image/design rights were not confirmed for distribution.
+/Подборка монет/Неподтверждённые права/

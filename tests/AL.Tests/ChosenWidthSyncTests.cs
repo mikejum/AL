@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -94,10 +91,6 @@ public sealed class ChosenWidthSyncTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; } = true;
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -129,7 +122,7 @@ public sealed class ChosenWidthSyncTests : IDisposable
         var m = _t0.AddMinutes(++_step);
         _db.Repo.MergeObjectParts(ids.Select(i => new MergePartInput(i, true, null, null, null)).ToList(),
             m, m, name, new Dictionary<string, object?>(), null, NoValues, NoValues, NoValues,
-            mix: mix, newSum: null, newQty: mix ? 0 : 1, newMass: mix ? 15d : null);
+            mix: mix, newSum: null, newQty: mix ? 0 : 1, newMass: mix ? 5d : null); // итог плавки – сумма взятого (правило ветки units, 05.10.2026)
     }
 
     private void Data()
@@ -157,8 +150,7 @@ public sealed class ChosenWidthSyncTests : IDisposable
         "1. Добавить",
         "2. Собрать", "3. Разрезать", "4. Разделить", "5. Разобрать", "6. Сплавить",
         "8. Разложить", "9. Изменить", "10. Актуализировать", "11. Передать", "12. Обменять",
-        "13. Одолжить", "14. Удалить", "15. Рабочее время",
-        "Составные части", "Вещественный состав", "История объекта", "Поставщики объекта"
+        "13. Одолжить", "14. Удалить"
     };
 
     /// <summary>Открыть окно в режиме «Таблица».</summary>
@@ -192,11 +184,6 @@ public sealed class ChosenWidthSyncTests : IDisposable
         "12. Обменять" => new ExchangeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "13. Одолжить" => new LendObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         "14. Удалить" => new DeleteObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "15. Рабочее время" => new WorkTimeObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Составные части" => new ComplectObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Вещественный состав" => new MaterialObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "История объекта" => new ObjectHistoryViewModel(_db.Repo, NewState(), _dialog, _shell),
-        "Поставщики объекта" => new SupplierObjectsViewModel(_db.Repo, NewState(), _dialog, _shell),
         _ => throw new ArgumentOutOfRangeException(nameof(window))
     };
 

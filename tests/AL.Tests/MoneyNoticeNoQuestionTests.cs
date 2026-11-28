@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -57,12 +55,10 @@ public sealed class MoneyNoticeNoQuestionTests : IDisposable
 
     private void Scenario()
     {
-        // Допсправочник «Валюта» у названия должен быть заведён – иначе напоминанию некуда вести.
-        _db.Repo.EnsureObjectCurrencyField();
-        Assert.NotNull(_db.Repo.FindExtraReference("Справочник объектов", "Название"));
+        // «Валюта» – столбец самого справочника объектов (05.10.2026): напоминанию есть куда вести.
 
         MoneyObjectNotice.Init(_db.Repo, _host.Dialog, _host.Shell,
-            _host.Services.GetRequiredService<ObjectsRefViewModel>());
+            _host.Services.GetRequiredService<SettingsViewModel>().PriceObjects); // валюта – в «Цене и коэффициентах» (06.10.2026)
 
         // Новый денежный объект: окно записи валюты показано, вопроса не было.
         AddMoney("Налик", 1000m);
@@ -77,4 +73,45 @@ public sealed class MoneyNoticeNoQuestionTests : IDisposable
         Assert.Equal(0, _host.Dialog.Confirms);
         Assert.Equal(1, _host.Shell.Shown);
     }
+
+    /// <summary>
+    /// ЦЕНА НЕОСНОВНОЙ ВАЛЮТЫ СПРАШИВАЕТСЯ И ТОГДА, КОГДА ВАЛЮТА УЖЕ ЗАПИСАНА (ошибка пользователя, 06.10.2026): в новом
+    /// интерфейсе «Добавить» записывает валюту названия сам (выбрана вместе с единицей), и напоминание, знавшее только
+    /// названия без валюты, молчало – окно цены (курса) не открывалось. Основная валюта и название с ценой – без окна.
+    /// </summary>
+    [Fact]
+    public void Цена_неосновной_валюты_спрашивается_и_при_записанной_валюте()
+        => UiThread.Run(() =>
+        {
+            var main = UserSettings.Current.MainCurrency;
+            UserSettings.Current.MainCurrency = "Рубли";
+            try
+            {
+                MoneyObjectNotice.Init(_db.Repo, _host.Dialog, _host.Shell,
+                    _host.Services.GetRequiredService<SettingsViewModel>().PriceObjects);
+
+                // Как «Добавить» в новом интерфейсе: объект, затем валюта названия.
+                AddMoney("Доллары наличные", 100m);
+                _db.Repo.SetObjectCurrency("Доллары наличные", "Доллары");
+                AddMoney("Рубли наличные", 100m);
+                _db.Repo.SetObjectCurrency("Рубли наличные", "Рубли");
+                AddMoney("Евро наличные", 100m);
+                _db.Repo.SetObjectCurrency("Евро наличные", "Евро");
+                _db.Repo.SetNamePrice(CatalogRef("Евро наличные"), 100m, _t0);
+
+                MoneyObjectNotice.Check();
+                var panel = Assert.Single(_host.Shell.Contents);
+                Assert.Contains("Доллары наличные", ((System.Windows.Controls.TextBlock)((AL.Views.TabbedAddPanel)panel).FindName("HeaderText")).Text);
+                Assert.Contains("Цена", ((System.Windows.Controls.TextBlock)((AL.Views.TabbedAddPanel)panel).FindName("HeaderText")).Text);
+
+                // Второй раз о том же названии не спрашиваем.
+                AddMoney("Доллары наличные", 50m);
+                MoneyObjectNotice.Check();
+                Assert.Single(_host.Shell.Contents);
+            }
+            finally
+            {
+                UserSettings.Current.MainCurrency = main;
+            }
+        });
 }

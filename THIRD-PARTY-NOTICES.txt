@@ -1,0 +1,845 @@
+Сторонние компоненты программы AL / Third-party components of AL
+==================================================================
+
+PDFsharp-WPF 6.2.2 (выгрузка форм в PDF / exporting forms to PDF)
+https://github.com/empira/PDFsharp
+Лицензия / License: MIT
+
+Copyright (c) 2025 empira Software GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------
+
+OxyPlot.Wpf 2.2.0, OxyPlot.Core 2.2.0 (диаграммы отчётов / report charts)
+https://github.com/oxyplot/oxyplot
+Лицензия / License: MIT
+
+Copyright (c) 2014-2022 OxyPlot Contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Картинки иконок готовой версии (папка default-pics) / Default icon pictures (default-pics folder)
+==================================================================================================
+
+1. Microsoft Fluent Emoji (3D) – эмодзи / emoji
+https://github.com/microsoft/fluentui-emoji
+Лицензия / License: MIT
+
+MIT License
+
+Copyright (c) Microsoft Corporation.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE
+
+2. OpenClipart – рисунки / drawings
+https://openclipart.org
+Лицензия / License: CC0 1.0 (общественное достояние / public domain dedication)
+
+3. Wikimedia Commons – фотографии / photographs
+Изображения уменьшены, вписаны в квадрат 256×256, фон заменён белым. Изменённые изображения под лицензией CC BY-SA
+распространяются под той же лицензией. / Images were resized to 256×256 and their background replaced with white.
+Modified images under CC BY-SA are distributed under the same license.
+Тексты лицензий / License texts: https://creativecommons.org/licenses/
+
+Файл | Лицензия | Автор | Источник / File | License | Author | Source
+Апельсин.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Mandarin_fruit_on_white_background.jpg
+Мандарин.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Mandarin_fruit_on_white_background.jpg
+Лайм.png | CC BY-SA 3.0 | de:User:Rainer Zenz, edited by Nyks | https://commons.wikimedia.org/wiki/File:Limette-nyks.jpg
+Грейпфрут.png | CC BY-SA 2.5 | Citrus_paradisi_(Grapefruit,_pink).jpg: א (Aleph) | 
+derivative work: — raeky |  | - | 
+Персик.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Peach_(1).jpg
+Абрикос.png | CC BY-SA 3.0 | Benjamint444 | https://commons.wikimedia.org/wiki/File:Apricot_whole444.jpg
+Слива.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Plums_African_Rose_-_whole,_halved_and_slice.jpg
+Малина.png | CC BY-SA 3.0 | Thomas Anschütz | https://commons.wikimedia.org/wiki/File:Himbeeren_gro%C3%9F.jpg
+Черника.png | Public domain | - | https://commons.wikimedia.org/wiki/File:CDC_blue.jpg
+Виноград.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Green_grape_fruit.jpg
+Дыня.png | CC BY-SA 4.0 | Filo gèn' | https://commons.wikimedia.org/wiki/File:Cucumis_melo_on_white_background.jpg
+Ананас.png | CC BY-SA 3.0 | Alvesgaspar | https://commons.wikimedia.org/wiki/File:Ananas~May_2008-1.jpg
+Киви.png | CC BY-SA 2.5 | André Karwath aka Aka | https://commons.wikimedia.org/wiki/File:Kiwi_aka.jpg
+Манго.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Mango_(1).jpg
+Гранат.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Punica_granatum_3.jpg
+Хурма.png | CC0 | Retired electrician | https://commons.wikimedia.org/wiki/File:%D0%A5%D1%83%D1%80%D0%BC%D0%B0_%D0%B6%D1%91%D0%BB%D1%82%D0%B0%D1%8F_(yellow_persimmon)_03.jpg
+Инжир.png | CC BY-SA 2.0 | Veganbaking.net | https://commons.wikimedia.org/wiki/File:Black_Figs_-_16073120307.jpg
+Изюм.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Sunmaid-Raisin-Pile.jpg
+Кокос.png | CC BY-SA 4.0 | Filo gèn' | https://commons.wikimedia.org/wiki/File:Coconut_on_white_background.jpg
+Авокадо.png | CC0 | Wilfredor | https://commons.wikimedia.org/wiki/File:Persea_americana_from_Canadian_supermarket.jpg
+Морковь.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Vegetable-Carrot-Bundle-wStalks.jpg
+Чеснок.png | CC BY 2.0 | Dubravko Sorić SoraZG on Flickr | https://commons.wikimedia.org/wiki/File:Opened_garlic_bulb_with_garlic_clove.jpg
+Капуста.png | CC BY-SA 3.0 | Coyau | https://commons.wikimedia.org/wiki/File:Chou_de_Milan_03.jpg
+Цветная капуста.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Cauliflower_2.jpg
+Огурец.png | CC0 | WiseMan42 | https://commons.wikimedia.org/wiki/File:Cucumber_from_Denmark.jpg
+Баклажан.png | CC BY-SA 3.0 | Horst Frank | https://commons.wikimedia.org/wiki/File:Aubergine.jpg
+Кабачок.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Zucchini-Whole.jpg
+Свёкла.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Beets-Bundle.jpg
+Редис.png | CC BY 2.0 | darwin Bell from San Francisco, USA | https://commons.wikimedia.org/wiki/File:Raphanus_sativus_macro.jpg
+Репа.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:CSA-Tokyo-Turnips.jpg
+Сельдерей.png | Public domain | 26 May 2006 (original upload date) | https://commons.wikimedia.org/wiki/File:Celery.jpg
+Салат.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Cosmopolitan_salad.jpg
+Горох.png | Public domain | Renee Comet (photographer) AV Number: AV-9400-4164 | https://commons.wikimedia.org/wiki/File:NCI_peas_in_pod.jpg
+Фасоль.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Ferrara-Pan-Boston-Baked-Beans-Candy.jpg
+Чечевица.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Red_lentils_Gogreen.jpg
+Мука.png | CC BY-SA 2.0 | Veganbaking.net from USA | https://commons.wikimedia.org/wiki/File:All-Purpose_Flour_(4107895947).jpg
+Соль.png | CC BY 2.0 | Dubravko Sorić SoraZG on Flickr | https://commons.wikimedia.org/wiki/File:Salt_shaker_on_white_background.jpg
+Перец чёрный.png | CC BY-SA 4.0 | Eliška Jindříšková | https://commons.wikimedia.org/wiki/File:Ground_black_pepper.jpg
+Хлеб.png | CC BY-SA 4.0 | Dmitry Makeev | https://commons.wikimedia.org/wiki/File:Bread_%D1%85%D0%BB%D0%B5%D0%B1_01.jpg
+Батон.png | CC BY-SA 4.0 | Dmitry Makeev | https://commons.wikimedia.org/wiki/File:Breads_of_Moskovskaya_Oblast._img_008.jpg
+Багет.png | CC BY-SA 3.0 | Lionel Allorge | https://commons.wikimedia.org/wiki/File:Baguette2.jpg
+Бублик.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Bagel-Plain-Alt.jpg
+Печенье.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Pep-Farm-Cookie-Alt.jpg
+Пряник.png | CC BY-SA 3.0 | Jorge Barrios | https://commons.wikimedia.org/wiki/File:Gingy_Cookie.jpg
+Торт.png | CC BY-SA 3.0 | Lionel Allorge | https://commons.wikimedia.org/wiki/File:Chocolate_mousse_cake_2.jpg
+Пирожное.png | CC0 | Daria YakovlevaMinor edits made by Subsidiary account | https://commons.wikimedia.org/wiki/File:Piece_of_chocolate_cake_on_a_white_plate_decorated_with_chocolate_sauce.jpg
+Пирог.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Cherry-Pie-Whole.jpg
+Вафли.png | CC BY 2.0 | Thriving Vegetarian | https://commons.wikimedia.org/wiki/File:My_Best_Gluten_Free_Vegan_Waffles.jpg
+Шоколад.png | CC BY-SA 3.0 | User:Aka | https://commons.wikimedia.org/wiki/File:Chocolate(bgFFF).jpg
+Конфеты.png | CC BY-SA 3.0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Butterscotch-Candies.jpg
+Мороженое.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Kinder_Bueno_ice_cream.jpg
+Масло сливочное.png | Public domain | Renee Comet (National Cancer Institute) | https://commons.wikimedia.org/wiki/File:NCI_butter.jpg
+Йогурт.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Natural_Yoghurt.jpg
+Яйцо.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:6-Pack-Chicken-Eggs.jpg
+Фарш.png | CC BY-SA 3.0 | Ɱ | https://commons.wikimedia.org/wiki/File:Pre-formed_hamburger.JPG
+Курица.png | CC BY-SA 4.0 | IHELLO MEI MEI | https://commons.wikimedia.org/wiki/File:HK_food_%E6%B5%B7%E5%AF%8C%E4%B8%AD%E5%BF%83_Admiralty_Centre_%E8%82%AF%E5%BE%B7%E5%9F%BA_KFC_Restaurant_%E9%A6%99%E5%99%B4%E5%99%B4_%E7%82%B8%E9%9B%9E%E8%82%89%E5%A1%8A_Chicken_meat_January_2020_SS2_02.jpg
+Ветчина.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Ham_(4).jpg
+Бекон.png | Public domain | Renee Comet (photographer) | https://commons.wikimedia.org/wiki/File:CookedBacon.jpg
+Сельдь.png | Public domain | Duane Raver, U.S. Fish and Wildlife Service | https://commons.wikimedia.org/wiki/File:Blueback_herring_fish_(white_background).jpg
+Лосось.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Baked_salmon_2.jpg
+Грибы.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Baby-Port-Mushrooms.jpg
+Орехи.png | CC BY-SA 3.0 | Horst Frank | https://commons.wikimedia.org/wiki/File:W_Nuss_Gr_99.jpg
+Арахис.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Planters-Peanuts-Pile.jpg
+Фундук.png | CC BY-SA 3.0 | Horst Frank | https://commons.wikimedia.org/wiki/File:Haselnuss_Gr_99.jpg
+Миндаль.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Almonds_-_in_shell,_shell_cracked_open,_shelled,_blanched.jpg
+Семечки.png | CC BY-SA 4.0 | Dmitry Makeev | https://commons.wikimedia.org/wiki/File:Sunflower_seeds._img_008.jpg
+Оливки.png | Public domain | The original uploader was AlbertCahalan at English Wikipedia | https://commons.wikimedia.org/wiki/File:NCI_2_green_olives.jpg
+Кетчуп.png | Public domain | Chris Woodrich | https://commons.wikimedia.org/wiki/File:Heinz_Tomato_Ketchup,_Canada_(rear),_2026-02-19.jpg
+Чай.png | CC BY-SA 3.0 | soultea.de/André Helbig | https://commons.wikimedia.org/wiki/File:Assam-Tee_SFTGFOP1.jpg
+Кофе.png | CC BY-SA 3.0 | Alina Zienowicz (Ala z), e-mail | https://commons.wikimedia.org/wiki/File:Coffee_beans_-_ziarna_kawy_(1).jpg
+Какао.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Ovomaltine_Pulver.jpg
+Сок.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Orange_juice_2.jpg
+Вода.png | CC BY-SA 4.0 | James Tamim | https://commons.wikimedia.org/wiki/File:Evian_Label-Free_Bottle.jpg
+Вино.png | CC BY-SA 4.0 | Viña Pedrosa - Bodegas Hnos. Pérez Pascuas | https://commons.wikimedia.org/wiki/File:Cepa_Gavil%C3%A1n_Crianza.jpg
+Водка.png | CC BY-SA 4.0 | Alex P. Kok | https://commons.wikimedia.org/wiki/File:Smirnoff_Vodka_bottle_rear.jpg
+Пицца.png | CC BY 2.5 | Agnieszka Kwiecień (Nova | https://commons.wikimedia.org/wiki/File:Spinach_pizza.jpg
+Гамбургер.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Cheeseburger_(2).jpg
+Суп.png | CC BY-SA 4.0 | E4024 | https://commons.wikimedia.org/wiki/File:Tomato_soup,_Turkish_style.jpg
+Каша.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Kaurapuuro.jpg
+Имбирь.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Ginger_2.jpg
+Мармелад.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Gimbals-Jellybeans-Pile.jpg
+Пряности.png | CC BY-SA 4.0 | Friedrich Haag | https://commons.wikimedia.org/wiki/File:Gewuerze_004_2024_08_10.jpg
+Рубашка.png | CC BY-SA 3.0 | Labegola | https://commons.wikimedia.org/wiki/File:Madraskarohemd_Sir_Oliver.jpg
+Свитер.png | CC BY-SA 3.0 | Joan Rocaguinard | https://commons.wikimedia.org/wiki/File:Jersei-coll-alt.jpg
+Куртка.png | CC0 | Talon Zipper, fabricant | https://commons.wikimedia.org/wiki/File:(US)_JACKET,_FIELD,_OD_(SECOND_TYPE_-_STOCK_No_55-J-200-55-J-304),_2002.1766.jpg
+Пальто.png | Public domain | Spalding | https://commons.wikimedia.org/wiki/File:Black_Leather_Coat_of_Charles_A._Lindbergh_-_DPLA_-_eec840e73527f044387d2568bbdb7f20_(page_4).jpg
+Костюм.png | Public domain | Jens Mohr | https://commons.wikimedia.org/wiki/File:%C5%BBakiet.jpg
+Жилет.png | CC BY 2.0 | THOR | https://commons.wikimedia.org/wiki/File:Puffa_Jeans_BW_(3213392471).jpg
+Брюки.png | CC BY-SA 3.0 | Kuha455405 | https://commons.wikimedia.org/wiki/File:Trainingpants.jpg
+Джинсы.png | CC BY-SA 4.0 | Eriksson Elisabeth | https://commons.wikimedia.org/wiki/File:Jeans_Gul%26Bl%C3%A5_i_modellen_Dallas.jpg
+Шорты.png | CC BY-SA 4.0 | Claude TRUONG-NGOC | https://commons.wikimedia.org/wiki/File:GlattLederhose1.jpg
+Юбка.png | CC BY-SA 3.0 | user:Safedom | https://commons.wikimedia.org/wiki/File:Microskirt2.jpg
+Платье.png | CC BY-SA 3.0 | Tibald | https://commons.wikimedia.org/wiki/File:Satin_Blue_Dress.jpg
+Трусы.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Smilies_underpant.jpg
+Носки.png | Public domain | Scott Bauer | https://commons.wikimedia.org/wiki/File:Socken_farbig.jpeg
+Шапка.png | CC BY-SA 4.0 | Testingphas | https://commons.wikimedia.org/wiki/File:61HMtuGvjLL._AC_SX679._SX._UX._SY._UY.jpg
+Кепка.png | Public domain | Barogers | https://commons.wikimedia.org/wiki/File:CapFlagger.jpg
+Шляпа.png | CC BY-SA 3.0 | Vietnamese Women's Museum | https://commons.wikimedia.org/wiki/File:Straw_hat,_Vietnamese_Women%27s_Museum.jpg
+Перчатки.png | CC BY-SA 4.0 | - | https://commons.wikimedia.org/wiki/File:Handschoen_(ST660_4AB_01)_-_Kostuum_Accessoire_-_MoMu_Antwerp.jpg
+Галстук.png | Public domain | Wordmaster2000 | https://commons.wikimedia.org/wiki/File:Vcc_school_tie.jpg
+Ремень.png | CC BY-SA 3.0 | CEphoto, Uwe Aranas | https://commons.wikimedia.org/wiki/File:Germany_Belt-and-Buckle-02.jpg
+Кроссовки.png | CC BY-SA 4.0 | dfgfdd | https://commons.wikimedia.org/wiki/File:CrystaRunning.jpg
+Ботинки.png | CC BY-SA 4.0 | Petar Milošević | https://commons.wikimedia.org/wiki/File:Leather_boots_men%27s.jpg
+Туфли.png | CC BY 4.0 | Poulsen | https://commons.wikimedia.org/wiki/File:Shoes,_pair_woman%27s_(AM_1992.163-2).jpg
+Сапоги.png | CC BY-SA 3.0 | Mihaela Bisog | https://commons.wikimedia.org/wiki/File:Cizme_dama_Lady-Shoes.ro.jpg
+Тапочки.png | CC BY-SA 3.0 | Shoe Museum of Villa Foscarini Rossi | https://commons.wikimedia.org/wiki/File:Woman_shoe_slipper1.JPG
+Сандалии.png | CC BY-SA 3.0 | JOBI Footright | https://commons.wikimedia.org/wiki/File:JOBI_ortopedisk_sandal.jpg
+Шлёпанцы.png | Public domain | Cctraders | https://commons.wikimedia.org/wiki/File:Fur_real.jpeg
+Кеды.png | CC BY-SA 4.0 | CARIUMA | https://commons.wikimedia.org/wiki/File:Oca-low-washed-black-contrast-thread-canvas-sneaker.png
+Сумка.png | CC BY-SA 3.0 | Jochen70 | https://commons.wikimedia.org/wiki/File:Weekender4.jpg
+Рюкзак.png | CC BY-SA 3.0 at | Joadl | https://commons.wikimedia.org/wiki/File:Rucksack_Schweizer_Armee_1960er_a.jpg
+Кошелёк.png | CC BY-SA 4.0 | Pixloom | https://commons.wikimedia.org/wiki/File:A_men%27s_wallet.jpg
+Зонт.png | CC BY-SA 2.0 fr | Ceridwen | https://commons.wikimedia.org/wiki/File:Ombrelles_(2).jpg
+Очки.png | CC BY-SA 4.0 | عدنان حليم | https://commons.wikimedia.org/wiki/File:Glasses_black.jpg
+Часы.png | CC BY-SA 3.0 de | Corvin Lask | https://commons.wikimedia.org/wiki/File:2_Angle_-_slow_Jo_17_-_Swiss_Made,_24_hour_one_hand_wrist_watch,_GMT_movement,_dark_brown_vintage_leather_band,_silver_case,_creme_dial.jpg
+Кольцо.png | CC BY-SA 3.0 | Taximes | https://commons.wikimedia.org/wiki/File:Order_of_the_Engineer_Ring_(Macro).jpg
+Бусы.png | CC BY-SA 4.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:BijouEgyptien_MHNT.ETH.2012.24.59.jpg
+Эскимо.png | CC0 | Ocdp | https://commons.wikimedia.org/wiki/File:Morinaga_PARM_001.jpg
+Бабочка.png | CC BY-SA 3.0 | Kjetil Ree | https://commons.wikimedia.org/wiki/File:Bow_tie_-_2010-02-17_at_20-03-33.jpg
+Берет.png | CC BY-SA 3.0 | Édouard Hue (User:EdouardHue) | https://commons.wikimedia.org/wiki/File:Casquette_verte.jpg
+Босоножки.png | CC BY-SA 3.0 | Bolsero | https://commons.wikimedia.org/wiki/File:Sandalia_con_brillantes_s._XX_fabricada_en_Espa%C3%B1a.JPG
+Тыква.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Calabaza_CDC.jpg
+Шпинат.png | CC BY 3.0 | Nillerdk | https://commons.wikimedia.org/wiki/File:Spinach_leaves_and_stems.jpg
+Гречка.png | Public domain | Retired electrician | https://commons.wikimedia.org/wiki/File:Moscow,_%27social%27_(reduced-price)_buckwheat,_Nov_2025_01.jpg
+Рис.png | Public domain | USDAgov | https://commons.wikimedia.org/wiki/File:Food_Portions_(Team_Nutrition)_(20210902-FNS-UNC-0037).jpg
+Овсянка.png | CC BY-SA 4.0 | Yonygg | https://commons.wikimedia.org/wiki/File:Rolled_oats_2.jpg
+Сахар.png | CC BY-SA 4.0 | Dietmar Rabich | https://commons.wikimedia.org/wiki/File:W%C3%BCrfelzucker_--_2018_--_3582.jpg
+Мёд.png | CC BY-SA 4.0 | Tasmanianbeekeepers | https://commons.wikimedia.org/wiki/File:Jar_and_honey_stick.jpg
+Сухари.png | CC BY-SA 3.0 | No machine-readable author provided. Rainer Zenz assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Zwieback-1.jpg
+Творог.png | CC BY-SA 2.5 | Loyna | https://commons.wikimedia.org/wiki/File:%D0%A2%D0%B2%D0%BE%D1%80%D0%BE%D0%B3.jpg
+Колбаса.png | CC BY-SA 2.5 | André Karwath aka Aka | https://commons.wikimedia.org/wiki/File:Salami_aka.jpg
+Рыба.png | CC BY-SA 3.0 | Jonathunder | https://commons.wikimedia.org/wiki/File:Trout.jpg
+Креветки.png | CC BY-SA 4.0 | W.carter | https://commons.wikimedia.org/wiki/File:A_heap_of_shrimp_shells_on_a_plate_in_Tuntorp_1.jpg
+Икра.png | CC BY 2.0 | Tamaki Sono | https://commons.wikimedia.org/wiki/File:Ikura_003.jpg
+Масло растительное.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Sunflower_oil.jpg
+Майонез.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Mayonnaise_Jar_550x900.JPG
+Горчица.png | CC BY-SA 3.0 | Davidmpye at English Wikipedia | https://commons.wikimedia.org/wiki/File:Colmans_mustard_jar.jpg
+Пиво.png | Public domain | Affligem Global Brand Team | https://commons.wikimedia.org/wiki/File:Affligem_Triple_Bottle.jpg
+Пельмени.png | CC BY-SA 4.0 | SarKaLay စာကလေး | https://commons.wikimedia.org/wiki/File:Pan_dumplings.jpg
+Зефир.png | Public domain | Gowr | https://commons.wikimedia.org/wiki/File:%D0%97%D0%B5%D1%84%D0%B8%D1%80_%D0%B1%D0%B5%D0%BB%D0%BE-%D1%80%D0%BE%D0%B7%D0%BE%D0%B2%D1%8B%D0%B9.jpg
+Халва.png | CC BY-SA 3.0 | A.Savin | https://commons.wikimedia.org/wiki/File:Halva_12-2015.jpg
+Чернослив.png | CC BY-SA 4.0 | Nix Sunyata | https://commons.wikimedia.org/wiki/File:Salted_Plum_(%E0%B8%9A%E0%B9%8A%E0%B8%A7%E0%B8%A2%E0%B9%80%E0%B8%84%E0%B9%87%E0%B8%A1_Buay_Khem_%E5%B9%BF%E4%B8%9C%E8%AF%9D%E6%A2%85).jpg
+Огурцы солёные.png | CC BY-SA 2.0 | Vladimir Morozov from Russia | https://commons.wikimedia.org/wiki/File:Cucumbers_-_Vladimir_Morozov.jpg
+Футболка.png | Public domain | Fashionista87 | https://commons.wikimedia.org/wiki/File:Savethegarment.jpg
+Шуба.png | CC BY 4.0 | Mutch, James S. | https://commons.wikimedia.org/wiki/File:Boy%27s_fur_parka,_inner_garment;_1902.jpg
+Пуховик.png | CC BY 3.0 | FatCow | https://commons.wikimedia.org/wiki/File:Farm-Fresh_down_jacket.png
+Халат.png | CC BY-SA 2.5 | Janmad | https://commons.wikimedia.org/wiki/File:Dressing_gown_wiki.jpg
+Колготки.png | CC BY-SA 3.0 | Tobias ToMar Maier | https://commons.wikimedia.org/wiki/File:Sheer_Tights_or_Pantyhose_with_simple_control_top_and_lavishly_decorated_transition_between_panty_and_leg_section_in_the_color_beaver_%E2%80%93_rear_view.jpg
+Варежки.png | CC BY-SA 2.5 | Miia "Myrtti" Ranta | https://commons.wikimedia.org/wiki/File:Pink_mittens_novita_teddy.jpg
+Плавки.png | CC BY-SA 3.0 | No machine-readable author provided. Jasonz assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Swimming_trunks.jpg
+Валенки.png | CC BY-SA 4.0 | Lana Vita | https://commons.wikimedia.org/wiki/File:Handmade-feltboots.jpg
+Толстовка.png | CC BY-SA 3.0 | Davidcanogomez | https://commons.wikimedia.org/wiki/File:Sudadera_urban.jpg
+Комбинезон.png | CC BY-SA 3.0 | User Stuz on en.wikipedia | https://commons.wikimedia.org/wiki/File:Bib-brace.jpg
+Серьги.png | CC BY-SA 3.0 igo | Khalili Collections | https://commons.wikimedia.org/wiki/File:Khalili_Collection_Islamic_Art_jly_2149.2_front2_new.jpg
+Резиновые сапоги.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Wellies.jpg
+Спортивные брюки.png | CC BY 4.0 | Adidas | https://commons.wikimedia.org/wiki/File:Tracksuit_pants_(AM_2017.66.26-15).jpg
+Панама.png | CC BY-SA 4.0 | Belshay | https://commons.wikimedia.org/wiki/File:Straw_Harvest_Hat,_International_Hat,_ca._1960s.jpg
+Ушанка.png | CC BY-SA 4.0 | Theeditorofw | https://commons.wikimedia.org/wiki/File:Ushanka_hat_look_from_the_front_with_earflaps_behind.jpg
+Бутерброд.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Sandwich_(1).jpg
+Гриб.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Baby-Port-Mushrooms.jpg
+Зерно.png | CC BY-SA 4.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Triticum_zhukovskyi_MHNT.BOT.2015.34.14.jpg
+Картофель фри.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:BK-French-Fries.jpg
+Каштан.png | CC BY-SA 4.0 | VSchagow | https://commons.wikimedia.org/wiki/File:Drei_Rosskastanien_in_Reihe_2021.jpg
+Кекс.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Dunkin-Donuts-Corn-Muffin.jpg
+Коктейль.png | CC BY-SA 4.0 | Bruce The Deus | https://commons.wikimedia.org/wiki/File:Angelo_Azzurro_Cocktail.png
+Конфета.png | CC BY-SA 3.0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Butterscotch-Candies.jpg
+Крендель.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Pretzel.jpg
+Круассан.png | CC0 | Petr Kratochvil | https://commons.wikimedia.org/wiki/File:Croissant-Petr_Kratochvil.jpg
+Лапша.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Noodles_2.png
+Леденец.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Lollipop-Rainbox-Swirl.jpg
+Лепёшка.png | CC BY-SA 4.0 | María Alabau (@recetasderechupete) | https://commons.wikimedia.org/wiki/File:Galleta_forta,_galleta_marinera.jpg
+Макароны.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Tagliatelle.png
+Окорок.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Ham_(4).jpg
+Окорочок.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Fried-Chicken-Leg.jpg
+Омар.png | CC BY-SA 2.0 | Des Colhoun | https://commons.wikimedia.org/wiki/File:Lobster_prior_to_release_into_the_Moray_Firth_-_geograph.org.uk_-_1415987.jpg
+Попкорн.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Popcorn-Ball.jpg
+Пончик.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Fat-Doughnut-Brooklyn-Chocolate-Frosted.jpg
+Пудинг.png | CC0 | Ocdp | https://commons.wikimedia.org/wiki/File:Putchin_Pudding_001.jpg
+Смородина.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Redcurrant.png
+Суши.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Sushi_roll.png
+Тако.png | Public domain | Renee Comet (photographer) | https://commons.wikimedia.org/wiki/File:NCI_Visuals_Food_Taco.jpg
+Хот-дог.png | CC BY 2.0 | Evan Swigart from Chicago, USA | https://commons.wikimedia.org/wiki/File:Hotdog_-_Evan_Swigart.jpg
+Чили.png | CC BY-SA 3.0 | Mgmoscatello | https://commons.wikimedia.org/wiki/File:Chili_pepper_picture.jpg
+Яичница.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:3_fried_eggs.png
+Устрица.png | CC BY-SA 4.0 | Pelagic | https://commons.wikimedia.org/wiki/File:Sydney_rock_oyster_on_half_shell_with_two_empty_shells.jpg
+Базилик.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Basil_2.png
+Мята.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:CSA-Chocolate-Mint.jpg
+Печень.png | CC BY-SA 3.0 | de:Benutzer:Uwe Gille | https://commons.wikimedia.org/wiki/File:Leber_Schaf.jpg
+Ежевика.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Blackberry_(Rubus_fruticosus).jpg
+Черешня.png | CC BY-SA 3.0 | Benjamint444, edited by Fir0002 | https://commons.wikimedia.org/wiki/File:Cherry_Stella444.jpg
+Нектарин.png | CC BY-SA 3.0 | Nicole-Koehler | https://commons.wikimedia.org/wiki/File:Nectarines_2.JPG
+Айва.png | Public domain | Zimtstern 2k | https://commons.wikimedia.org/wiki/File:Quitte.png
+Папайя.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Papaya_-_longitudinal_section.jpg
+Маракуйя.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Passion_fruits_-_whole_and_halved.jpg
+Помело.png | CC BY-SA 3.0 | Ananda | https://commons.wikimedia.org/wiki/File:Citrus_grandis_-_Honey_White.jpg
+Фисташки.png | CC BY-SA 3.0 | Granada | https://commons.wikimedia.org/wiki/File:20170530_Pistazie_stacked.jpg
+Грецкий орех.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Walnuss3.png
+Спаржа.png | CC BY-SA 3.0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Asparagus-Bundle.jpg
+Хрен.png | Public domain | - | https://commons.wikimedia.org/wiki/File:CDC_horseradish.jpg
+Брюссельская капуста.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Brussels_sprouts_on_white_background_5849.jpg
+Кольраби.png | CC BY-SA 3.0 | Coyau | https://commons.wikimedia.org/wiki/File:Chou-rave_04.jpg
+Тофу.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Tofu_slices.png
+Тунец.png | CC BY 2.5 | Williams, J. T.; Carpenter, K. E.; Van Tassell, J. L.; Hoetjes, P.; Toller, W.; Etnoyer, P.; Smith, M. | https://commons.wikimedia.org/wiki/File:Thunnus_atlanticus_-_pone.0010676.g186.png
+Треска.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Baked_cod_fillet.jpg
+Форель.png | Public domain | USFWS Mountain Prairie | https://commons.wikimedia.org/wiki/File:Rainbow_trout_white_background_(cropped).jpg
+Корица.png | CC BY-SA 3.0 | Canelle_Cinnamomum_verum_Luc_Viatour.jpg: Luc Viatour, derivative work: raeky | https://commons.wikimedia.org/wiki/File:Canelle_Cinnamomum_burmanni_Luc_Viatour_crop1.jpg
+Ваниль.png | CC BY-SA 3.0 | Vanilla_6beans.JPG: B.navez, derivative work: Andrzej 22 | https://commons.wikimedia.org/wiki/File:Vanilla_6beans_(rot._90_deg.).JPG
+Лавровый лист.png | CC BY-SA 2.0 | https://www.flickr.com/people/iesmgb/ | https://commons.wikimedia.org/wiki/File:Laurus_nobilis,_loureiro.jpg
+Пармезан.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Parmigiano_Reggiano.jpg
+Сырники.png | CC BY-SA 3.0 | Tatyana Morozyuk, color processing by Off-shell | https://commons.wikimedia.org/wiki/File:Syrniki6.jpg
+Питахайя.png | CC BY-SA 3.0 | SMasters | https://commons.wikimedia.org/wiki/File:Pitaya_cross_section_ed2.jpg
+Морской окунь.png | CC BY 4.0 | Havforskningsinstituttet | https://commons.wikimedia.org/wiki/File:Sebastes_mentella.jpg
+Окунь.png | CC BY-SA 4.0 | Peter van der Sluijs | https://commons.wikimedia.org/wiki/File:Flinke_baars_van_22_cm_gevangen_aan_een_made_in_een_haven.jpg
+Карп.png | CC BY-SA 3.0 | George Chernilevsky | https://commons.wikimedia.org/wiki/File:Cyprinus_carpio_2008_G1_(cropped).jpg
+Карась.png | CC BY-SA 3.0 | George Chernilevsky | https://commons.wikimedia.org/wiki/File:Carassius_gibelio_2008_G1.jpg
+Сом.png | Public domain | USFWS Mountain Prairie | https://commons.wikimedia.org/wiki/File:Channel_Catfish_(Ictalurus_punctatus)_white_background.jpg
+Толстолобик.png | Public domain | USFWS Mountain-Prairie | https://commons.wikimedia.org/wiki/File:Silver_Carp_Adult_(Hypophthalmichthys_molitrix)_(2).jpg
+Скумбрия.png | CC BY-SA 4.0 | Hans Hillewaert | https://commons.wikimedia.org/wiki/File:Scomber_scombrus.jpg
+Сайра.png | CC BY-SA 3.0 | Miya | https://commons.wikimedia.org/wiki/File:Sanma01.jpg
+Сибас.png | CC BY-SA 4.0 | Peter van der Sluijs | https://commons.wikimedia.org/wiki/File:Zeebaars_van_28_cm_gevangen_in_Nederland.jpg
+Пангасиус.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Pangasius.jpg
+Угорь.png | CC BY-SA 4.0 | Peter van der Sluijs | https://commons.wikimedia.org/wiki/File:Paling_gevangen_aan_de_hengel_in_Nederland_is_beschermd.jpg
+Осётр.png | Public domain | USFWS Mountain-Prairie | https://commons.wikimedia.org/wiki/File:Pallid_sturgeon_(48126396161).jpg
+Вобла.png | Public domain | Brücke-Osteuropa | https://commons.wikimedia.org/wiki/File:Wobla_5.JPG
+Полба.png | CC BY-SA 3.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Triticum_aestivum_subsp._spelta_MHNT.BOT.2015.2.26.jpg
+Ячмень.png | CC BY-SA 4.0 | Sanjay Acharya | https://commons.wikimedia.org/wiki/File:Barley_Seeds.jpg
+Овёс.png | CC BY-SA 3.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Avena_sativa_MHNT.BOT.2015.2.32.jpg
+Рожь.png | CC BY-SA 3.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Secale_cereale_MHNT.BOT.2015.2.40.jpg
+Просо.png | CC BY-SA 4.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Panicum_miliaceum_MHNT.BOT.2015.34.20.jpg
+Маш.png | CC BY-SA 4.0 | Ivar Leidus | https://commons.wikimedia.org/wiki/File:Mung_beans_(Vigna_radiata).jpg
+Амарант.png | CC BY-SA 3.0 | Luděk Kovář – ludek@kovar.biz | https://commons.wikimedia.org/wiki/File:Amarant_burizony.jpg
+Бурый рис.png | Public domain | USDAgov | https://commons.wikimedia.org/wiki/File:Food_Portions_(Team_Nutrition)_(20210902-FNS-UNC-0037).jpg
+Пшеница.png | CC BY-SA 3.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Triticum_aestivum_subsp._aestivum_MHNT.BOT.2015.2.31.jpg
+Нут.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Chickpeas_2.jpg
+Минтай.png | Public domain | Unknown author | https://commons.wikimedia.org/wiki/File:Theragra_chalcogramma.png
+Хек.png | Public domain | Gervais et Boulart | https://commons.wikimedia.org/wiki/File:Melanogrammus_aeglefinus_Gervais.jpg
+Пикша.png | Public domain | Unknown author | https://commons.wikimedia.org/wiki/File:Melanogrammus_aeglefinus.png
+Палтус.png | Public domain | Krüger | https://commons.wikimedia.org/wiki/File:Hippoglossus_hippoglossus1.jpg
+Камбала.png | Public domain | NOAA Fisheries | https://commons.wikimedia.org/wiki/File:Limanda_ferruginea_(NOAA).png
+Горбуша.png | Public domain | Timothy Knepp | https://commons.wikimedia.org/wiki/File:Pink_salmon_FWS.jpg
+Кета.png | Public domain | Knepp Timothy, U.S. Fish and Wildlife Service | https://commons.wikimedia.org/wiki/File:Salmon_chum_fish_oncorhynchus_keta.jpg
+Кижуч.png | Public domain | Knepp Timothy, U.S. Fish and Wildlife Service | https://commons.wikimedia.org/wiki/File:Salmon_coho_fish_oncorhynchus_kisutch.jpg
+Нерка.png | Public domain | Timothy Knepp of the Fish and Wildlife Service. | https://commons.wikimedia.org/wiki/File:Oncorhynchus_nerka.jpg
+Сёмга.png | Public domain | Knepp, Timothy | https://commons.wikimedia.org/wiki/File:Salmo_salar_flipped.jpg
+Щука.png | Public domain | Drawing by Timothy Knepp | https://commons.wikimedia.org/wiki/File:Esox_lucius1.jpg
+Судак.png | Public domain | Iduns kokbok | https://commons.wikimedia.org/wiki/File:G%C3%B6s,_Iduns_kokbok.jpg
+Лещ.png | Public domain | from Iduns kokbok | https://commons.wikimedia.org/wiki/File:Braxen,_Iduns_kokbok.jpg
+Сардина.png | Public domain | Unknown author | https://commons.wikimedia.org/wiki/File:Sardinops_sagax_caerulea.png
+Килька.png | Public domain | Gervais et Boulart | https://commons.wikimedia.org/wiki/File:Sprattus_sprattus_Gervais.jpg
+Анчоус.png | Public domain | Gervais et Boulart, 1877 | https://commons.wikimedia.org/wiki/File:Engraulis_encrasicolus_Gervais_flipped.jpg
+Корюшка.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Rainbow_smelt.jpg
+Тилапия.png | CC0 | Freshwater and Marine Image Bank | https://commons.wikimedia.org/wiki/File:Oreochromis_schwebischi.jpg
+Кефаль.png | CC BY-SA 4.0 | Rawpixel | https://commons.wikimedia.org/wiki/File:Illustration_from_The_Natural_History_of_British_Fishes_(1802)_by_Edward_Donovan,_digitally_enhanced_by_rawpixel-com_14.jpg
+Путассу.png | Public domain | Gervais et Boulart | https://commons.wikimedia.org/wiki/File:Micromesistius_poutassou_Gervais.jpg
+Голец.png | CC BY-SA 4.0 | Rawpixel | https://commons.wikimedia.org/wiki/File:Vintage_illustrations_by_Denton_from_Game_Birds_and_Fishes_of_North_America_digitally_enhanced_by_rawpixel_08.jpg
+Хариус.png | Public domain | A. Hoen and Co. | https://commons.wikimedia.org/wiki/File:Arctic_Grayling_Thymallus_arcticus_arcticus_(white_background).jpg
+Нельма.png | Public domain | painter from Brockhaus and Efron Encyclopedic Dictionary | https://commons.wikimedia.org/wiki/File:Stenodus_leucichthys.jpg
+Сиг.png | Public domain | see Iduns kokbok | https://commons.wikimedia.org/wiki/File:Sik,_Iduns_kokbok.jpg
+Белуга.png | Public domain | Unknown author | https://commons.wikimedia.org/wiki/File:L%E2%80%99histoire_naturelle_des_estranges_poissons_marins_04_13v.png
+Налим.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Lota_lota_GLERL_1.jpg
+Перфоратор.png | CC BY-SA 4.0 | Hoor o | https://commons.wikimedia.org/wiki/File:I_660882.jpg
+Торцовочная пила.png | CC BY 2.0 | Ewen Roberts modified by Luigi Chiesa | https://commons.wikimedia.org/wiki/File:Mitre_saw_white.jpg
+Электрорубанок.png | CC BY-SA 4.0 | VSchagow | https://commons.wikimedia.org/wiki/File:Seitenansicht_links_Elektrohobel_Black%26Decker_BD710.jpg
+Рубанок.png | Public domain | Zimin.V.G. at Russian Wikipedia | https://commons.wikimedia.org/wiki/File:Two-plane.jpg
+Фрезер.png | CC BY-SA 4.0 | File:Oberfraese-Experten Bosch Fraese.jpg: https://oberfraese-experten.de/, crop etc: Curkuma Putz | https://commons.wikimedia.org/wiki/File:Oberfraese-Experten_Bosch_Fraese_cut1.jpg
+Гравер.png | CC BY-SA 4.0 | Tsungam | https://commons.wikimedia.org/wiki/File:Dremel_4200_-_2018-01-31_(3).jpg
+Строительный фен.png | CC BY-SA 4.0 | Suyash Dwivedi | https://commons.wikimedia.org/wiki/File:Hot_air_gun_(1).jpg
+Паяльник.png | CC BY-SA 2.0 | Soldering_iron_and_accessories.jpg: oomlout derivative work: Bomazi | https://commons.wikimedia.org/wiki/File:Soldering_iron_(UK_Plug).jpg
+Краскопульт.png | CC BY-SA 3.0 | Onjacktallcuca | https://commons.wikimedia.org/wiki/File:Pistola_de_pintura_LVLP.jpg
+Бетономешалка.png | CC BY-SA 4.0 | Paolo Sella | https://commons.wikimedia.org/wiki/File:Betoniera.jpg
+Лазерный уровень.png | Public domain | Jensens | https://commons.wikimedia.org/wiki/File:Construction_laser.jpg
+Дальномер.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2023_Dalmierz_laserowy_Bosh_GLM_30.jpg
+Мультиметр.png | CC BY-SA 3.0 | Harke | https://commons.wikimedia.org/wiki/File:Multimeter_Gossen_Metra_Hit.jpg
+Степлер строительный.png | CC BY 3.0 | Jpquidores | https://commons.wikimedia.org/wiki/File:Staple_Gun_Tacker.jpg
+Заклёпочник.png | CC BY 2.0 | Andy / Andrew Fogg from near Cambridge, UK | https://commons.wikimedia.org/wiki/File:Charade_-40_answer_(143406815).jpg
+Клеевой пистолет.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Stanley-Hot-Glue-Gun-GR35K.jpg
+Плиткорез.png | CC BY-SA 4.0 | Wielkijacek | https://commons.wikimedia.org/wiki/File:Montolit_MASTERPIUMA_93_P3.jpg
+Стеклорез.png | CC BY-SA 4.0 | VSchagow | https://commons.wikimedia.org/wiki/File:Glasschneider_Detailansicht.jpg
+Ножовка.png | Public domain | Pily_platnice.jpg: Mnemosine derivative work: Bigforrap (talk) | https://commons.wikimedia.org/wiki/File:Hand_saw_-_small.jpg
+Ножовка по металлу.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Tool-hacksaw.jpg
+Киянка.png | CC BY-SA 3.0 | Za | https://commons.wikimedia.org/wiki/File:Mallet_menuisier.jpg
+Кусачки.png | Public domain | Baran Ivo | https://commons.wikimedia.org/wiki/File:Cutting_tool_1.jpg
+Круглогубцы.png | Public domain | Baran Ivo | https://commons.wikimedia.org/wiki/File:Klieste_na_segerove_poistky.jpg
+Трещотка.png | CC BY-SA 3.0 | Kae | https://commons.wikimedia.org/wiki/File:Socket_wrench_and_sockets.JPG
+Метчик.png | CC BY-SA 3.0 | User:Omegatron | https://commons.wikimedia.org/wiki/File:Tap_and_T-wrench.jpg
+Сверло.png | CC BY-SA 3.0 | Retama | https://commons.wikimedia.org/wiki/File:Broca8mm.jpg
+Бита.png | CC BY-SA 4.0 | Loomchair | https://commons.wikimedia.org/wiki/File:T-STAR_plus-Bit.jpg
+Отрезной диск.png | CC BY-SA 4.0 | Ralf Pfeifer | https://commons.wikimedia.org/wiki/File:Winkelschleifer_Trennscheibe_Metall.jpg
+Наждачная бумага.png | CC BY-SA 3.0 | Simon Eugster – Simon / ?! 12:43, 14 May 2008 (UTC) | https://commons.wikimedia.org/wiki/File:Schleifpapier_verschiedene_Sorten.jpg
+Рашпиль.png | CC BY-SA 3.0 | Simon A. Eugster | https://commons.wikimedia.org/wiki/File:Raspel_Baiter.jpg
+Штангенциркуль.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2020_Suwmiarka_cyfrowa.jpg
+Микрометр.png | CC BY-SA 3.0 | Lucasbosch | https://commons.wikimedia.org/wiki/File:Mahr_Micromar_40A_0%E2%80%9325_mm_Micrometer.jpg
+Строительный нож.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Box-cutter.jpg
+Мотыга.png | CC BY-SA 3.0 | Tropenmuseum | https://commons.wikimedia.org/wiki/File:COLLECTIE_TROPENMUSEUM_Hak_TMnr_A-3790.jpg
+Ножницы по металлу.png | CC BY-SA 2.0 de | The original uploader was Pavel Krok at German Wikipedia. | https://commons.wikimedia.org/wiki/File:Blechschere.jpg
+Дюбель.png | Public domain | User:Hungryjabberwock | https://commons.wikimedia.org/wiki/File:S-Plug_8mm.jpg
+Хомут.png | CC BY-SA 4.0 | Damesa | https://commons.wikimedia.org/wiki/File:Abrazadera_Asfa_%E2%80%9CS%E2%80%9D_Titanio.jpg
+Индикатор.png | CC BY-SA 4.0 | August Geyler | https://commons.wikimedia.org/wiki/File:Screwdriver_test_light.jpg
+Тушь для ресниц.png | Public domain | Jorge Barrios | https://commons.wikimedia.org/wiki/File:Mascara_de_pesta%C3%B1as.jpg
+Тени для век.png | CC BY 2.0 | geehairimages | https://commons.wikimedia.org/wiki/File:Eyeshadow_Brushes_and_Eyeshadow_Palette_(White_Background)_-_50922168986.jpg
+Румяна.png | CC BY-SA 3.0 | Jen | https://commons.wikimedia.org/wiki/File:Blush_and_blush_brush.jpg
+Тональный крем.png | CC BY-SA 4.0 | Aoong1006 | https://commons.wikimedia.org/wiki/File:%EC%8B%9C%EA%B7%B8%EB%84%88%EC%B2%98_%ED%8C%8C%EC%9A%B4%EB%8D%B0%EC%9D%B4%EC%85%98.jpg
+Духи.png | Public domain | arz | https://commons.wikimedia.org/wiki/File:Juozas_Statkevi%C4%8Dius_parfume.jpg
+Одеколон.png | CC BY-SA 3.0 | Foto made by Farina | https://commons.wikimedia.org/wiki/File:1885-Molanus-Flasche_(2).png
+Лосьон.png | CC BY-SA 3.0 | Laboratoires Servier | https://commons.wikimedia.org/wiki/File:Drugs_and_Treatments_-_Lotion_--_Smart-Servier.png
+Гель для душа.png | CC BY-SA 3.0 | THANN-Oryza Co.,Ltd | https://commons.wikimedia.org/wiki/File:THANN_Aromatic_Wood_Shower_Gel_New.jpg
+Блеск для губ.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Lip_Gloss.JPG
+Пинцет.png | CC BY-SA 3.0 | Zephyris at English Wikipedia | https://commons.wikimedia.org/wiki/File:Tweezers.jpg
+Пилка для ногтей.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Emeryboard.jpg
+Щипцы для завивки.png | Public domain | A.Myasnikov | https://commons.wikimedia.org/wiki/File:Shipvol.jpg
+Ватные палочки.png | CC BY-SA 3.0 | Aney | https://commons.wikimedia.org/wiki/File:White_menbo.jpg
+Бритвенный станок.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Chrome-Safety-Razor.jpg
+Помазок.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Shaving-Brush.jpg
+Щётка для волос.png | CC BY 2.0 | Klaus Post | https://commons.wikimedia.org/wiki/File:Hairbrush_with_metal_bristles.jpg
+Кусачки для ногтей.png | CC BY-SA 4.0 | Julian1179 | https://commons.wikimedia.org/wiki/File:Closed_Silver_Nail_Clippers.JPG
+Зеркальце.png | CC BY 4.0 | Coltman, W | https://commons.wikimedia.org/wiki/File:Mirror,_pocket_(AM_679699-1).jpg
+Мочалка.png | CC BY-SA 3.0 | Johan | https://commons.wikimedia.org/wiki/File:Sponge-viscose.jpg
+Зубная нить.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Jordan_Easy_Slide.jpg
+Пемза.png | CC BY 2.0 | Ambuj Saxena | https://commons.wikimedia.org/wiki/File:Pumice_Stone.jpg
+Часы настольные.png | CC BY-SA 3.0 | Deep silence | https://commons.wikimedia.org/wiki/File:Decimal_clock-CnAM_14568-white.jpg
+Часы наручные.png | CC BY-SA 4.0 | Cvmontuy | https://commons.wikimedia.org/wiki/File:Fossil_wristwatch_with_white_background.jpg
+Мультиварка.png | CC BY-SA 4.0 | Ernepesov | https://commons.wikimedia.org/wiki/File:MC150LTD_3.jpg
+Хлебопечка.png | CC BY-SA 4.0 | Ashley Pomeroy | https://commons.wikimedia.org/wiki/File:Breadmaker_7988.jpg
+Отпариватель.png | CC0 | Dakakeka | https://commons.wikimedia.org/wiki/File:VAG200.jpg
+Увлажнитель.png | Public domain | MaxSem | https://commons.wikimedia.org/wiki/File:Ultrasonic_humidifier.jpg
+Электробритва.png | CC BY 2.0 | moo.review | https://commons.wikimedia.org/wiki/File:Philips_Norelco_9700_Rotary_Electric_Shaver_(30973817280).jpg
+Машинка для стрижки.png | Public domain | Batholith (talk) | https://commons.wikimedia.org/wiki/File:Electric_hair_clipper_(1).jpg
+Электрическая зубная щётка.png | CC BY 4.0 | PantheraLeo1359531 | https://commons.wikimedia.org/wiki/File:Oral-B_Pro_760_Black_Edition_20220921_HOF04779.png
+Игровая приставка.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:N64-Console-Set.png
+Видеорегистратор.png | CC BY-SA 4.0 | Schekinov Alexey Victorovich | https://commons.wikimedia.org/wiki/File:%D0%92%D0%B8%D0%B4%D0%B5%D0%BE%D1%80%D0%B5%D0%B3%D0%B8%D1%81%D1%82%D1%80%D0%B0%D1%82%D0%BE%D1%80_%D0%B4%D0%B2%D1%83%D1%85%D1%81%D1%82%D0%BE%D1%80%D0%BE%D0%BD%D0%BD%D0%B8%D0%B9_(%D1%81%D0%BD%D0%B8%D0%BC%D0%B0%D0%B5%D1%82_%D0%B2%D0%BD%D1%83%D1%82%D1%80%D0%B8_%D1%81%D0%B0%D0%BB%D0%BE%D0%BD%D0%B0_%D0%B8_%D1%82%D0%BE,_%D1%87%D1%82%D0%BE_%D0%BF%D1%80%D0%BE%D0%B8%D1%81%D1%85%D0%BE%D0%B4%D0%B8%D1%82_%D0%BF%D0%BE_%D0%BF%D1%83%D1%82%D0%B8_%D0%B4%D0%B2%D0%B8%D0%B6%D0%B5%D0%BD%D0%B8%D1%8F_%D0%A2%D0%A1)._%D0%A4%D0%BE%D1%82%D0%BE_%D0%90._%D0%A9%D0%B5%D0%BA%D0%B8%D0%BD%D0%BE%D0%B2%D0%B0.jpg
+Объектив.png | CC BY-SA 2.5 | André Karwath aka Aka | https://commons.wikimedia.org/wiki/File:Lens_Nikkor_50mm.jpg
+Фотовспышка.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2018_Lampa_b%C5%82yskowa_Yongnuo_YN685_1.jpg
+Саундбар.png | CC BY 2.0 | Philips Communications | https://commons.wikimedia.org/wiki/File:Philips_Soundbar_with_Ambisound_HTS9140_front.jpg
+Сабвуфер.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Subwoofer.jpg
+Музыкальный центр.png | CC0 | Xanor | https://commons.wikimedia.org/wiki/File:Sharp_CD-S400_Hi-Fi_system,_ca._1993_(edited).jpg
+Магнитола.png | CC BY 2.0 | Brad.K | https://commons.wikimedia.org/wiki/File:AIWA_TPR-950_-_4_Band_Radio_Cassette_Recorder_(edited,_without_background).jpg
+Ресивер.png | CC BY-SA 4.0 | Pittigrilli | https://commons.wikimedia.org/wiki/File:Pioneer_VSX-1020-K_AV_receiver_oblique_front_view_(without_background).jpg
+Сетевой фильтр.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Belkin-Surge-Protector.jpg
+SSD.png | CC BY-SA 3.0 at | D-Kuru | https://commons.wikimedia.org/wiki/File:Samsung_SSD_840_EVO-front_top_oblique_PNr%C2%B00420.jpg
+Корпус компьютера.png | CC BY-SA 4.0 | Dmitry Makeev | https://commons.wikimedia.org/wiki/File:Computer_case_-_Full_Tower.jpg
+Кулер процессорный.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2023_Ch%C5%82odzenie_procesora_be_quiet!_Dark_Rock_Top_Flow_(2).jpg
+Графический планшет.png | CC BY-SA 2.5 | Metoc | https://commons.wikimedia.org/wiki/File:Wacom_Pen-tablet.jpg
+Моноблок.png | CC BY 2.0 | Author: Fernando Carmona on flickr.com | https://commons.wikimedia.org/wiki/File:IMacG5FR_whiteBG.jpg
+МФУ.png | CC BY-SA 4.0 | Raimond Spekking | https://commons.wikimedia.org/wiki/File:Brother_DCP-115C-1471.jpg
+Картридж.png | CC BY-SA 4.0 | FairToner | https://commons.wikimedia.org/wiki/File:Tonerkartusche_Cyan.jpg
+Шредер.png | CC BY-SA 4.0 | Destructoras de papel | https://commons.wikimedia.org/wiki/File:Destructora_de_papel_Despacho.png
+Рация.png | CC BY-SA 4.0 | Варвара Каминская | https://commons.wikimedia.org/wiki/File:Baofeng_UV-5R_transceiver.jpg
+Электроплитка.png | CC BY-SA 3.0 | photo: Qurren (talk) | https://commons.wikimedia.org/wiki/File:Light_Label_Electric_tabletop_burner_KCK-L103.jpg
+Вафельница.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Waffle_iron.JPG
+Сэндвичница.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Sandwich_toaster_open.jpg
+Кофемолка.png | CC BY-SA 4.0 | Friedrich Haag | https://commons.wikimedia.org/wiki/File:Kuechengeraet_004_2022_05_18.jpg
+Кофемашина.png | Public domain | User Mike1024 on en.wikipedia | https://commons.wikimedia.org/wiki/File:Krups_Vivo_F880_home_espresso_maker.jpg
+Термопот.png | CC BY-SA 3.0 | כ.אלון. Original uploader was כ.אלון at he.wikipedia | https://commons.wikimedia.org/wiki/File:Meiham.jpg
+Часы настенные.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Wall_clock.jpg
+Арматура.png | CC BY-SA 4.0 | Reinhold Möller Ermell | https://commons.wikimedia.org/wiki/File:Buger_Br%C3%BCcke_Neubau_Armierungseisen_HRS-20240310-RM-151311.jpg
+Кладочная сетка.png | CC BY-SA 4.0 | YKMGROUP | https://commons.wikimedia.org/wiki/File:GI_welded_Fence_100mm_6mm_(2).jpg
+Фанера.png | CC BY-SA 3.0 | Bystander | https://commons.wikimedia.org/wiki/File:Spruce_plywood.JPG
+ОСП.png | CC BY-SA 4.0 | Ab11 | https://commons.wikimedia.org/wiki/File:Osb.jpg
+ДСП.png | CC0 | Unknown author | https://commons.wikimedia.org/wiki/File:Spanplatte1.jpg
+Плитка.png | CC BY-SA 3.0 | Orhan Bilgin (Zargan) | https://commons.wikimedia.org/wiki/File:Cyprus_floor_tile.jpg
+Обои.png | Public domain | Unknown artistUnknown artist | https://commons.wikimedia.org/wiki/File:Sidewall_(USA),_1875%E2%80%931906_(CH_18650735).jpg
+Пистолет для герметика.png | CC BY-SA 4.0 | Sazanov111 | https://commons.wikimedia.org/wiki/File:PS-151_1_big.jpg
+Черепица.png | CC BY-SA 3.0 | Thomas Ullrich Jubinus at de.wikipedia | https://commons.wikimedia.org/wiki/File:LudowiciZ2.jpg
+Фитинг.png | CC BY-SA 3.0 | Луносвет | https://commons.wikimedia.org/wiki/File:Americanca32.png
+Кран.png | CC BY-SA 4.0 | Bitjungle | https://commons.wikimedia.org/wiki/File:Ball_Valve.jpg
+Радиатор.png | CC BY-SA 3.0 | Rugby471 &amp; Bios (original) | https://commons.wikimedia.org/wiki/File:Radiator.png
+Провод.png | CC BY-SA 4.0 | Petar Milošević | https://commons.wikimedia.org/wiki/File:Electric_guide_3%C3%972.5_mm.jpg
+Автомат.png | CC BY-SA 3.0 | own | https://commons.wikimedia.org/wiki/File:Jtecul.jpg
+Саморез.png | CC BY-SA 3.0 | DaRy on sv.wikipedia | https://commons.wikimedia.org/wiki/File:Skruvar_part4.jpg
+Анкер.png | CC BY-SA 3.0 | Drahkrub | https://commons.wikimedia.org/wiki/File:Betonanker.jpg
+Уголок.png | CC BY 4.0 | Sauer202 | https://commons.wikimedia.org/wiki/File:Flat_and_bent_angle_brackets.png
+Тротуарная плитка.png | CC BY-SA 4.0 | Bouwkeramiek | https://commons.wikimedia.org/wiki/File:Een_straatbaksteen_van_80_mm_naast_een_straatbaksteen_van_70_mm.jpg
+Известь.png | CC BY-SA 4.0 | Leiem | https://commons.wikimedia.org/wiki/File:Calcium_oxide_powder.JPG
+Эластичный бинт.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2023_Opaski_Hartmann_P%C3%BCtterbinde.jpg
+Вата.png | CC BY-SA 3.0 de | F. Kesselring, FKuR Willich | https://commons.wikimedia.org/wiki/File:Cosmetic_Bag_made_of_PLA-Blend_Bio-Flex.jpg
+Перекись.png | CC BY-SA 4.0 | ThatOneEli | https://commons.wikimedia.org/wiki/File:Hydrogen_Peroxide_Bottle.jpg
+Тонометр.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Sphygmomanometer.jpg
+Глюкометр.png | CC BY-SA 4.0 | Roy Zuo | https://commons.wikimedia.org/wiki/File:(20250417)_Blood_glucose_meter_04.jpg
+Пульсоксиметр.png | CC0 | Stefan Bellini | https://commons.wikimedia.org/wiki/File:Pulox_Pulse_Oximeter.JPG
+Ингалятор.png | CC BY 2.0 | ben dalton | https://commons.wikimedia.org/wiki/File:Inhaler1.jpg
+Небулайзер.png | CC BY-SA 3.0 | Trainer2a | https://commons.wikimedia.org/wiki/File:Jet_nebulizer.jpg
+Грелка.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Hot_Water_Bottle.jpg
+Жгут.png | CC BY-SA 4.0 | Raimond Spekking | https://commons.wikimedia.org/wiki/File:Pr%C3%A4meta_tourniquet-4981.jpg
+Медицинские перчатки.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Disposable_nitrile_glove.jpg
+Витамины.png | CC BY-SA 3.0 | Ragesoss | https://commons.wikimedia.org/wiki/File:B_vitamin_supplement_tablets.jpg
+Гематоген.png | CC BY-SA 3.0 | Trinity1van | https://commons.wikimedia.org/wiki/File:%D0%93%D0%B5%D0%BC%D0%B0%D1%82%D0%BE%D0%B3%D0%B5%D0%BD.jpg
+Рыбий жир.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Cod_liver_oil_capsules.png
+Тест на беременность.png | CC BY-SA 2.0 fr | Ceridwen | https://commons.wikimedia.org/wiki/File:Test_de_grossesse_ouvert.jpg
+Скальпель.png | CC BY-SA 3.0 | AfroBrazilian | https://commons.wikimedia.org/wiki/File:Abdomenal_scalpel_01.jpg
+Шиповник.png | CC BY-SA 3.0 | Kotoviski photograph by Henryk Kotowski | https://commons.wikimedia.org/wiki/File:Nypon_frukter.jpg
+Календула.png | CC BY-SA 4.0 | Nicu Farcaș | https://commons.wikimedia.org/wiki/File:RO_BV_Calendula_1.jpg
+Лилия.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Lily_flower_on_white_background.jpg
+Орхидея.png | CC BY-SA 4.0 | Filo gèn' | https://commons.wikimedia.org/wiki/File:Spathoglottis_plicata_flower_on_white_background.jpg
+Ромашка.png | CC BY-SA 3.0 | Norbert Nagel, Mörfelden-Walldorf, Germany | https://commons.wikimedia.org/wiki/File:Daisy_G%C3%A4nsebl%C3%BCmchen_Bellis_perennis_01.jpg
+Гербера.png | CC BY-SA 3.0 | Ks.mini | https://commons.wikimedia.org/wiki/File:Gerbera_flower_yellow.JPG
+Суккулент.png | CC BY-SA 4.0 | Anne Jea. | https://commons.wikimedia.org/wiki/File:Echeveria_on_white_background.jpg
+Цветочный горшок.png | Public domain | Lombroso | https://commons.wikimedia.org/wiki/File:Flowerpot_1.jpg
+Кашпо.png | Public domain | Made by William Adams &amp; Sons Ltd. | https://commons.wikimedia.org/wiki/File:Cachepot_With_Saucer,_1785%E2%80%931790_(CH_18349817)_(cropped).jpg
+Луковица.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Tulip_opening_on_white_background_1986.png
+Мак.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Poppy-closeup.jpg
+Незабудка.png | Public domain | Béria Lima de Rodríguez | https://commons.wikimedia.org/wiki/File:Forgetmenotflower_(2).JPG
+Анемона.png | CC BY-SA 4.0 | MathKnight | https://commons.wikimedia.org/wiki/File:Anemone-Coronaria-MK-ZE-Calanit002.png
+Ранункулюс.png | CC BY-SA 2.5 | User:Nino Barbieri | https://commons.wikimedia.org/wiki/File:-_Flower_05_-.jpg
+Калла.png | CC BY 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Zantedeschia_aethiopica_001.jpg
+Крокус.png | CC BY-SA 4.0 | dyoukha2 | https://commons.wikimedia.org/wiki/File:Saffron_Flower_Transparent.png
+Бархатцы.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Red_yellow_flower_2.jpg
+Стрелиция.png | Public domain | Scott Bauer, USDA | https://commons.wikimedia.org/wiki/File:Strelitzia_larger.jpg
+Амариллис.png | CC BY-SA 2.5 | User:Nino Barbieri | https://commons.wikimedia.org/wiki/File:-_Flower_03_-.jpg
+Лотос.png | Public domain | Dr. Thomas G. Barnes, U.S. Fish and Wildlife Service | https://commons.wikimedia.org/wiki/File:American_lotus_flower_plant_nelumbo_lutea.jpg
+Колокольчик полевой.png | CC BY-SA 4.0 | Ermell | https://commons.wikimedia.org/wiki/File:Peach-leaved_bellflower.jpg
+Подснежник.png | CC BY-SA 2.0 | Darkone | https://commons.wikimedia.org/wiki/File:Galanthus_nivalis_2005.jpg
+Эспандер.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Strength_band.png
+Велотренажёр.png | CC BY-SA 3.0 | photo taken by KMJ | https://commons.wikimedia.org/wiki/File:Fahrrad-Ergometer_01_KMJ.jpg
+Боксёрские перчатки.png | CC BY-SA 3.0 | Julieb2768 | https://commons.wikimedia.org/wiki/File:Sports_Model_John_Quinlan_Autographed_Muay_Thai_Boxing_Gloves.jpg
+Мяч баскетбольный.png | CC BY-SA 3.0 | User: MrX | https://commons.wikimedia.org/wiki/File:Isolated_basketball.png
+Мяч волейбольный.png | Public domain | Beach_volleyball_ball.jpg: Thue derivative work: Amada44 talk to me | https://commons.wikimedia.org/wiki/File:Beach_volleyball_ball.png
+Ракетка теннисная.png | Public domain | No machine-readable author provided. Utcursch assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Babolat_pure_drive_plus.jpg
+Ракетка для бадминтона.png | Public domain | Anonymous | https://commons.wikimedia.org/wiki/File:EB1911_Racquets_-_The_Racquet.png
+Ракетка для настольного тенниса.png | CC BY-SA 3.0 | PJ, User:Piko | https://commons.wikimedia.org/wiki/File:Tabletennis.jpg
+Сноуборд.png | CC BY-SA 2.5 | Arbor | https://commons.wikimedia.org/wiki/File:Arbor_A-Frame_horiz.jpg
+Лыжные палки.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Yoko_ski_poles.png
+Горнолыжные ботинки.png | CC0 | David Ring | https://commons.wikimedia.org/wiki/File:Ski_boots_(drawing).jpg
+Бутсы.png | CC BY-SA 3.0 | Dribblingod | https://commons.wikimedia.org/wiki/File:Football_shoe.PNG
+Ласты.png | CC BY-SA 3.0 | Alexander Z. | https://commons.wikimedia.org/wiki/File:SwimFins_02.jpg
+Очки для плавания.png | CC BY 2.0 | Justus Blümer from Deutschland | https://commons.wikimedia.org/wiki/File:Swim_goggles.jpg
+Маска для ныряния.png | CC BY-SA 3.0 | Robliscoe | https://commons.wikimedia.org/wiki/File:UWH_mask.jpg
+Гидрокостюм.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Semi_dry_suit_-_2604.png
+Свисток.png | CC BY-SA 3.0 | Zephyris at English Wikipedia | https://commons.wikimedia.org/wiki/File:Pea_Whistle.jpg
+Медаль.png | CC0 | PlanespotterA320 | https://commons.wikimedia.org/wiki/File:Hero_of_Labour_of_Kazakhstan_(transparent_background).png
+Дартс.png | CC BY 2.5 | Oliver Delgado (a.k.a. teambo), Newark, DE, USA (http://www.fantasticdamage.com) | https://commons.wikimedia.org/wiki/File:Plastic-Dart.jpg
+Батут.png | CC0 | Hans | https://commons.wikimedia.org/wiki/File:OutdoorTrampoline.png
+Крыжовник.png | CC BY-SA 3.0 | neurovelho | https://commons.wikimedia.org/wiki/File:Gooseberries.jpg
+Голубика.png | CC BY-SA 4.0 | Petar Milošević | https://commons.wikimedia.org/wiki/File:Dish_of_blueberries.jpg
+Облепиха.png | CC BY-SA 3.0 | Art Anderson | https://commons.wikimedia.org/wiki/File:Wild_Sea_Buckthorn_Berries_-_panoramio.jpg
+Черноплодка.png | Public domain | honka13 | https://commons.wikimedia.org/wiki/File:Chokeberry_corymb.jpg
+Баранина.png | CC0 | Tvabutzku1234 | https://commons.wikimedia.org/wiki/File:Mutton_chop.jpg
+Курятина.png | Public domain | Transportation Security Administration | https://commons.wikimedia.org/wiki/File:Chicken_with_dynamite.jpg
+Шампиньоны.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Baby-Port-Mushrooms.jpg
+Блесна.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Fishing_lure_spoon.png
+Воблер.png | CC BY-SA 2.5 | User:Raboe001 | https://commons.wikimedia.org/wiki/File:Angeln_zubehoer_wobbler_01.jpg
+Поплавок.png | CC0 | User:JrawX | https://commons.wikimedia.org/wiki/File:Fishing_floats.png
+Крючок рыболовный.png | CC BY-SA 2.5 | daniel jaeger | https://commons.wikimedia.org/wiki/File:Fishing_hooks_on_white_surface.jpg
+Эхолот.png | CC BY-SA 2.0 | Des Colhoun | https://commons.wikimedia.org/wiki/File:See_the_depth_for_yourself%5E%5E_-_geograph.org.uk_-_381639.jpg
+Червь дождевой.png | CC BY-SA 4.0 | Abalg | https://commons.wikimedia.org/wiki/File:Lumbricus_terrestris.png
+Подосиновик.png | CC BY-SA 3.0 | Coyau | https://commons.wikimedia.org/wiki/File:Bolet_roux_20.jpg
+Сморчок.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Morchella_esculenta_9622.jpg
+Трюфель.png | Public domain | moi-même | https://commons.wikimedia.org/wiki/File:Truffe02.jpg
+Шиитаке.png | CC BY-SA 3.0 | Eric Steinert | https://commons.wikimedia.org/wiki/File:Lentinula_edodes.jpg
+Рядовка.png | Public domain | Léon Dufour († 1865) | https://commons.wikimedia.org/wiki/File:Atlas_des_champignons_comestibles_et_v%C3%A9n%C3%A9neux_No18.jpg
+Шайба хоккейная.png | CC BY-SA 2.0 | Matt Boulton, derivative work: MrPanyGoff | https://commons.wikimedia.org/wiki/File:Ice_hockey_puck_-_2.jpg
+Тирамису.png | CC BY-SA 3.0 | Lionel Allorge | https://commons.wikimedia.org/wiki/File:Chocolats_Lindt_Cr%C3%A9ation_Dessert_Tiramisu_-_2.jpg
+Чизкейк.png | CC0 | Ocdp | https://commons.wikimedia.org/wiki/File:Yamazaki_Cheese_souffle_001.jpg
+Рулет.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:K%C3%A4%C3%A4retorttu.jpg
+Рахат-лукум.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Frys-Turkish-Delight-Split.jpg
+Ириска.png | CC BY-SA 3.0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Caramels.jpg
+Карамель.png | CC0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:Caramel-Bar.jpg
+Плюшка.png | CC BY-SA 3.0 | Evan-Amos | https://commons.wikimedia.org/wiki/File:LD-Pecan-Spinwheels.jpg
+Корзиночка.png | CC BY-SA 4.0 | Crisco 1492 | https://commons.wikimedia.org/wiki/File:Milk_tart,_Yogyakarta,_2015-05-18.jpg
+Профитроли.png | CC BY-SA 4.0 | Pannet | https://commons.wikimedia.org/wiki/File:%D0%9F%D1%80%D0%BE%D1%84%D0%B8%D1%82%D1%80%D0%BE%D0%BB%D0%B8.jpg
+Брауни.png | CC BY-SA 3.0 | Ɱ | https://commons.wikimedia.org/wiki/File:Chocolatebrownie.JPG
+Драже.png | CC BY-SA 4.0 | smandagout | https://commons.wikimedia.org/wiki/File:Amande-avolas-blanche.png
+Мусс.png | CC BY 2.0 | Rexipe Rexipe from London, UK | https://commons.wikimedia.org/wiki/File:Chocolate_Mousse.jpg
+Банка краски.png | CC BY 4.0 | - | https://commons.wikimedia.org/wiki/File:Empty_Nippon_%22Super_Vinilex_5000%22_paint_can_without_lid.jpg
+Аэрозольная краска.png | CC BY-SA 3.0 | Sustainableuog | https://commons.wikimedia.org/wiki/File:Spray_Paint_Can.png
+Олифа.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2023_Olej_lniany_LenVitol.jpg
+Ацетон.png | CC BY-SA 4.0 | Antonkneeyo | https://commons.wikimedia.org/wiki/File:Shishe_a%C3%A7eton.jpg
+Кисть малярная.png | CC BY-SA 3.0 | Gvstellingwerf | https://commons.wikimedia.org/wiki/File:Roze_kwast.JPG
+Кисть художественная.png | CC0 | Shopee (Chiang881127) | https://commons.wikimedia.org/wiki/File:Borus_pomolukis_Berus_lukisan_Drawing_brush-jaybikam_jpeg.jpg
+Мастихин.png | CC BY-SA 4.0 | JohanahoJ | https://commons.wikimedia.org/wiki/File:Palette_and_painting_knives.jpg
+Малярная лента.png | CC BY-SA 3.0 | Imjustmatthew | https://commons.wikimedia.org/wiki/File:PaintersTape.jpg
+Мольберт.png | Public domain | (Mrs Scarborough) | https://commons.wikimedia.org/wiki/File:Tripod_easel.jpg
+Масляные краски.png | CC BY 4.0 | W.carter | https://commons.wikimedia.org/wiki/File:Brown_shades_of_oil_paint_tubes_1.jpg
+Пастель.png | CC BY-SA 4.0 | SpiritedMichelle | https://commons.wikimedia.org/wiki/File:Soft-pastels-box-collection-000003012.jpg
+Фломастеры.png | CC BY 2.0 | photosteve101 | https://commons.wikimedia.org/wiki/File:Yellow_Green_Orange_fluorescent_marker_on_white_background_(5417788017).jpg
+Борщ.png | CC BY-SA 2.0 | Juerg Vollmer from Zürich, Schweiz | https://commons.wikimedia.org/wiki/File:Borscht_with_bread.jpg
+Уха.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Salmon_soup.png
+Пюре.png | Public domain | Renee Comet (Photographer) | https://commons.wikimedia.org/wiki/File:Mashed_potatoes_(2).jpg
+Голубцы.png | Public domain | Lahana_sarma.JPG: Vitaan26 (probably), derivative work: Vearthy (talk) | https://commons.wikimedia.org/wiki/File:Lahana_sarma.png
+Вареники.png | CC BY-SA 4.0 | EugeneNabokov | https://commons.wikimedia.org/wiki/File:%D0%92%D0%B0%D1%80%D0%B5%D0%BD%D0%B8%D0%BA%D0%B8_%D0%B7_%D1%81%D0%B8%D1%80%D0%BE%D0%BC.jpg
+Оливье.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2023_Sa%C5%82atka_jarzynowa_(1).jpg
+Стейк.png | CC BY-SA 3.0 | Ɱ | https://commons.wikimedia.org/wiki/File:StripSteak.jpg
+Ризотто.png | CC BY-SA 3.0 | Number55 | https://commons.wikimedia.org/wiki/File:Nasi_Goreng.jpg
+Лазанья.png | CC BY 2.0 | jules / stonesoup | https://commons.wikimedia.org/wiki/File:Lasagne_-_stonesoup.jpg
+Омлет.png | Public domain | Renee Comet (photographer) | https://commons.wikimedia.org/wiki/File:FoodOmelete.jpg
+Гренки.png | CC BY-SA 4.0 | Pannet | https://commons.wikimedia.org/wiki/File:%D0%93%D1%80%D0%B5%D0%BD%D0%BA%D0%B8.jpg
+Наггетсы.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:McDonalds-Chicken-McNuggets.jpg
+Крылышки.png | CC BY-SA 4.0 | Pannet | https://commons.wikimedia.org/wiki/File:%D0%9A%D1%83%D1%80%D0%B8%D0%BD%D1%8B%D0%B5_%D0%BA%D1%80%D1%8B%D0%BB%D1%8C%D1%8F_BBQ_01.jpg
+Морс.png | CC BY-SA 3.0 | Schekinov Alexey Victorovich | https://commons.wikimedia.org/wiki/File:Mors_(ru._%D0%9C%D0%BE%D1%80%D1%81_-_%D0%BF%D1%80%D0%BE%D1%85%D0%BB%D0%B0%D0%B4%D0%B8%D1%82%D0%B5%D0%BB%D1%8C%D0%BD%D1%8B%D0%B9_%D0%BD%D0%B5%D0%B3%D0%B0%D0%B7%D0%B8%D1%80%D0%BE%D0%B2%D0%B0%D0%BD%D0%BD%D1%8B%D0%B9_%D0%BD%D0%B0%D0%BF%D0%B8%D1%82%D0%BE%D0%BA).JPG
+Квас.png | CC BY-SA 4.0 | Pannet | https://commons.wikimedia.org/wiki/File:%D0%9F%D1%88%D0%B5%D0%BD%D0%B8%D1%87%D0%BD%D1%8B%D0%B9_%D0%BA%D0%B2%D0%B0%D1%81.jpg
+Коньяк.png | CC BY 2.0 | Evan Swigart from Chicago, USA | https://commons.wikimedia.org/wiki/File:Cognac_served_in_a_brandy_snifter_-_Evan_Swigart_(cropped).jpg
+Виски.png | CC BY 3.0 | Culligan1984 at English Wikipedia | https://commons.wikimedia.org/wiki/File:Glencairn_Whisky_Glass.jpg
+Ром.png | CC BY-SA 4.0 | Greeneshadow | https://commons.wikimedia.org/wiki/File:Official_Oak_%26_Cane_Bottle.png
+Джин.png | CC BY 2.0 | Auckland Museum Collections from Auckland, Aotearoa New Zealand | https://commons.wikimedia.org/wiki/File:Bottle,_gin_(51368810131).jpg
+Настойка.png | CC BY 2.5 | Marie-Lan Nguyen | https://commons.wikimedia.org/wiki/File:Der_Lachs_Danziger_Goldwasser.jpg
+Вермут.png | CC BY 2.0 | Evan Swigart from Chicago, USA | https://commons.wikimedia.org/wiki/File:Triple_olive_Dirty_Martini_-_Evan_Swigart.jpg
+Капучино.png | CC BY 2.0 | Benjamin Thomas | https://commons.wikimedia.org/wiki/File:Cappuccino_with_Chocolate.jpg
+Эспрессо.png | Public domain | Berthold Werner | https://commons.wikimedia.org/wiki/File:Espresso_BW_1.jpg
+Смузи.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Strawberry_smoothie.png
+Кисель.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:Red_Currant_Kissel.jpg
+Погрузчик.png | CC BY-SA 3.0 | Compliance and Safety LLC | https://commons.wikimedia.org/wiki/File:Forklift-Truck.jpg
+Мопед.png | CC BY-SA 4.0 | Saoutchik | https://commons.wikimedia.org/wiki/File:Z%C3%BCndapp_Bergsteiger_Serie_1_Exportmodel_noBG.jpg
+Шина.png | CC BY-SA 3.0 | 请叫我斌少 | https://commons.wikimedia.org/wiki/File:Sidewall.jpg
+Диск колёсный.png | CC BY-SA 3.0 | SteveBaker | https://commons.wikimedia.org/wiki/File:Automotive_Barnstar.png
+Масляный фильтр.png | CC BY-SA 4.0 | Voton.cz autodíly | https://commons.wikimedia.org/wiki/File:Olejov%C3%BD_filtr_s_t%C4%9Bsn%C4%9Bn%C3%ADm.jpg
+Антифриз.png | CC BY-SA 4.0 | Schekinov Alexey Victorovich | https://commons.wikimedia.org/wiki/File:%D0%9A%D1%80%D0%B0%D1%81%D0%BD%D1%8B%D0%B9_%D0%B0%D0%BD%D1%82%D0%B8%D1%84%D1%80%D0%B8%D0%B7._%D0%A4%D0%BE%D1%82%D0%BE_%D0%90._%D0%A9%D0%B5%D0%BA%D0%B8%D0%BD%D0%BE%D0%B2%D0%B0.jpg
+Стартер.png | CC BY-SA 3.0 | Willdre 00:20, 8 February 2007 (UTC) | https://commons.wikimedia.org/wiki/File:Automobile_starter.JPG
+Карбюратор.png | CC BY-SA 3.0 de | Beademung at German Wikipedia | https://commons.wikimedia.org/wiki/File:Mikuni-Rundschiebervergaser.jpg
+Аккумулятор автомобильный.png | CC BY-SA 4.0 | Rombat france | https://commons.wikimedia.org/wiki/File:Batterie_TUNDRA_EFB.jpg
+Подшипник.png | CC BY-SA 3.0 | KINEX | https://commons.wikimedia.org/wiki/File:B7009CTA_P4UL.jpg
+Шаровая опора.png | Public domain | Silverxxx (talk) | https://commons.wikimedia.org/wiki/File:Ball_joint_cross_section_(from_English_Wikipedia_to_be_used_in_other_languages).jpg
+Турбина.png | Public domain | Quentin Schwinn (NASA) | https://commons.wikimedia.org/wiki/File:Turbocharger_transparent_background.png
+Весы.png | CC BY-SA 4.0 | Roger Culos | https://commons.wikimedia.org/wiki/File:Akan_MHNT.ETH.2010.25.009.jpg
+Каска.png | CC BY-SA 3.0 | OldCrow at German Wikipedia | https://commons.wikimedia.org/wiki/File:Schutzhelm.jpg
+Кисть.png | CC BY-SA 3.0 | Gvstellingwerf | https://commons.wikimedia.org/wiki/File:Roze_kwast.JPG
+Ключ гаечный.png | Public domain | No machine-readable author provided. GMairet assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Cl%C3%A9_plate.jpg
+Лупа.png | CC BY 2.5 | Tomomarusan | https://commons.wikimedia.org/wiki/File:Magnifying_glass.jpg
+Магнит.png | CC BY-SA 3.0 | Villate, Jaime E. - Faculdade de Engenharia - Universidade do Porto - Portugal. Carregado no Commons por Thepalerider2012 | https://commons.wikimedia.org/wiki/File:Im%C3%A1n_de_forma_de_ferradura..png
+Ножницы.png | CC BY 2.5 | Scan by Modeha. Editied by Iainf 04:19, 6 July 2006 (UTC) | https://commons.wikimedia.org/wiki/File:2scissors-clean.jpg
+Огнетушитель.png | CC BY-SA 3.0 | - | https://commons.wikimedia.org/wiki/File:FireExtinguisherABC.jpg
+Очки защитные.png | CC BY-SA 4.0 | Wishofflying | https://commons.wikimedia.org/wiki/File:Empiral_Vision_Grey_goggles.jpg
+Секундомер.png | CC BY-SA 3.0 | Ralf Pfeifer, selbst hochgeladen | https://commons.wikimedia.org/wiki/File:Stoppuhr_Analog.jpg
+Стетоскоп.png | CC0 | Sprinno | https://commons.wikimedia.org/wiki/File:Stethoscope.png
+Струбцина.png | Public domain | DineshAdv at en.wikipedia | https://commons.wikimedia.org/wiki/File:G-clamp.jpg
+Счёты.png | CC BY-SA 3.0 | User Tor Svensson | https://commons.wikimedia.org/wiki/File:Kulram.jpg
+Фонарик.png | CC BY-SA 3.0 | KMJ at German Wikipedia | https://commons.wikimedia.org/wiki/File:Flashlight.jpg
+Шестерёнка.png | CC0 | Franken-Guzzista | https://commons.wikimedia.org/wiki/File:Moto_Guzzi_Lodola_235_pignone_elastico.jpg
+Батарейка.png | CC BY 2.0 | ajay_suresh | https://commons.wikimedia.org/wiki/File:AA_Batteries_(51825378856).jpg
+Видеокамера.png | CC0 | User:JrawX | https://commons.wikimedia.org/wiki/File:Panasonic_NV-GS500_camcorder.png
+Видеокассета.png | CC BY-SA 4.0 | LoMit | https://commons.wikimedia.org/wiki/File:VHS_videocassette_-_front.jpg
+Геймпад.png | CC0 | Alexander Jones | https://commons.wikimedia.org/wiki/File:PS_DualShock_clearblue.jpg
+Громкоговоритель.png | CC BY-SA 4.0 | File:JBL TI 5000.jpg: Pittigrilli, derivative work: Pittigrilli | https://commons.wikimedia.org/wiki/File:JBL_TI_5000_-_no_background.jpg
+Джойстик.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Atari-2600-Joystick.jpg
+Диск.png | CC BY-SA 4.0 | Monoklon | https://commons.wikimedia.org/wiki/File:%D0%A7%D0%B8%D1%81%D1%82%D1%8F%D1%89%D0%B8%D0%B9_%D0%BA%D0%BE%D0%BC%D0%BF%D0%B0%D0%BA%D1%82-%D0%B4%D0%B8%D1%81%D0%BA.jpg
+Дискета.png | Public domain | George Chernilevsky | https://commons.wikimedia.org/wiki/File:Floppy_disk_2009_G1.jpg
+Кинокамера.png | CC BY 2.0 | Joe Haupt from USA | https://commons.wikimedia.org/wiki/File:Vintage_Bell_%26_Howell_Focus-Matic_671_XL_Super_8_Zoom_Movie_Camera,_Made_In_Japan,_Circa_1973_(27938881080).jpg
+Клавиатура.png | Public domain | MarcoTangerino | https://commons.wikimedia.org/wiki/File:Cherry-Schneider-MF2-Deconstruction-1.jpg
+Компьютер.png | CC0 | (the real)ReCreate | https://commons.wikimedia.org/wiki/File:Packard_Bell_Multimedia_D160.jpg
+Микрофон.png | CC BY-SA 3.0 | Lucasbosch | https://commons.wikimedia.org/wiki/File:AKG_C214_Condenser_microphone.jpg
+Микрофон студийный.png | CC BY-SA 3.0 | Lucasbosch | https://commons.wikimedia.org/wiki/File:AKG_C214_condenser_microphone_with_H85_shock_mount.jpg
+Мышь.png | CC BY-SA 4.0 | Pixloom | https://commons.wikimedia.org/wiki/File:Wired_Mouse_with_white_background.jpg
+Наушники.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Action-Max-Stereo-Headphones.jpg
+Ноутбук.png | CC BY-SA 4.0 | Rico Shen | https://commons.wikimedia.org/wiki/File:Guang_Hua_Digital_Plaza_Launch_Acer_Aspire_One_WhiteBackground.jpg
+Пейджер.png | Public domain | Andrepinto40 at Portuguese Wikipedia | https://commons.wikimedia.org/wiki/File:Pager_teletrim.JPG
+Принтер.png | CC BY-SA 3.0 | Multicherry | https://commons.wikimedia.org/wiki/File:Atari_1020_plotter_transp.png
+Проектор.png | CC BY-SA 3.0 | Michael Movchin | https://commons.wikimedia.org/wiki/File:IFA_2012_IMG_5767.JPG
+Радиоприёмник.png | CC BY-SA 2.0 | Joe Haupt from USA | https://commons.wikimedia.org/wiki/File:Vintage_Panasonic_Two-Band_(FM-AM)_Transistor_Radio,_Model_RF-800,_9_Transistors,_Made_In_Japan,_Circa_1965_(14633774476).jpg
+Синтезатор.png | Public domain | No machine-readable author provided. Fataltourist~commonswiki assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Micromoog.jpg
+Телевизор.png | CC BY-SA 3.0 | Takkk | https://commons.wikimedia.org/wiki/File:Televison_Hungarian_ORION_1957-transparent.png
+Телефон стационарный.png | Public domain | Bran at German Wikipedia | https://commons.wikimedia.org/wiki/File:Telefon04_2.jpg
+Факс.png | CC BY-SA 4.0 | File:Panasonic KX-F90.jpg: Pittigrilli, derivative work: Georgfotoart | https://commons.wikimedia.org/wiki/File:Panasonic_KX-F90_(cropped).jpg
+Штепсель.png | CC BY-SA 4.0 | Malvineous | https://commons.wikimedia.org/wiki/File:IEC_TS_62735_vs_IEC320_C14.jpg
+Цепочка.png | CC0 | - | https://commons.wikimedia.org/wiki/File:MET_1998_544_222.jpg
+Бритва.png | CC BY-SA 3.0 | Original photograph by Horst.Burkhardt. This version by Waldir | https://commons.wikimedia.org/wiki/File:Straight_Razor_(white_background,_cropped).jpg
+Будильник.png | Public domain | Batholith (talk) | https://commons.wikimedia.org/wiki/File:Alarm_Clocks_20101107b.jpg
+Булавка.png | CC BY-SA 3.0 | Haragayato | https://commons.wikimedia.org/wiki/File:Safety_Pin.jpg
+Вантуз.png | CC BY-SA 2.0 de | Frank C. Müller | https://commons.wikimedia.org/wiki/File:Saugglocke_(fcm).jpg
+Губка.png | CC BY-SA 2.0 de | Pascua Theus alias Körnerbrötchen, white background by Amada44 | https://commons.wikimedia.org/wiki/File:Sponge_on_white_background.jpg
+Ёлка.png | Public domain | GPT Image 1.5 | https://commons.wikimedia.org/wiki/File:%C3%81rbol_de_Navidad_neo_noir.png
+Замок.png | CC BY-SA 3.0 | Tomasz Sienicki [user: tsca, mail: tomasz.sienicki at gmail.com] | https://commons.wikimedia.org/wiki/File:Padlock_kl%C3%B3dka_ubt.JPG
+Лампочка.png | CC BY-SA 3.0 | KMJ | https://commons.wikimedia.org/wiki/File:Gluehlampe_01_KMJ.jpg
+Мышеловка.png | Public domain | Evan-Amos | https://commons.wikimedia.org/wiki/File:Victor-Mousetrap.jpg
+Нож.png | CC BY 3.0 | Andrea Girolami | https://commons.wikimedia.org/wiki/File:Kitchenknife.jpg
+Помада.png | Public domain | Sjr | https://commons.wikimedia.org/wiki/File:DiorLippenstift.jpg
+Свеча.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Candle_white_background.jpg
+Тележка.png | CC BY-SA 4.0 | Wanzl Metallwarenfabrik | https://commons.wikimedia.org/wiki/File:Wanzl_Concentra.jpg
+Туалетная бумага.png | CC BY 2.5 | Brandon Blinkenberg | https://commons.wikimedia.org/wiki/File:Toiletpapier_(Gobran111).jpg
+Чемодан.png | CC BY-SA 4.0 | Sandrine Z | https://commons.wikimedia.org/wiki/File:Belber_Striped_Suitcase.jpg
+Балетки.png | CC BY-SA 3.0 | Alexis Charentenay | https://commons.wikimedia.org/wiki/File:200klein.jpg
+Блузка.png | CC BY-SA 4.0 | - | https://commons.wikimedia.org/wiki/File:Blouse_(ST653_2_01)_-_Kostuum_-_Bloeze_-_MoMu_Antwerp.jpg
+Кимоно спортивное.png | CC BY-SA 3.0 | chris | https://commons.wikimedia.org/wiki/File:Keikogi.jpg
+Корона.png | CC BY-SA 3.0 | Replika Erzherzogshut Österreich.jpg: Wolfgang Sauber, derivative work: Hic et nunc | https://commons.wikimedia.org/wiki/File:Replika_Erzherzogshut_%C3%96sterreich_(white_background).jpg
+Очки солнцезащитные.png | CC BY 2.5 | Rich Niewiroski Jr. | https://commons.wikimedia.org/wiki/File:RayBanAviator.jpg
+Полуботинки.png | CC BY-SA 4.0 | Justin Schneider | https://commons.wikimedia.org/wiki/File:Web_HC-Right-angle.jpg
+Цилиндр.png | CC BY-SA 3.0 | Nikodem Nijaki | https://commons.wikimedia.org/wiki/File:Collapsible_top_hat_IMGP9647.jpg
+Шарф.png | CC BY-SA 4.0 | https://www.kaschmirprodukte.de | https://commons.wikimedia.org/wiki/File:100%25_Kaschmir_Wolle_vonk_kaschmirprodukte.de.jpg
+Аккордеон.png | CC BY-SA 4.0 | http://muzyczny.pl | https://commons.wikimedia.org/wiki/File:Akordeon_Morino_V_120_De_Luxe_firmy_Hohner.jpg
+Барабан.png | CC BY 2.0 | Federico Cardoner | https://commons.wikimedia.org/wiki/File:Red_Wooden_snare_drum_isolated_on_a_white_background_(27825736163).jpg
+Гитара.png | CC BY-SA 4.0 | Quentin Thiel / Freisteller von Auge=mit | https://commons.wikimedia.org/wiki/File:Fender_Jag-Stang_Sonic_Blue_noBG.png
+Гусь.png | CC BY-SA 3.0 | JJ Harrison | https://commons.wikimedia.org/wiki/File:Domestic_goose.png
+Дерево.png | CC BY-SA 4.0 | PNG all | https://commons.wikimedia.org/wiki/File:Tree_Transparent_Background.png
+Евро.png | CC0 1.0 | stux (Pixabay), via Aeduardus Imperator | https://commons.wikimedia.org/wiki/File:Reverso_1_euro.jpg
+Змей.png | CC BY 2.0 | Christopher Michel | https://commons.wikimedia.org/wiki/File:Go_fly_a_kite_(7511318416).jpg
+Клипборд.png | Public domain | Evan-amos | https://commons.wikimedia.org/wiki/File:Wood-clipboard.jpg
+Кнопка.png | CC BY-SA 3.0 | Bin im Garten | https://commons.wikimedia.org/wiki/File:Pin_for_a_pinboard_2013_PD.jpg
+Костыль.png | CC BY-SA 3.0 | MONNIN Jacques | https://commons.wikimedia.org/wiki/File:M0354_1951-45-061_2.jpg
+Кошка.png | CC BY-SA 4.0 | Matsu1024 | https://commons.wikimedia.org/wiki/File:Turkish_Van_cat_transparent_(cropped).png
+Кубик.png | CC BY-SA 4.0 | Anemonemma | https://commons.wikimedia.org/wiki/File:Red_Casino-Style_Die.jpg
+Кубок.png | Public domain | en:Moriori | https://commons.wikimedia.org/wiki/File:76MelbCup.jpg
+Лист.png | CC BY-SA 3.0 | Rabe!, changes User:Fmi2012 | https://commons.wikimedia.org/wiki/File:Pear_LeafTransparent.png
+Матрёшка.png | CC BY-SA 3.0 | Original photo: User:Fanghong, derivative work: User:Gnomz007 | https://commons.wikimedia.org/wiki/File:Russian-Matroshka_no_bg.jpg
+Монета.png | Public domain | Ferdinando Sevo | https://commons.wikimedia.org/wiki/File:ClemensXI.jpg
+Мотоцикл.png | CC BY-SA 4.0 | Jacek Halicki | https://commons.wikimedia.org/wiki/File:2016_Yamaha_XV1600_Wild_Star.jpg
+Перо.png | Public domain | - | https://commons.wikimedia.org/wiki/File:Quill_pen.PNG
+Пёрышко.png | CC BY-SA 4.0 | YuriNikolai | https://commons.wikimedia.org/wiki/File:Feather_flight_Furnarius_rufus_OpenTaxa.png
+Пикап.png | CC BY-SA 3.0 | User: MrX | https://commons.wikimedia.org/wiki/File:Green_pickup_truck.png
+Подсолнух.png | CC BY-SA 4.0 | Atsme (Betty Wills) | https://commons.wikimedia.org/wiki/File:SunflowerIMG_2257_WP2.png
+Попугай.png | CC BY-SA 4.0 | Gbsta0 | https://commons.wikimedia.org/wiki/File:King_Parrot_gold.jpg
+Пчела.png | CC BY 3.0 | Entomology, CSIRO | https://commons.wikimedia.org/wiki/File:CSIRO_ScienceImage_2317_An_Adult_Female_Worker_Honey_Bee.jpg
+Ракетка.png | CC BY 2.0 | Timothy Takemoto from Yamaguchi, Japan | https://commons.wikimedia.org/wiki/File:Tennis_racket.jpg
+Ракушка.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Seashell_museum_Phuket_-_2042.jpg
+Рассада.png | CC BY 2.5 | Predeterminado: propiedad com:SDC P170, Template:Autor faltante | https://commons.wikimedia.org/wiki/File:Avocado_Seedling.jpg
+Роза.png | CC BY-SA 4.0 | Filo gèn' | https://commons.wikimedia.org/wiki/File:Rose_on_white_background.jpg
+Ролики.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Changing_wheel.jpg
+Ручка.png | CC BY-SA 3.0 de | F. Kesselring, FKuR Willich | https://commons.wikimedia.org/wiki/File:Ball_Pen_made_from_Cellulose_Acetate_Biograde_02.jpg
+Саксофон.png | CC BY-SA 4.0 | https://muzyczny.pl | https://commons.wikimedia.org/wiki/File:Saksofon_altowy_Serie_III_GP_firmy_Selmer.jpg
+Самокат.png | CC BY-SA 4.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Stiga_Route_200_S.png
+Сигарета.png | Public domain | Paolo Neo | https://commons.wikimedia.org/wiki/File:Cigaretet_white_background_stock_photo.jpg
+Скейтборд.png | CC BY-SA 3.0 | Tiia Monto | https://commons.wikimedia.org/wiki/File:Penny_board.jpg
+Скрипка.png | Public domain | Batch1928 44 | https://commons.wikimedia.org/wiki/File:Batchelder_violin.jpg
+Скутер.png | CC BY-SA 4.0 | Pittigrilli | https://commons.wikimedia.org/wiki/File:Generic_Motors_Explorer_Speed_50_two-stroke_scooter_(2016)_No.7_(edited_to_white_background).jpg
+Собака.png | CC0 | PxHere.com | https://commons.wikimedia.org/wiki/File:Transparent-jack-russell-puppy-dog.png
+Тюльпан.png | CC BY-SA 3.0 | Amada44 | https://commons.wikimedia.org/wiki/File:Tulip_opening_on_white_background_1986.png
+Утка.png | CC0 | Kapa65 | https://commons.wikimedia.org/wiki/File:Duck-293474_white_background.jpg
+Батат.png | CC BY-SA 3.0 | Llez | https://commons.wikimedia.org/wiki/File:Ipomoea_batatas_006.JPG
+Блины.png | CC BY-SA 4.0 | Maksim L. | https://commons.wikimedia.org/wiki/File:50_%D0%B1%D0%BB%D1%96%D0%BD%D0%BA%D0%BE%D1%9E_%D0%BD%D0%B0_%D1%82%D0%B0%D0%BB%D0%B5%D1%80%D1%86%D1%8B_240_%D0%BC%D0%BC.jpg
+Кальмар.png | CC BY-SA 3.0 | self | https://commons.wikimedia.org/wiki/File:Todarodes_pacificus_(white_background).jpg
+Консервы.png | CC BY-SA 3.0 | No machine-readable author provided. Rainer Zenz assumed (based on copyright claims). | https://commons.wikimedia.org/wiki/File:Konservendose-1.jpg
+Масло.png | Public domain | Renee Comet (National Cancer Institute) | https://commons.wikimedia.org/wiki/File:NCI_butter.jpg
+Молоко.png | CC BY 3.0 | Jgharston | https://commons.wikimedia.org/wiki/File:GreenTopMilk.jpg
+Шаурма.png | CC BY 2.0 | Vera Yu and David Li | https://commons.wikimedia.org/wiki/File:Shawarma-sandwich-01.jpg
+
+Монеты валют (добавлены 31.10.2026) / Currency coin pictures
+Евро.png: photo CC0 1.0; reproduction of the common coin design permitted in flat images under European Commission communication 2001/C 318/03.
+https://eur-lex.europa.eu/legal-content/EN/TXT/PDF/?uri=CELEX:52001DC0600
+Images cropped to one face of one coin and resized to 256×256 PNG on white background.
+
+Выбранные рисунки Openclipart, 25.11.2026 / Selected Openclipart drawings
+Лицензия всех перечисленных рисунков / License of all listed drawings: CC0 1.0
+https://creativecommons.org/publicdomain/zero/1.0/
+https://openclipart.org/share
+Изображения пропорционально уменьшены и помещены на белый квадрат 256x256.
+Images were proportionally resized and centered on a white 256x256 square.
+Файл | Лицензия | Автор | Источник / File | License | Author | Source
+Арбуз.png | CC0 1.0 | gnokii | https://openclipart.org/detail/131845
+Банан.png | CC0 1.0 | DooFi | https://openclipart.org/detail/84217
+Брокколи.png | CC0 1.0 | skarg | https://openclipart.org/detail/31375
+Булочка.png | CC0 1.0 | StymShinji | https://openclipart.org/detail/244260
+Вишня.png | CC0 1.0 | jean_victor_balin | https://openclipart.org/detail/16975
+Груша.png | CC0 1.0 | raul | https://openclipart.org/detail/87391
+Картофель.png | CC0 1.0 | cactus_cowboy | https://openclipart.org/detail/291193
+Клубника.png | CC0 1.0 | rg1024 | https://openclipart.org/detail/20544
+Кукуруза.png | CC0 1.0 | Almeidah | https://openclipart.org/detail/248688
+Лимон.png | CC0 1.0 | netalloy | https://openclipart.org/detail/88753
+Лук.png | CC0 1.0 | Chrisdesign | https://openclipart.org/detail/4748
+Перец.png | CC0 1.0 | Chrisdesign | https://openclipart.org/detail/4785
+Помидор.png | CC0 1.0 | Chrisdesign | https://openclipart.org/detail/4783
+Сыр.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/314575
+Яблоко.png | CC0 1.0 | Chrisdesign | https://openclipart.org/detail/4641
+Диван.png | CC0 1.0 | anarres | https://openclipart.org/detail/282645
+Кресло-качалка.png | CC0 1.0 | SnipsAndClips | https://openclipart.org/detail/219215
+Кресло офисное.png | CC0 1.0 | ozerkavak | https://openclipart.org/detail/167707
+Стул.png | CC0 1.0 | ozerkavak | https://openclipart.org/detail/167460
+Табурет.png | CC0 1.0 | anarres | https://openclipart.org/detail/277475
+Динамометрический ключ.png | CC0 1.0 | jhnri4 | https://openclipart.org/detail/271828
+Клещи переставные.png | CC0 1.0 | algotruneman | https://openclipart.org/detail/343834
+Лопата.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/335076
+Молоток.png | CC0 1.0 | algotruneman | https://openclipart.org/detail/312585
+Отвёртка.png | CC0 1.0 | cyberscooty | https://openclipart.org/detail/221832
+Пила.png | CC0 1.0 | ShannonW | https://openclipart.org/detail/304652
+Плоскогубцы.png | CC0 1.0 | rejon | https://openclipart.org/detail/236989
+Разводной ключ.png | CC0 1.0 | StymShinji | https://openclipart.org/detail/290841
+Шестигранник.png | CC0 1.0 | algotruneman | https://openclipart.org/detail/333379
+Верёвка.png | CC0 1.0 | Glumbosch | https://openclipart.org/detail/303027
+Доска.png | CC0 1.0 | Glumbosch | https://openclipart.org/detail/302883
+Пряжа.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/338827
+Ведро.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/353254
+Лампа керосиновая.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/331673
+Метла.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/323115
+Сковорода.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/326730
+Тарелка.png | CC0 1.0 | yamachem | https://openclipart.org/detail/217520
+Торшер.png | CC0 1.0 | anarres | https://openclipart.org/detail/293220
+Утюг.png | CC0 1.0 | Arvin61r58 | https://openclipart.org/detail/291482
+Чайник.png | CC0 1.0 | anarres | https://openclipart.org/detail/271849
+Чашка.png | CC0 1.0 | Tomas_Sobek | https://openclipart.org/detail/242423
+
+Дополнительные выбранные изображения, 25.11.2026 / Additional selected pictures
+Изображения пропорционально уменьшены и вписаны без обрезки в белый квадрат 256x256.
+Images were proportionally resized and centered on a white 256x256 square without cropping.
+Лицензия каждого изображения и условия указаны ниже; изменённые изображения CC BY-SA сохраняют свою лицензию.
+Each picture retains the license listed below, including the CC BY-SA adaptations.
+Файл | Лицензия | Автор / атрибуция | Источник | Текст лицензии
+Рамбутан.png | CC0 1.0 | ycteo | https://openclipart.org/detail/170506 | https://creativecommons.org/publicdomain/zero/1.0/
+Тимьян.png | CC0 1.0 | Firkin | https://openclipart.org/detail/241234 | https://creativecommons.org/publicdomain/zero/1.0/
+Бадьян.png | CC0 1.0 | Nicolas_WiestDaessle | https://openclipart.org/detail/477 | https://creativecommons.org/publicdomain/zero/1.0/
+Джекфрут.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/302551 | https://creativecommons.org/publicdomain/zero/1.0/
+Дайкон.png | CC0 1.0 | oksmith | https://openclipart.org/detail/325790 | https://creativecommons.org/publicdomain/zero/1.0/
+Соя.png | CC0 1.0 | monsterbraingames | https://openclipart.org/detail/203224 | https://creativecommons.org/publicdomain/zero/1.0/
+Дуриан.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/305061 | https://creativecommons.org/publicdomain/zero/1.0/
+Мангустин.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/349763 | https://creativecommons.org/publicdomain/zero/1.0/
+Кресс-салат.png | CC0 1.0 | Firkin | https://openclipart.org/detail/230573 | https://creativecommons.org/publicdomain/zero/1.0/
+Личи.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/321374 | https://creativecommons.org/publicdomain/zero/1.0/
+Фенхель.png | CC0 1.0 | warszawianka | https://openclipart.org/detail/24759 | https://creativecommons.org/publicdomain/zero/1.0/
+Тамаринд.png | CC0 1.0 | netalloy | https://openclipart.org/detail/130303 | https://creativecommons.org/publicdomain/zero/1.0/
+Кивано.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/339235 | https://creativecommons.org/publicdomain/zero/1.0/
+Гуава.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/321373 | https://creativecommons.org/publicdomain/zero/1.0/
+Бамия.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/345561 | https://creativecommons.org/publicdomain/zero/1.0/
+Артишок.png | CC0 1.0 | cactus_cowboy | https://openclipart.org/detail/291385 | https://creativecommons.org/publicdomain/zero/1.0/
+Розмарин.png | CC0 1.0 | Firkin | https://openclipart.org/detail/276553 | https://creativecommons.org/publicdomain/zero/1.0/
+Ревень.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/303777 | https://creativecommons.org/publicdomain/zero/1.0/
+Лук-порей.png | CC0 1.0 | Firkin | https://openclipart.org/detail/300020 | https://creativecommons.org/publicdomain/zero/1.0/
+Карамбола.png | CC0 1.0 | cactus_cowboy | https://openclipart.org/detail/291062 | https://creativecommons.org/publicdomain/zero/1.0/
+Куркума.png | CC0 1.0 | glitch | https://openclipart.org/detail/210623 | https://creativecommons.org/publicdomain/zero/1.0/
+Пастернак.png | CC0 1.0 | Firkin | https://openclipart.org/detail/263960 | https://creativecommons.org/publicdomain/zero/1.0/
+Кардамон молотый.png | CC0 1.0 | glitch | https://openclipart.org/detail/210610 | https://creativecommons.org/publicdomain/zero/1.0/
+Вольфрам.png | CC BY 3.0 | images-of-elements.com, https://images-of-elements.com/tungsten.php, CC BY 3.0 | https://images-of-elements.com/tungsten.php | https://creativecommons.org/licenses/by/3.0/
+Графит.png | CC BY 3.0 | images-of-elements.com, https://images-of-elements.com/carbon.php, CC BY 3.0 | https://images-of-elements.com/carbon.php | https://creativecommons.org/licenses/by/3.0/
+Титан.png | CC BY 3.0 | images-of-elements.com, https://images-of-elements.com/titanium.php, CC BY 3.0 | https://images-of-elements.com/titanium.php | https://creativecommons.org/licenses/by/3.0/
+Цинк.png | CC BY 3.0 | images-of-elements.com, https://images-of-elements.com/zinc.php, CC BY 3.0 | https://images-of-elements.com/zinc.php | https://creativecommons.org/licenses/by/3.0/
+Барит.png | CC BY-SA 3.0 | Rob Lavinsky, iRocks.com – CC-BY-SA-3.0 | https://commons.wikimedia.org/wiki/File:Baryte-247862.jpg | https://creativecommons.org/licenses/by-sa/3.0
+Акантит.png | CC BY-SA 3.0 | Rob Lavinsky, iRocks.com – CC-BY-SA-3.0 | https://commons.wikimedia.org/wiki/File:Acanthite-69349.jpg | https://creativecommons.org/licenses/by-sa/3.0
+Аметист.png | CC BY-SA 3.0 | Wela49 | https://commons.wikimedia.org/wiki/File:Amethyst_cut.jpg | http://creativecommons.org/licenses/by-sa/3.0/
+Золото.png | CC BY-SA 3.0 | Rob Lavinsky, iRocks.com – CC-BY-SA-3.0 | https://commons.wikimedia.org/wiki/File:Gold-158526.jpg | https://creativecommons.org/licenses/by-sa/3.0
+Висмут.png | CC BY-SA 3.0 | Bi-crystal.jpg: Alchemist-hp (www.pse-mendelejew.de) + Richard Bartz
+derivative work: Matthias M. | https://commons.wikimedia.org/wiki/File:Bi-crystal-white-background.jpg | https://creativecommons.org/licenses/by-sa/3.0
+Арагонит.png | CC BY-SA 3.0 | I, Jonathan Zander | https://commons.wikimedia.org/wiki/File:Aragonite_Mineral_Macro.JPG | http://creativecommons.org/licenses/by-sa/3.0/
+Агат.png | CC BY-SA 4.0 | © Anil Öztas | https://commons.wikimedia.org/wiki/File:Blauer_Achat_--_2014_--_2352.jpg | https://creativecommons.org/licenses/by-sa/4.0
+Обсидиан.png | CC BY-SA 3.0 | The High Fin Sperm Whale | https://commons.wikimedia.org/wiki/File:Black_obsidian.JPG | https://creativecommons.org/licenses/by-sa/3.0
+Гвоздодёр.png | CC0 1.0 | cyberscooty | https://openclipart.org/detail/221843 | https://creativecommons.org/publicdomain/zero/1.0/
+Бур.png | CC0 1.0 | Machovka | https://openclipart.org/detail/2578 | https://creativecommons.org/publicdomain/zero/1.0/
+Шило.png | CC0 1.0 | gubrww2 | https://openclipart.org/detail/194582 | https://creativecommons.org/publicdomain/zero/1.0/
+Дуршлаг.png | CC0 1.0 | jiangyi_99 | https://openclipart.org/detail/183041 | https://creativecommons.org/publicdomain/zero/1.0/
+Ступка.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/320551 | https://creativecommons.org/publicdomain/zero/1.0/
+Бинокль.png | CC0 1.0 | Firkin | https://openclipart.org/detail/260902 | https://creativecommons.org/publicdomain/zero/1.0/
+Чернильница.png | CC0 1.0 | GDJ | https://openclipart.org/detail/262818 | https://creativecommons.org/publicdomain/zero/1.0/
+Песочные часы.png | CC0 1.0 | Firkin | https://openclipart.org/detail/287620 | https://creativecommons.org/publicdomain/zero/1.0/
+Канделябр.png | CC0 1.0 | GDJ | https://openclipart.org/detail/331003 | https://creativecommons.org/publicdomain/zero/1.0/
+Подсвечник.png | CC0 1.0 | GDJ | https://openclipart.org/detail/331002 | https://creativecommons.org/publicdomain/zero/1.0/
+Сито.png | CC0 1.0 | Firkin | https://openclipart.org/detail/263242 | https://creativecommons.org/publicdomain/zero/1.0/
+Глобус.png | CC0 1.0 | j4p4n | https://openclipart.org/detail/320788 | https://creativecommons.org/publicdomain/zero/1.0/
+Сервант.png | CC0 1.0 | Firkin | https://openclipart.org/detail/223445 | https://creativecommons.org/publicdomain/zero/1.0/
+Кушетка.png | CC0 1.0 | Firkin | https://openclipart.org/detail/273892 | https://creativecommons.org/publicdomain/zero/1.0/
+Скамья.png | CC0 1.0 | oksmith | https://openclipart.org/detail/300222 | https://creativecommons.org/publicdomain/zero/1.0/
+
+Аверсы выбранных монет, 25.11.2026 / Selected coin obverses
+Изображения пропорционально уменьшены до 256x256 на белом фоне, без обрезки и ретуши.
+Images were proportionally resized to 256x256 PNG on white without cropping or retouching.
+Рисунки валют: исключения для государственных денежных знаков, указанные в страницах источников.
+Япония: официальное изображение Ministry of Finance Japan, PDL 1.0 / CC BY 4.0; размер изменён для AL.
+https://www.mof.go.jp/english/about_mof/notice/index.html
+https://www.digital.go.jp/en/resources/open_data/public_data_license_v1.0
+Файл | Лицензия | Автор / атрибуция | Источник | Текст лицензии
+Драмы.png | Public domain | Central Bank of Armenia | https://commons.wikimedia.org/wiki/File:AM_2003_200_dram_a.png | https://commons.wikimedia.org/wiki/File:AM_2003_200_dram_a.png
+Белорусские рубли.png | Public domain | National bank of Republic of Belarus | https://commons.wikimedia.org/wiki/File:2_roubles_of_Belarus_(obverse).png | https://commons.wikimedia.org/wiki/File:2_roubles_of_Belarus_(obverse).png
+Швейцарские франки.png | Public domain | Nicholas Gemini | https://commons.wikimedia.org/wiki/File:1_Franc_suisse_1968_03.png | https://commons.wikimedia.org/wiki/File:1_Franc_suisse_1968_03.png
+Индонезийские рупии.png | CC0 1.0 (photograph); PD-IDGov (design) | HyperGaruda | https://commons.wikimedia.org/wiki/File:IDR1000-obverse_coin2016.jpg | https://creativecommons.org/publicdomain/zero/1.0/
+Иены.png | PDL 1.0 / CC BY 4.0 | Source: Ministry of Finance Japan, Current Coins list, PDL 1.0 / CC BY 4.0 | https://www.mof.go.jp/english/policy/currency/coin/circulating_coins/list.htm | https://www.digital.go.jp/en/resources/open_data/public_data_license_v1.0
+Тенге.png | Public domain | National Bank of Kazakhstan | https://commons.wikimedia.org/wiki/File:100_tenge_karakal_avers.jpg | https://commons.wikimedia.org/wiki/File:100_tenge_karakal_avers.jpg
+Рубли.png | Public domain | Банк России | https://commons.wikimedia.org/wiki/File:RR5714-0052_10_%D1%80%D1%83%D0%B1%D0%BB%D0%B5%D0%B9_%D1%81%D1%82%D0%B0%D0%BB%D1%8C_2016_%D0%B0%D0%B2%D0%B5%D1%80%D1%81.png | https://commons.wikimedia.org/wiki/File:RR5714-0052_10_%D1%80%D1%83%D0%B1%D0%BB%D0%B5%D0%B9_%D1%81%D1%82%D0%B0%D0%BB%D1%8C_2016_%D0%B0%D0%B2%D0%B5%D1%80%D1%81.png
+Гривны.png | Public domain | National Bank of Ukraine | https://commons.wikimedia.org/wiki/File:1_hryvnia_coin_of_Ukraine,_2018_(averse).jpg | https://commons.wikimedia.org/wiki/File:1_hryvnia_coin_of_Ukraine,_2018_(averse).jpg
+Доллары.png | Public domain | United States Mint | https://commons.wikimedia.org/wiki/File:George_Washington_Presidential_$1_Coin_obverse.png | https://commons.wikimedia.org/wiki/File:George_Washington_Presidential_$1_Coin_obverse.png

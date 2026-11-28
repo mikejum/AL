@@ -22,13 +22,22 @@
                    Foreground="{DynamicResource App.Foreground}" />
         <!-- Значок помощи: окно перекрывает шапку главного окна вместе с её значком (тест 66). -->
         <views:HelpButton Grid.Row="0" Topic="Удалить" />
+        <!-- Значок «Вернуться в предыдущее окно» – левее помощи, как во всех окнах (решение пользователя, 15.10.2026). -->
+        <views:BackButton Grid.Row="0" Margin="0,0,38,0" />
 
+        <!-- Ярлыки «Было»/«Станет» – как у всех окон операций (решение пользователя, 23.10.2026; образец – «Было» окна
+             «Добавить» по Ctrl+Insert). Удаление ничего не создаёт, поэтому «Станет» пуст; открыт «Было» – объект.
+             Ярлыки в обход значений не входят: переключаются Ctrl+Tab. -->
+        <TabControl BorderThickness="0" x:Name="Tabs" Grid.Row="1" KeyboardNavigation.TabNavigation="None"
+                    Background="{DynamicResource App.Background}" SelectedIndex="0">
+            <TabItem views:ExecutionPalette.Side="Before" Header="{views:Loc Было}" ToolTip="{views:Loc Переключение ярлыков (Ctrl+Tab)}">
         <!-- Объект: название (список справочника + новое) и одно числовое значение.
              Таблица тянется на всю высоту (как таблица объектов в остальных окнах). -->
-        <DataGrid x:Name="ObjectGrid" Grid.Row="1" Margin="0,8,0,0"
+        <Border Style="{StaticResource ExecutionTableFrame}"><Grid>
+        <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" x:Name="ObjectGrid"
                   views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                   views:EditFlow.Primary="True"
-                  ItemsSource="{Binding ObjectFields}"
+                  ItemsSource="{Binding ShownObjectFields}"
                   AutoGenerateColumns="False"
                   CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
                   HeadersVisibility="Column" GridLinesVisibility="All"
@@ -44,11 +53,32 @@
                                         CellEditingTemplateSelector="{StaticResource FormEditSelector}" />
             </DataGrid.Columns>
         </DataGrid>
+        </Grid></Border>
+            </TabItem>
+            <TabItem views:ExecutionPalette.Side="After" x:Name="AfterTab" Header="{views:Loc Станет}" ToolTip="{views:Loc Переключение ярлыков (Ctrl+Tab)}">
+                <!-- Таблица ПУСТАЯ всегда: удаление ничего не создаёт. -->
+                <Border Style="{StaticResource ExecutionTableFrame}"><Grid>
+                <DataGrid views:ExecutionPalette.Grid="Form" views:OperationColumnWidths.Group="Fields" ItemsSource="{x:Null}"
+                          AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" CanUserDeleteRows="False" CanUserResizeRows="False"
+                          HeadersVisibility="Column" GridLinesVisibility="All"
+                          VerticalGridLinesBrush="#C0C0C0" HorizontalGridLinesBrush="#E0E0E0"
+                          RowHeaderWidth="0" FontSize="14"
+                          ColumnHeaderStyle="{StaticResource GridEditorHeader}">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="{views:Loc Поле}" Width="Auto" MinWidth="140" />
+                        <DataGridTextColumn Header="{views:Loc Значение}" Width="*" MinWidth="160" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                </Grid></Border>
+            </TabItem>
+        </TabControl>
 
         <!-- Свойства операции и расходной фазы одной таблицей, прижаты к низу за разделителем. -->
-        <Border Grid.Row="2" BorderBrush="#E0E0E0" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
-            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="240">
-                <DataGrid x:Name="FieldsGrid"
+        <!-- Без черты-рамки: граница высоты – как в окне записи «Добавить» (решение пользователя, 22.10.2026). -->
+        <Border Grid.Row="2" Margin="0,12,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="240" views:HeightSplitter.Key="Ручной ввод: высота нижней таблицы">
+                <DataGrid views:OperationColumnWidths.Group="Bottom" x:Name="FieldsGrid"
                           views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                           ItemsSource="{Binding Fields}"
                           AutoGenerateColumns="False"
@@ -58,7 +88,7 @@
                           FontSize="14" RowHeaderWidth="0"
                           ColumnHeaderStyle="{StaticResource GridEditorHeader}">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
                                             IsReadOnly="True" Width="Auto" MinWidth="140"
                                             ElementStyle="{StaticResource FieldNameCell}" />
                         <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
@@ -70,11 +100,19 @@
         </Border>
 
         <!-- «Назад» слева (возврат к выбору), «Удалить» справа. -->
-        <DockPanel Grid.Row="3" Margin="0,18,0,0">
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
+        <DockPanel Grid.Row="3" Margin="0,18,0,0" LastChildFill="False">
+            <Button ToolTip="Alt+←" DockPanel.Dock="Left" Content="{views:Loc Назад}" Width="120" Padding="0,7"
                     HorizontalAlignment="Left" Click="OnCancel" />
-            <Button x:Name="OkButton" Content="{Binding CommitText, Converter={StaticResource Loc}}" Width="120" Padding="0,7"
+            <views:RestoreOperationButton DockPanel.Dock="Left" Content="{views:Loc Восстановить}" MinWidth="120" Padding="8,7" Margin="8,0,0,0" Style="{DynamicResource {x:Type Button}}" />
+            <Button x:Name="GiveArrow" DockPanel.Dock="Right" Width="30" Margin="-1,0,0,0" Padding="0"
+                    Click="OnGiveList" ToolTip="{views:Loc Выбрать действие}"
+                    Visibility="{Binding HasGiveSwitch, Converter={StaticResource BoolToVis}}">
+                <Path Data="M0,0 L10,0 L5,6 Z" Fill="Black" Width="10" Height="6" Stretch="Fill" />
+            </Button>
+            <Button ToolTip="Ctrl+Enter" x:Name="OkButton" DockPanel.Dock="Right" Content="{Binding CommitText, Converter={StaticResource Loc}}" Width="120" Padding="0,7"
                     HorizontalAlignment="Right" IsDefault="True" Click="OnOk" />
+            <!-- «СОХРАНИТЬ КАК ШАБЛОН» – справа, у кнопки выполнения (решение пользователя, 23.10.2026; прежде – у «Назад»). -->
+            <views:TemplateSaveBox DockPanel.Dock="Right" Visibility="{Binding SavesTemplate, Converter={StaticResource BoolToVis}}" />
         </DockPanel>
     </Grid>
 </UserControl>

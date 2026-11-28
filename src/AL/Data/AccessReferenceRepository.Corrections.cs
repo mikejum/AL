@@ -1,10 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using System.Data.OleDb;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
 using AL.Services;
 
 namespace AL.Data;
@@ -41,6 +36,32 @@ public sealed partial class AccessReferenceRepository
         DateTime? operationTime = null,
         int? initiatorSubjectId = null)
     {
+        using var conn = OpenConnection();
+        using var tx = BeginTx(conn);
+        CorrectOperationTx(conn, tx, operationId, comment, operationValues, phases, correctionComment,
+            correctionOperationValues, operationTime, initiatorSubjectId);
+        CommitTx(conn, tx);
+    }
+
+    public void CorrectOperations(IReadOnlyList<OperationTextCorrection> operations, int initiatorSubjectId)
+    {
+        using var conn = OpenConnection();
+        using var tx = BeginTx(conn);
+        int? correctionBlock = null;
+        foreach (var operation in operations)
+        {
+            correctionBlock = CorrectOperationTx(conn, tx, operation.Id, operation.Comment, operation.Values,
+                operation.Phases, null, Array.Empty<PhaseValueData>(), null, initiatorSubjectId, correctionBlock);
+        }
+
+        CommitTx(conn, tx);
+    }
+
+    private int CorrectOperationTx(OleDbConnection conn, OleDbTransaction tx, int operationId, string? comment,
+        IReadOnlyList<PhaseValueData> operationValues, IReadOnlyList<PhaseCorrection> phases,
+        string? correctionComment, IReadOnlyList<PhaseValueData> correctionOperationValues,
+        DateTime? operationTime, int? initiatorSubjectId, int? correctionBlock = null)
+    {
         const string TblOperations = "Операции";
         const string TblPhase = "Фаза";
         const string TblPhaseValues = "Значения фазы";
@@ -49,8 +70,6 @@ public sealed partial class AccessReferenceRepository
 
         var step = "старт";
 
-        using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
         try
         {
             // Исправляем всегда действующую версию: если запись уже правили, идём по цепочке.
@@ -77,9 +96,25 @@ public sealed partial class AccessReferenceRepository
                 // «СОЗДАНИЕ» ПЕРЕНОСИТСЯ. Прежде исправленная копия получала 0 — и служебная
                 // операция (все они пишут 1) молча становилась пользовательской: менялись значки,
                 // а разделение «взятие части» начинало считаться самостоятельным разрезанием
-                // (см. SplitKeepsComposition). Исправление правит значения, а не природу операции.
+                // (в классификаторе связей это «доля»). Исправление правит значения, а не природу операции.
                 opCreation = r["Создание"] is null or DBNull ? 0 : Convert.ToInt32(r["Создание"]);
                 planned = r["Плановая"] is not (null or DBNull) && Convert.ToBoolean(r["Плановая"]);
+            }
+
+            if (ReadUndoneOperationBlocks(conn, tx).Contains(blockId))
+            {
+                throw new InvalidOperationException(UndoneOperationMessage);
+            }
+
+            // Правка и отмена блокируют одну и ту же строку блока до фиксации.
+            using (var cmd = new OleDbCommand(
+                $"UPDATE {Q(TblBlocks)} SET [Блок отмены] = NULL WHERE [ID] = ? AND [Блок отмены] IS NULL", conn, tx))
+            {
+                cmd.Parameters.Add("@block", OleDbType.Integer).Value = blockId;
+                if (cmd.ExecuteNonQuery() != 1)
+                {
+                    throw new InvalidOperationException(UndoneOperationMessage);
+                }
             }
 
             // (1) Новые фазы с новыми значениями; старые помечаются устаревшими.
@@ -110,7 +145,7 @@ public sealed partial class AccessReferenceRepository
                         continue;
                     }
 
-                    InsertTx(conn, tx, TblPhaseValues,
+                    InsertRowTx(conn, tx, TblPhaseValues,
                         ("Фаза", OleDbType.Integer, newPhaseId),
                         ("Поле", OleDbType.Integer, pv.FieldId),
                         ("Значение", OleDbType.LongVarWChar, val));
@@ -150,7 +185,7 @@ public sealed partial class AccessReferenceRepository
                     continue;
                 }
 
-                InsertTx(conn, tx, TblOperationValues,
+                InsertRowTx(conn, tx, TblOperationValues,
                     ("Операция", OleDbType.Integer, newOpId),
                     ("Поле", OleDbType.Integer, ov.FieldId),
                     ("Значение", OleDbType.LongVarWChar, val));
@@ -172,7 +207,7 @@ public sealed partial class AccessReferenceRepository
             var now = operationTime ?? AppClock.Now;
             now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMinute));
 
-            var fixBlockId = InsertTx(conn, tx, TblBlocks,
+            var fixBlockId = correctionBlock ?? InsertTx(conn, tx, TblBlocks,
                 ("Дата регистрации", OleDbType.DBTimeStamp, now),
                 ("Действие", OleDbType.Integer, 16)); // «Исправить» (было 15, ещё раньше 11)
 
@@ -212,7 +247,7 @@ public sealed partial class AccessReferenceRepository
                     continue;
                 }
 
-                InsertTx(conn, tx, TblOperationValues,
+                InsertRowTx(conn, tx, TblOperationValues,
                     ("Операция", OleDbType.Integer, fixOpId),
                     ("Поле", OleDbType.Integer, ov.FieldId),
                     ("Значение", OleDbType.LongVarWChar, val));
@@ -229,14 +264,13 @@ public sealed partial class AccessReferenceRepository
                 upd.ExecuteNonQuery();
             }
 
-            tx.Commit();
+            return fixBlockId;
         }
         catch (Exception ex)
         {
-            try { tx.Rollback(); } catch { /* игнорируем */ }
             throw ex is AutoMergeStructureException
                 ? new AutoMergeStructureException(ex.Message)
-                : new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+                : StepError(step, ex);
         }
     }
 
@@ -299,6 +333,11 @@ public sealed partial class AccessReferenceRepository
         reason = null;
         using var conn = OpenConnection();
         var actualOpId = ResolveActual(conn, null, TblOperations, operationId);
+        if (SubjectCreationName(conn, null, actualOpId) is { } person)
+        {
+            reason = $"Заведение объекта «{person}» не отменяется: субъект и его объект удаляются в «Свойствах субъектов».";
+            return false;
+        }
 
         int blockId;
         using (var cmd = new OleDbCommand($"SELECT [Блок] FROM {Q(TblOperations)} WHERE [ID] = ?", conn))
@@ -306,6 +345,12 @@ public sealed partial class AccessReferenceRepository
             cmd.Parameters.Add("@id", OleDbType.Integer).Value = actualOpId;
             var v = cmd.ExecuteScalar();
             blockId = v is null or DBNull ? 0 : Convert.ToInt32(v);
+        }
+
+        if (ReadUndoneOperationBlocks(conn, null).Contains(blockId))
+        {
+            reason = UndoneOperationMessage;
+            return false;
         }
 
         // Приход-объекты блока, НЕ израсходованные в том же блоке (итоговые созданные),
@@ -356,7 +401,18 @@ public sealed partial class AccessReferenceRepository
 
         using var conn = OpenConnection();
         var actualOpId = ResolveActual(conn, null, TblOperations, operationId);
+        if (SubjectCreationName(conn, null, actualOpId) is { } person)
+        {
+            reason = $"Заведение объекта «{person}» не отменяется: субъект и его объект удаляются в «Свойствах субъектов».";
+            return false;
+        }
         var baseBlock = CascadeBlockOf(conn, actualOpId);
+        var undone = ReadUndoneOperationBlocks(conn, null);
+        if (undone.Contains(baseBlock))
+        {
+            reason = UndoneOperationMessage;
+            return false;
+        }
 
         // Родословная — чистые выходы отменяемого блока.
         var lineage = CascadeNetOutputs(conn, baseBlock);
@@ -370,7 +426,7 @@ public sealed partial class AccessReferenceRepository
             foreach (var op in CascadeConsumerOperations(conn, obj))
             {
                 var bk = CascadeBlockOf(conn, op);
-                if (bk == baseBlock || !visited.Add(bk))
+                if (undone.Contains(bk) || CascadeOperationNumber(conn, op) == 17 || !visited.Add(bk))
                 {
                     continue;
                 }
@@ -398,7 +454,7 @@ public sealed partial class AccessReferenceRepository
                     return false;
                 }
 
-                if (AL.Services.OperationVerbs.IsDeal(num) || num == 21)
+                if (AL.Services.OperationVerbs.IsTransfer(num))
                 {
                     reason = "В цепочке есть сделка с контрагентом (передача, обмен, долг). " +
                              "Каскадная отмена запрещена; отмените операции по одной.";
@@ -423,9 +479,9 @@ public sealed partial class AccessReferenceRepository
         return true;
     }
 
-    private int CascadeBlockOf(OleDbConnection conn, int opId)
+    private int CascadeBlockOf(OleDbConnection conn, int opId, OleDbTransaction? tx = null)
     {
-        using var cmd = new OleDbCommand($"SELECT [Блок] FROM {Q("Операции")} WHERE [ID] = ?", conn);
+        using var cmd = new OleDbCommand($"SELECT [Блок] FROM {Q("Операции")} WHERE [ID] = ?", conn, tx);
         cmd.Parameters.Add("@id", OleDbType.Integer).Value = opId;
         var v = cmd.ExecuteScalar();
         return v is null or DBNull ? 0 : Convert.ToInt32(v);
@@ -515,6 +571,121 @@ public sealed partial class AccessReferenceRepository
         IReadOnlyList<int>? cascadeBlocks = null,
         int? initiatorSubjectId = null)
     {
+        using var conn = OpenConnection();
+        using var tx = BeginTx(conn);
+        var undoId = UndoOperationTx(conn, tx, operationId, undoComment, undoOperationValues,
+            operationTime, cascadeBlocks, initiatorSubjectId);
+        try
+        {
+            CommitTx(conn, tx);
+        }
+        catch (Exception ex)
+        {
+            throw StepError("фиксация отмены", ex);
+        }
+
+        return undoId;
+    }
+
+    public bool IsLatestAddition(int operationId) => GetLatestOperationAction(operationId) == 1;
+
+    public int? GetLatestOperationAction(int operationId)
+    {
+        using var conn = OpenConnection();
+        return GetLatestOperationAction(conn, null, operationId);
+    }
+
+    // Историческое имя метода сохранено. Важна независимость объектов, а не место блока.
+    private int? GetLatestOperationAction(OleDbConnection conn, OleDbTransaction? tx, int operationId)
+    {
+        var actual = ResolveActual(conn, tx, "Операции", operationId);
+        int block, action;
+        using (var cmd = new OleDbCommand(
+            "SELECT b.[ID], b.[Действие] FROM [Операции] op INNER JOIN [Операционные блоки] b ON op.[Блок] = b.[ID] " +
+            "WHERE op.[ID] = ? AND (op.[Создание] = 0 OR op.[Создание] IS NULL) " +
+            "AND op.[Номер операции] NOT IN (16, 17) AND b.[Блок отмены] IS NULL", conn, tx))
+        {
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = actual;
+            using var reader = cmd.ExecuteReader();
+            if (!reader.Read()) return null;
+            block = Convert.ToInt32(reader[0]);
+            action = Convert.ToInt32(reader[1]);
+        }
+        var undone = ReadUndoneOperationBlocks(conn, tx);
+        if (undone.Contains(block)) return null;
+
+        // Весь блок: пользовательская операция, служебные части, остатки и авто-соединения.
+        // Старые фазы текстового исправления сохраняют движение; их тоже учитываем.
+        var objects = new HashSet<int>();
+        using (var cmd = new OleDbCommand(
+            "SELECT DISTINCT g.[Объект] FROM ([Группы] g INNER JOIN [Фаза] f ON g.[Фаза] = f.[ID]) " +
+            "INNER JOIN [Операции] op ON f.[Операция] = op.[ID] WHERE op.[Блок] = ?", conn, tx))
+        {
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = block;
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                if (reader[0] is not DBNull) objects.Add(Convert.ToInt32(reader[0]));
+        }
+
+        // Резерв может меняться на месте у партнёра, не включённого в фазы блока.
+        static Dictionary<int, int> Reserves(object? value)
+            => value is string json && !string.IsNullOrWhiteSpace(json)
+                ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, int>>(json) ?? new()
+                : new();
+        using (var cmd = new OleDbCommand(
+            "SELECT [Резерв до операции] FROM [Операционные блоки] WHERE [ID] = ?", conn, tx))
+        {
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = block;
+            objects.UnionWith(Reserves(cmd.ExecuteScalar()).Keys);
+        }
+        foreach (var chunk in objects.Chunk(500))
+        {
+            using var cmd = new OleDbCommand(
+                "SELECT DISTINCT op.[Блок] FROM ([Группы] g INNER JOIN [Фаза] f ON g.[Фаза] = f.[ID]) " +
+                "INNER JOIN [Операции] op ON f.[Операция] = op.[ID] " +
+                $"WHERE op.[Блок] > ? AND op.[Номер операции] NOT IN (16, 17) AND g.[Объект] IN ({string.Join(",", chunk)})", conn, tx);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = block;
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                if (!undone.Contains(Convert.ToInt32(reader[0]))) return null;
+        }
+        using (var cmd = new OleDbCommand(
+            "SELECT [ID], [Резерв до операции] FROM [Операционные блоки] " +
+            "WHERE [ID] > ? AND [Действие] NOT IN (16, 17) AND [Резерв до операции] IS NOT NULL", conn, tx))
+        {
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = block;
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                if (!undone.Contains(Convert.ToInt32(reader[0])) && objects.Overlaps(Reserves(reader[1]).Keys)) return null;
+        }
+        return action;
+    }
+
+    private void UndoLatestOperationTx(OleDbConnection conn, OleDbTransaction tx, int operationId,
+        int action, int? initiator)
+    {
+        if (GetLatestOperationAction(conn, tx, operationId) != action)
+        {
+            throw new InvalidOperationException("Объекты операции уже участвовали в последующих действиях либо операция недоступна. Доступно только исправление текста.");
+        }
+
+        var undoId = UndoOperationTx(conn, tx, operationId, null, Array.Empty<PhaseValueData>(), null, null, initiator, replacing: true);
+        var block = CascadeBlockOf(conn, undoId, tx);
+        // Отмена здесь — подготовка источников для новой записи. История новой операции
+        // должна начинаться с восстановленного состояния, а не с результата прежней:
+        // иначе повторное исправление или отмена исправления снова стирает резерв.
+        MemoryOf(tx).ReserveBefore.Remove(block);
+        // Пользовательская операция блока — новая запись; отмена является частью исправления.
+        using var mark = new OleDbCommand("UPDATE [Операции] SET [Создание] = 1 WHERE [Блок] = ?", conn, tx);
+        mark.Parameters.Add("?", OleDbType.Integer).Value = block;
+        mark.ExecuteNonQuery();
+        ReplacementBlocks.Add(tx, new ReplacementBlock(block));
+    }
+
+    private int UndoOperationTx(OleDbConnection conn, OleDbTransaction tx, int operationId,
+        string? undoComment, IReadOnlyList<PhaseValueData> undoOperationValues,
+        DateTime? operationTime, IReadOnlyList<int>? cascadeBlocks, int? initiatorSubjectId, bool replacing = false)
+    {
         // ЗАПИСАННАЯ ОТМЕНА возвращается наружу (ID операции отмены).
         var writtenUndoOpId = 0;
         const string TblOperations = "Операции";
@@ -526,12 +697,26 @@ public sealed partial class AccessReferenceRepository
 
         var step = "старт";
 
-        using var conn = OpenConnection();
-        using var tx = conn.BeginTransaction();
         try
         {
             step = "поиск действующей записи";
             var actualOpId = ResolveActual(conn, tx, TblOperations, operationId);
+
+            var blockId = CascadeBlockOf(conn, actualOpId, tx);
+            var targetBlocks = cascadeBlocks is { Count: > 0 } ? cascadeBlocks : new[] { blockId };
+            var blockList = string.Join(",", targetBlocks);
+            if (targetBlocks.Any(ReadUndoneOperationBlocks(conn, tx).Contains))
+            {
+                throw new InvalidOperationException(UndoneOperationMessage);
+            }
+
+            // ЗАВЕДЕНИЕ ОБЪЕКТА-ЧЕЛОВЕКА НЕ ОТМЕНЯЕТСЯ (субъектный формат, решение пользователя, 05.10.2026): он уходит
+            // только вместе с субъектом из «Свойств субъектов».
+            if (SubjectCreationName(conn, tx, actualOpId) is { } person)
+            {
+                throw new AutoMergeStructureException(
+                    $"Заведение объекта «{person}» не отменяется: субъект и его объект удаляются в «Свойствах субъектов».");
+            }
 
             // (1) Сама операция отмены — отдельным блоком, как прочие операции.
             step = "операция отмены";
@@ -542,6 +727,17 @@ public sealed partial class AccessReferenceRepository
             var undoBlockId = InsertTx(conn, tx, TblBlocks,
                 ("Дата регистрации", OleDbType.DBTimeStamp, now),
                 ("Действие", OleDbType.Integer, 17)); // «Отменить» (было 16, ещё раньше 12)
+
+            using (var cmd = new OleDbCommand(
+                $"UPDATE {Q(TblBlocks)} SET [Блок отмены] = ? WHERE [ID] IN ({blockList}) AND [Блок отмены] IS NULL",
+                conn, tx))
+            {
+                cmd.Parameters.Add("@undo", OleDbType.Integer).Value = undoBlockId;
+                if (cmd.ExecuteNonQuery() != targetBlocks.Distinct().Count())
+                {
+                    throw new InvalidOperationException(UndoneOperationMessage);
+                }
+            }
 
             var undoText = string.IsNullOrWhiteSpace(undoComment)
                 ? OperationDefaults.ForComment(17)
@@ -575,7 +771,7 @@ public sealed partial class AccessReferenceRepository
                         ("Комментарий", OleDbType.LongVarWChar, main
                             ? undoText
                             : OperationDefaults.ForService(17, "Отмена служебной операции",
-                                "[Отменили служебную операцию]")));
+                                "[Авто. Отменена служебная операция]")));
 
                 if (!main)
                 {
@@ -591,7 +787,7 @@ public sealed partial class AccessReferenceRepository
                         continue;
                     }
 
-                    InsertTx(conn, tx, TblOperationValues,
+                    InsertRowTx(conn, tx, TblOperationValues,
                         ("Операция", OleDbType.Integer, id),
                         ("Поле", OleDbType.Integer, ov.FieldId),
                         ("Значение", OleDbType.LongVarWChar, val));
@@ -616,20 +812,10 @@ public sealed partial class AccessReferenceRepository
                     ("Расход", OleDbType.Boolean, expense));
                 foreach (var objId in objects)
                 {
-                    InsertTx(conn, tx, TblGroups,
+                    InsertRowTx(conn, tx, TblGroups,
                         ("Фаза", OleDbType.Integer, phase),
                         ("Объект", OleDbType.Integer, objId));
                 }
-            }
-
-            // (2) Все операции блока — от поздних (больший ID) к ранним.
-            step = "чтение блока";
-            int blockId;
-            using (var cmd = new OleDbCommand($"SELECT [Блок] FROM {Q(TblOperations)} WHERE [ID] = ?", conn, tx))
-            {
-                cmd.Parameters.Add("@id", OleDbType.Integer).Value = actualOpId;
-                var v = cmd.ExecuteScalar();
-                blockId = v is null or DBNull ? 0 : Convert.ToInt32(v);
             }
 
             // Каскад: откатываем не один блок, а всю цепочку (потомки + цель). Порядок ID DESC
@@ -637,12 +823,9 @@ public sealed partial class AccessReferenceRepository
             // объекты в итоге корректно выбывают (произведены и израсходованы внутри цепочки).
             // Границы цепочки уже проверены детектором CanCascadeUndo (чистая цепочка).
             step = "операции блока";
-            var blockList = cascadeBlocks is { Count: > 0 }
-                ? string.Join(",", cascadeBlocks)
-                : blockId.ToString();
             var blockOps = new List<int>();
             using (var cmd = new OleDbCommand(
-                $"SELECT [ID] FROM {Q(TblOperations)} WHERE [Блок] IN ({blockList}) ORDER BY [ID] DESC", conn, tx))
+                $"SELECT [ID] FROM {Q(TblOperations)} WHERE [Блок] IN ({blockList}) AND [Номер операции] <> 17 ORDER BY [ID] DESC", conn, tx))
             {
                 using var r = cmd.ExecuteReader();
                 while (r.Read())
@@ -771,9 +954,10 @@ public sealed partial class AccessReferenceRepository
             // ОЖИВШИЙ объект возвращается с тем резервом, какой был у него в день выбытия, — а
             // половина за это время могла исчезнуть; такую ссылку убираем.
             step = "резерв снятых и оживших объектов";
+            RestoreReserveHistory(conn, tx, targetBlocks);
             foreach (var id in incomeObjs)
             {
-                ReleasePartnerReserve(conn, tx, undoBlockId, id, now);
+                ReleasePartnerReserve(conn, tx, undoBlockId, id, now, deleteNonObligation: false);
             }
 
             foreach (var id in expenseObjs)
@@ -792,14 +976,15 @@ public sealed partial class AccessReferenceRepository
             // пользовательской операции (здесь — блоку отмены); собственный стандартный
             // комментарий авто-операции проставляет сам MergeIdentical.
             step = "авто-соединение";
-            foreach (var objId in expenseObjs)
+            // При исправлении восстановленные источники сразу использует новая операция.
+            foreach (var objId in expenseObjs.Where(_ => !replacing))
             {
-                int subj, objRef, qty;
-                double mass;
-                decimal sum;
+                int subj, objRef;
+                // Величины по всем измерителям (этап 3, 27.09.2026): тёзка ищется по любому из них.
+                Amounts amounts;
                 bool present, planned;
                 using (var cmd = new OleDbCommand(
-                    "SELECT [Субъект], [Объект], [Дата выбытия], [Количество], [Масса], [Сумма], [Плановый] " +
+                    $"SELECT [Субъект], [Объект], [Дата выбытия], {Measures.ColumnsSql()}, [Плановый] " +
                     $"FROM {Q(TblObjects)} WHERE [ID] = ?", conn, tx))
                 {
                     cmd.Parameters.Add("@id", OleDbType.Integer).Value = objId;
@@ -817,13 +1002,11 @@ public sealed partial class AccessReferenceRepository
 
                     subj = r["Субъект"] is null or DBNull ? 0 : Convert.ToInt32(r["Субъект"]);
                     objRef = r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]);
-                    qty = r["Количество"] is null or DBNull ? 0 : Convert.ToInt32(r["Количество"]);
-                    mass = r["Масса"] is null or DBNull ? 0d : Convert.ToDouble(r["Масса"]);
-                    sum = r["Сумма"] is null or DBNull ? 0m : Convert.ToDecimal(r["Сумма"]);
+                    amounts = Amounts.Read(r);
                     planned = r["Плановый"] is not (null or DBNull) && Convert.ToBoolean(r["Плановый"]);
                 }
 
-                MergeIdentical(conn, tx, subj, undoBlockId, now, objId, objRef, now, qty, mass, sum,
+                MergeIdentical(conn, tx, subj, undoBlockId, now, objId, objRef, now, amounts,
                     isFuture: planned);
             }
 
@@ -834,6 +1017,7 @@ public sealed partial class AccessReferenceRepository
             // на отменяемые блоки (решение пользователя, 13.09.2026), см. CleanupUndonePrices.
             step = "цены отменённых блоков";
             CleanupUndonePrices(conn, tx, blockList);
+            CleanupUndonePairFactors(conn, tx, blockList);   // пары названий – тем же порядком (13.10.2026)
 
             // (5) Правило блока: пользовательская операция — только главная (сама отмена).
             // Всем прочим операциям блока отмены (авто-соединение и любые служебные) — Создание=1.
@@ -846,14 +1030,12 @@ public sealed partial class AccessReferenceRepository
                 upd.ExecuteNonQuery();
             }
 
-            tx.Commit();
         }
         catch (Exception ex)
         {
-            try { tx.Rollback(); } catch { /* игнорируем */ }
             throw ex is AutoMergeStructureException
                 ? new AutoMergeStructureException(ex.Message)
-                : new InvalidOperationException($"[шаг: {step}] {ex.Message}", ex);
+                : StepError(step, ex);
         }
 
         return writtenUndoOpId;
@@ -887,6 +1069,21 @@ public sealed partial class AccessReferenceRepository
             current = next;
         }
 
+        return current;
+    }
+
+    /// <summary>У текстовой копии нет собственных объектов: движение осталось у первой версии.</summary>
+    private static int OriginalOperationId(OleDbConnection conn, int operationId)
+    {
+        var current = operationId;
+        for (var guard = 0; guard < 100; guard++)
+        {
+            using var cmd = new OleDbCommand("SELECT TOP 1 [ID] FROM [Операции] WHERE [Актуальность] = ? AND [ID] < ? ORDER BY [ID]", conn);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = current;
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = current;
+            if (cmd.ExecuteScalar() is not int previous) break;
+            current = previous;
+        }
         return current;
     }
 
@@ -1074,6 +1271,7 @@ public sealed partial class AccessReferenceRepository
         try
         {
             using var conn = OpenConnection();
+            operationId = OriginalOperationId(conn, operationId);
 
             // Регистрация хранится у ОПЕРАЦИОННОГО БЛОКА: операции одного блока записаны
             // одним действием пользователя и регистрируются вместе.
@@ -1097,6 +1295,22 @@ public sealed partial class AccessReferenceRepository
                 "INNER JOIN [Объекты] o ON g.[Объект] = o.[ID] " +
                 "WHERE f.[Расход] = False AND f.[Операция] = ?", conn))
             {
+                cmd.Parameters.Add("?", OleDbType.Integer).Value = operationId;
+                if (cmd.ExecuteScalar() is DateTime d)
+                {
+                    moment = d;
+                }
+            }
+
+            // ПРИХОДА НЕТ («Потребить», «Удалить», «Передать» – ошибка пользователя, 20.10.2026: в «Детализации» не было момента) –
+            // момент выбытия её расходных объектов: операция и есть их выбытие.
+            if (moment is null)
+            {
+                using var cmd = new OleDbCommand(
+                    "SELECT MIN(o.[Дата выбытия]) AS D " +
+                    "FROM ([Группы] g INNER JOIN [Фаза] f ON g.[Фаза] = f.[ID]) " +
+                    "INNER JOIN [Объекты] o ON g.[Объект] = o.[ID] " +
+                    "WHERE f.[Расход] = True AND f.[Операция] = ?", conn);
                 cmd.Parameters.Add("?", OleDbType.Integer).Value = operationId;
                 if (cmd.ExecuteScalar() is DateTime d)
                 {

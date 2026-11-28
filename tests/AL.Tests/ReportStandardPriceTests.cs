@@ -1,8 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -105,10 +102,6 @@ public sealed class ReportStandardPriceTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -123,7 +116,7 @@ public sealed class ReportStandardPriceTests : IDisposable
 
     private OleDbConnection Open()
     {
-        var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         return conn;
     }
@@ -133,28 +126,13 @@ public sealed class ReportStandardPriceTests : IDisposable
             ? Convert.ToInt32(id)
             : _db.Repo.InsertReturningId("Справочник объектов", new Dictionary<string, object?> { ["Название"] = name });
 
-    /// <summary>Пометить название деньгами: «Валюта» во втором уровне справочника объектов.</summary>
+    /// <summary>Пометить название деньгами: «Валюта» справочника объектов.</summary>
     private void MarkMoney(string name, string currency)
     {
         CatalogRef(name);
-        var table = string.Empty;
-        for (var attempt = 0; attempt < 3 && table.Length == 0; attempt++)
-        {
-            _db.Repo.EnsureObjectCurrencyField();
-            using var probe = Open();
-            using var find = new OleDbCommand(
-                "SELECT [Таблица] FROM [Доп справочники] WHERE [Владелец] = ? AND [Поле] = ?", probe);
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Справочник объектов";
-            find.Parameters.Add("?", OleDbType.VarWChar).Value = "Название";
-            table = find.ExecuteScalar() is string t ? t : string.Empty;
-        }
 
-        Assert.False(table.Length == 0, "не удалось завести второй уровень «Названия» с «Валютой»");
-        using var conn = Open();
-        using var cmd = new OleDbCommand($"INSERT INTO [{table}] ([Название], [Валюта]) VALUES (?, ?)", conn);
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = name;
-        cmd.Parameters.Add("?", OleDbType.VarWChar).Value = currency;
-        cmd.ExecuteNonQuery();
+        // «Валюта» – столбец самого справочника объектов (решение пользователя, 05.10.2026).
+        _db.Repo.SetObjectCurrency(name, currency);
     }
 
     /// <summary>
@@ -172,7 +150,7 @@ public sealed class ReportStandardPriceTests : IDisposable
             cmd.ExecuteNonQuery();
         }
 
-        _db.Repo.ArchivePrice(name, price, null, null, moment);
+        _db.Repo.ArchivePrice(name, price, FactorValues.Empty, moment);
     }
 
     /// <summary>«Добавить» объект своим числом в назначенный день.</summary>

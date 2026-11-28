@@ -24,8 +24,6 @@ namespace AL.Data;
 /// </summary>
 public static class ObjectKind
 {
-    /// <summary>Справочник, которому принадлежит свойство.</summary>
-    public const string OwnerTable = "Справочник объектов";
 
     /// <summary>Категория свойства в настройке отчёта (та же, что у прочих свойств объекта).</summary>
     public const string Category = "Объект";
@@ -34,10 +32,7 @@ public static class ObjectKind
     /// Имя свойства. Прежде «Тип объекта»; переименовано (решение пользователя, 11.09.2026): речь о
     /// разделе баланса, а «тип» у объекта в Системе — формат (штучный, весовой, денежный).
     /// </summary>
-    public const string Field = "Тип (раздел баланса)";
-
-    /// <summary>Прежнее имя — узнаётся, если осталось в сохранённых настройках отчётов.</summary>
-    public const string LegacyField = "Тип объекта";
+    public const string Field = "Раздел баланса";   // прежде «Тип (раздел баланса)» (решение пользователя, 10.10.2026)
 
     public const string Things = "Фактические объекты";
 
@@ -56,8 +51,6 @@ public static class ObjectKind
     /// <summary>Служебное ли это свойство объекта (сравнение без учёта регистра).</summary>
     public static bool IsField(string? name)
         => string.Equals((name ?? string.Empty).Trim(), Field,
-               System.StringComparison.CurrentCultureIgnoreCase)
-           || string.Equals((name ?? string.Empty).Trim(), LegacyField,
                System.StringComparison.CurrentCultureIgnoreCase);
 
     /// <summary>
@@ -65,7 +58,8 @@ public static class ObjectKind
     /// (обещано кому-то или себе) и знак величины (получить либо отдать). Числа берутся все три:
     /// у штучного значение в количестве, у весового в массе, у денежного в номинале.
     /// </summary>
-    public static string Of(bool planned, int counterparty, double quantity, double mass, decimal sum)
+    public static string Of(bool planned, int counterparty, double quantity, double mass, decimal sum,
+        bool otherNegative = false)
     {
         // Фактический объект: он уже есть, обещать по нему нечего.
         if (!planned)
@@ -73,7 +67,8 @@ public static class ObjectKind
             return Things;
         }
 
-        var negative = quantity < 0 || mass < 0 || sum < 0m;
+        // otherNegative – знак объёма, длины, площади (этап 6 «новых измерителей»).
+        var negative = quantity < 0 || mass < 0 || sum < 0m || otherNegative;
         return counterparty != 0
             ? (negative ? Negative : Positive)      // обещано контрагенту
             : (negative ? NegativeFree : PositiveFree); // собственное намерение

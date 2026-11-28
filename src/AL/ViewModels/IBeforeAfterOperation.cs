@@ -1,5 +1,4 @@
-﻿using System.Collections.Generic;
-using AL.Services;
+﻿using AL.Services;
 
 namespace AL.ViewModels;
 
@@ -27,10 +26,6 @@ public interface IBeforeAfterOperation
     /// таблицах «Было»/«Стало». Пусто — свойства не показываются (окно работает как раньше).
     /// </summary>
     IReadOnlyList<string> CatalogPropertyColumns { get; }
-
-    /// <summary>Показывать счётчик «Всего объектов». По умолчанию да; в «Расплавить»
-    /// (один объект) он не нужен.</summary>
-    bool ShowObjectCount => true;
 
     /// <summary>
     /// Показывать столбец «Рв» (рабочее время) в таблицах «Было»/«Стало». ПО УМОЛЧАНИЮ НЕТ:

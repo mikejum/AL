@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -8,20 +5,18 @@ using Xunit;
 namespace AL.Tests;
 
 /// <summary>
-/// «ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ» — В ПЕРВОМ ОКНЕ «ОСТАТКОВ И ОБОРОТОВ» (решение пользователя,
-/// 16.09.2026): перенесена из «Параметров системы» под «Вычислять стоимость с учётом потраченного
-/// рабочего времени». Хранится по-прежнему одна на все отчёты — прежнее значение не теряется;
+/// (ИСТОРИЯ) «ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ» — БЫЛА В «ПАРАМЕТРАХ СИСТЕМЫ», снята 10.10.2026 (решение пользователя, 30.09.2026;
+/// с 16.09.2026 была в первом окне «Остатков и оборотов», теперь – обратно: ею пользуется и
+/// «Выплатить зарплату»). Хранится по-прежнему одна на все отчёты — прежнее значение не теряется;
 /// неверное значение не записывается, поле возвращается к прежнему.
 /// </summary>
 [Collection("Настройки программы")]
 public sealed class WorkTimePriceSettingTests : IDisposable
 {
     private readonly TestBase _db = new();
-    private readonly decimal? _saved = UserSettings.Current.WorkTimePrice;
 
     public void Dispose()
     {
-        UserSettings.Current.WorkTimePrice = _saved;
         UserSettings.Current.Save();
         _db.Dispose();
     }
@@ -63,10 +58,6 @@ public sealed class WorkTimePriceSettingTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -74,35 +65,19 @@ public sealed class WorkTimePriceSettingTests : IDisposable
         public string CustomNowText { get; set; } = string.Empty;
     }
 
+    /// <summary>
+    /// Цены часа нет; отчёты считают
+    /// Рв, Ов и амортизацию во времени. Поля нет ни в «Параметрах системы», ни в настройке отчёта.
+    /// </summary>
     [Fact]
-    public void Цена_труда_задаётся_в_настройке_отчёта()
+    public void Общей_цены_труда_нет()
     {
-        var dialog = new Dialog();
-        UiThread.Run(() =>
-        {
-            UserSettings.Current.WorkTimePrice = 150m;
-            var setup = new BalanceReportSetupViewModel(_db.Repo, new State { CurrentSubjectId = _db.Me }, dialog, new Shell());
-
-            // Прежнее значение на месте — оно и показывается.
-            Assert.Equal(PriceRule.Text(150m), setup.WorkTimePrice);
-
-            // Новое значение записывается в общие настройки.
-            setup.WorkTimePrice = "200,5";
-            Assert.Equal(200.5m, UserSettings.Current.WorkTimePrice);
-            Assert.Empty(dialog.Messages);
-
-            // Неверное не записывается: сообщение, и значение прежнее.
-            setup.WorkTimePrice = "двести";
-            Assert.NotEmpty(dialog.Messages);
-            Assert.Equal(200.5m, UserSettings.Current.WorkTimePrice);
-            Assert.Equal(PriceRule.Text(200.5m), setup.WorkTimePrice);
-
-            // Пусто — цена не задана.
-            setup.WorkTimePrice = "";
-            Assert.Null(UserSettings.Current.WorkTimePrice);
-        });
-
-        // В «Параметрах системы» поля больше нет.
         Assert.Null(typeof(SystemParametersViewModel).GetProperty("WorkTimePrice"));
+        Assert.Null(typeof(UserSettings).GetProperty("WorkTimePrice"));
+        // Зарплата снова представлена отдельным действием; начисление амортизации остаётся удалённым.
+        Assert.NotNull(typeof(SystemParametersViewModel).Assembly.GetType("AL.ViewModels.SalaryOperationViewModel"));
+        Assert.Null(typeof(SystemParametersViewModel).Assembly.GetType("AL.ViewModels.AmortizationOperationViewModel"));
+        Assert.Null(typeof(BalanceReportSetupViewModel).GetProperty("WorkTimePrice"));
+        Assert.Null(typeof(DoWorkOperationViewModel).GetMethod("Calculate"));
     }
 }

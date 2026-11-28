@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -51,6 +49,8 @@ public partial class DecomposeSelectView : UserControl
     /// «Соединить»/«Текущих объектах»: рамка ChosenFlash коротко пульсирует зелёным.</summary>
     private void OnViewLoaded(object sender, RoutedEventArgs e)
     {
+        // Тактом позже: запоминание ширин (GridStatePersistence) нижней таблицы ставит свои ширины в её собственном Loaded.
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new System.Action(SyncChosenWidths));
         if (_flashHooked || Vm is null)
         {
             return;
@@ -58,6 +58,45 @@ public partial class DecomposeSelectView : UserControl
 
         _flashHooked = true;
         Vm.Chosen.CollectionChanged += (_, _) => FlashEffects.PulseBorder(ChosenFlash);
+    }
+
+    /// <summary>Отписки от ширин столбцов верхней таблицы (см. SyncChosenWidths).</summary>
+    private readonly System.Collections.Generic.List<System.Action> _chosenWidthRelease = new();
+
+    /// <summary>
+    /// ШИРИНЫ НИЖНЕЙ ТАБЛИЦЫ ЗАДАЁТ ВЕРХНЯЯ (замечание пользователя, 15.10.2026: «как в других окнах»; образец –
+    /// CurrentObjectsView.SyncChosenWidths): столбцы у них одни и те же, нижняя свои ширины не меняет, а повторяет верхнюю.
+    /// </summary>
+    private void SyncChosenWidths()
+    {
+        foreach (var release in _chosenWidthRelease)
+        {
+            release();
+        }
+
+        _chosenWidthRelease.Clear();
+        var count = System.Math.Min(ChosenGrid.Columns.Count, PartsGrid.Columns.Count);
+        var actual = System.ComponentModel.DependencyPropertyDescriptor.FromProperty(
+            DataGridColumn.ActualWidthProperty, typeof(DataGridColumn));
+        for (var i = 0; i < count; i++)
+        {
+            var upper = PartsGrid.Columns[i];
+            var lower = ChosenGrid.Columns[i];
+            lower.CanUserResize = false;
+            System.Windows.Data.BindingOperations.ClearBinding(lower, DataGridColumn.WidthProperty);
+
+            void Copy(object? sender, System.EventArgs e)
+            {
+                if (upper.ActualWidth > 0)
+                {
+                    lower.Width = new DataGridLength(upper.ActualWidth);
+                }
+            }
+
+            actual.AddValueChanged(upper, Copy);
+            _chosenWidthRelease.Add(() => actual.RemoveValueChanged(upper, Copy));
+            Copy(upper, System.EventArgs.Empty);
+        }
     }
 
     /// <summary>Множественное выделение верхней таблицы → в модель (для стрелки и «Выбрать»).</summary>
@@ -338,6 +377,15 @@ public partial class DecomposeSelectView : UserControl
         foreach (var part in parts)
         {
             Vm.Chosen.Remove(part);
+        }
+    }
+
+    /// <summary>Список кнопки «Разделить» новой кнопки «1. Объекты» (27.10.2026).</summary>
+    private void OnDivideList(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is IDivideWindow window)
+        {
+            DivideMenu.Open(DividePick, DivideArrow, window);
         }
     }
 }

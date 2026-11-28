@@ -1,11 +1,5 @@
-﻿using System;
-using System.Collections.Generic;
 using System.Data;
 using System.Data.OleDb;
-using System.IO;
-using System.Linq;
-using System.Runtime.InteropServices;
-using AL.Services;
 
 namespace AL.Data;
 
@@ -108,45 +102,47 @@ public sealed partial class AccessReferenceRepository
         return v is null or DBNull ? null : Convert.ToDateTime(v);
     }
 
-    public ObjectHistoryItem? GetObjectHistory(int objectId, bool forward, int maxDepth = 12,
-        IReadOnlyCollection<int>? stopAt = null)
+    public DateTime? GetLatestArrivalRegistration(IReadOnlyList<int> objectIds, bool plannedOnly = false)
     {
+        if (objectIds.Count == 0) return null;
+        using var conn = OpenConnection();
+        using var cmd = new OleDbCommand(
+            "SELECT MAX(b.[Дата регистрации]) FROM ((([Группы] AS g "
+            + "INNER JOIN [Фаза] AS f ON g.[Фаза] = f.[ID]) "
+            + "INNER JOIN [Операции] AS op ON f.[Операция] = op.[ID]) "
+            + "INNER JOIN [Операционные блоки] AS b ON op.[Блок] = b.[ID]) "
+            + "INNER JOIN [Объекты] AS o ON g.[Объект] = o.[ID] "
+            + $"WHERE f.[Расход] = False AND o.[ID] IN ({string.Join(",", objectIds)})"
+            + (plannedOnly ? " AND o.[Плановый] = True" : ""), conn);
+        var value = cmd.ExecuteScalar();
+        return value is null or DBNull ? null : Convert.ToDateTime(value);
+    }
+
+    public ObjectHistoryItem? GetComposition(int objectId, int maxDepth = 12, bool? singleUnit = null)
+    {
+        using var memo = ReadMemo();   // смотровое чтение: свойства названий и справочное – раз (07.10.2026)
         using var conn = OpenConnection();
 
-        // СЧЁТ УЗЛОВ — ПРЕДОХРАНИТЕЛЬ. Глубина больше не тратится на сквозные шаги (они
-        // уровня не образуют), и одной глубиной обход теперь не ограничен: длинная цепочка
-        // передач или широкая история могут дать очень много узлов, а каждый узел — это
-        // обращения к базе. Ветвление при этом ограничено набором ТЕКУЩЕЙ ветви, так что
-        // зацикливания нет; предохранитель нужен от размера, а не от петли.
-        var budget = new[] { 5000 };
-
-        // ВЛОЖЕННОСТЬ МНОЖЕСТВЕННОГО ОБЪЕКТА — ПО ПАРАМЕТРУ СИСТЕМЫ (решение пользователя,
-        // 10.09.2026): по куче целиком либо по одной штуке, выбранной методом выбытия. Штуку
-        // называют партии (см. SingleUnitOf). «История объекта» (stopAt не задан) этого не
-        // касается — там показываются события как есть.
-        //
-        // У ОДНОРОДНОЙ КУЧИ (партий нет, все штуки одинаковы) остаётся сама куча: части в
-        // штуке — доля целого, а долями составных частей не бывает.
-        var startId = stopAt is not null && !forward
-                      && AL.Services.UserSettings.Current.CompositionForSingleUnit
+        // По умолчанию состав выбранного объекта целиком. Одна штука — только по явному запросу.
+        var startId = singleUnit == true
             ? SingleUnitOf(conn, null, objectId).Id
             : objectId;
 
-        var tree = BuildHistory(conn, startId, forward, maxDepth, new HashSet<int>(), isChange: false,
-            stopAt, budget);
+        // СОСТАВ – ПО КЛАССИФИКАТОРУ СВЯЗЕЙ (решение пользователя, 12.10.2026; см. BuildCompositionTree): правила обрыва
+        // задают типы связей.
+        var tree = BuildCompositionTree(conn, startId, maxDepth);
 
         // ШТУКА — ПОД НАЗВАНИЕМ КУЧИ (тест пользователя № 25, 14.09.2026). Исток штуки может носить
         // прежнее название (куча «Объект 5» сложена из переименованных «1-2» и «3-4»), и окно
         // называлось «Составные части: Объект 1-2», хотя смотрят объект 5. Смотрят штуку объекта 5 —
         // она «Объект 5», 1 шт.; номер узла (по нему ищутся части) остаётся штукиным.
         return tree is not null && startId != objectId && ReadHistoryObject(conn, objectId) is { } heap
-            ? tree with { Name = heap.Name, Quantity = 1 }
+            ? tree with { Name = heap.Name, Quantity = 1, Values = tree.Amounts.With(Measures.Qty, 1) }
             : tree;
     }
 
     private ObjectHistoryItem? BuildHistory(OleDbConnection conn, int objectId, bool forward,
-        int depthLeft, HashSet<int> path, bool isChange, IReadOnlyCollection<int>? stopAt,
-        int[] budget)
+        int depthLeft, HashSet<int> path, bool isChange, int[] budget)
     {
         if (budget[0] <= 0)
         {
@@ -157,8 +153,7 @@ public sealed partial class AccessReferenceRepository
 
         // НАБОР ТЕКУЩЕЙ ВЕТВИ, А НЕ ВСЕГО ОБХОДА. Общий набор молча вырезал вторую ветвь
         // «ромба»: слиток разрезан на две части, части сплавлены обратно — у первой части
-        // предок нарисован, у второй предков «нет вовсе». Ровно так же устроен обход
-        // вещественного состава, и там это объяснено теми же словами.
+        // предок нарисован, у второй предков «нет вовсе».
         if (!path.Add(objectId))
         {
             return null;
@@ -166,7 +161,7 @@ public sealed partial class AccessReferenceRepository
 
         try
         {
-            return BuildHistoryCore(conn, objectId, forward, depthLeft, path, isChange, stopAt, budget);
+            return BuildHistoryCore(conn, objectId, forward, depthLeft, path, isChange, budget);
         }
         finally
         {
@@ -174,9 +169,14 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
+    /// <summary>
+    /// «ИСТОРИЯ ОБЪЕКТА» – события как есть, назад (из чего получен) либо вперёд (что из него получилось). Связи – по фазам
+    /// операции (<see cref="RelatedByOperation"/>). Режима «состав» у этого обхода больше нет: дерево состава строит
+    /// классификатор связей (BuildCompositionTree, 12.10.2026), и прежние структурные ветки («Наследует», партии, обрыв на
+    /// резке составного, схлопывание узлов-изменений, строка вопросов) удалены как мёртвый код.
+    /// </summary>
     private ObjectHistoryItem? BuildHistoryCore(OleDbConnection conn, int objectId, bool forward,
-        int depthLeft, HashSet<int> path, bool isChange, IReadOnlyCollection<int>? stopAt,
-        int[] budget)
+        int depthLeft, HashSet<int> path, bool isChange, int[] budget)
     {
         var info = ReadHistoryObject(conn, objectId);
         if (info is null)
@@ -185,256 +185,33 @@ public sealed partial class AccessReferenceRepository
         }
 
         var (name, editDate, objRef, composite, complex, planned, subject, qty, mass, sum,
-            obligation, departed, work, reserved) = info.Value;
+            obligation, departed, work, reserved, values, _) = info.Value;
 
         // Номер операции показывается тот, которой объект получен.
         var created = FindPhaseOperation(conn, objectId, expense: false);
         var children = new List<ObjectHistoryItem>();
 
-        // Вложенность (stopAt задан, идём к предкам): часть, воссозданная РАЗБОРКОЙ, несёт
-        // «Наследует» — ссылку на своё прежнее «я», у которого есть исходное соединение.
-        // Вещественный состав берём по нему, а не обрываем ветвь. Наследование пишется только
-        // разборкой и разложением: в остальных случаях предок берётся по связке
-        // «объект – фаза – операция».
-        // История (stopAt == null) «Наследует» не смотрит — там «отец» законный предок.
-        var inherits = stopAt is not null && !forward ? ReadInherits(conn, objectId) : null;
-
-        // «РАЗДЕЛИТЬ ПО КОЛИЧЕСТВУ» СОСТАВ СОХРАНЯЕТ — и устанавливается это по связке
-        // «объект – фаза – операция», без записи наследования (см. SplitKeepsComposition).
-        // Условие ТО ЖЕ, при котором читается «Наследует» (stopAt задан, идём к предкам):
-        // в «Истории объекта» наследование не читается вовсе, и там нельзя отличить
-        // отделённую сборку от части, воссозданной разборкой, — уровень бы пропал.
-        var splitKept = inherits is null && stopAt is not null && !forward
-            && SplitKeepsComposition(created.Number, created.Creation, composite);
-
-        // ПОСЛАБЛЕНИЕ ПО «НАСЛЕДУЕТ» — ТОЛЬКО ДЛЯ РАЗБОРКИ. Наследование пишется в ДВУХ
-        // случаях: разборка объекта (часть наследует своё прежнее «я») и разложение на
-        // вещества (вещество наследует элементарный объект, из которого извлечено). Первое
-        // — тот же объект, и по ссылке лежит его законный состав. ВТОРОЕ — другой объект:
-        // идти по этой ссылке значит выдать за состав вещества происхождение совсем другой
-        // вещи, да ещё, при обмене, из учёта другого субъекта. Прежде послабление давалось
-        // по самому факту наличия ссылки, и обрыв на «Разложить» не срабатывал никогда.
-        var inheritExempt = inherits is not null && created.Number is 3 or 4;
-
-        // СОСТАВ КУЧИ ПО ПАРТИЯМ (см. Lots, решение пользователя 08.09.2026): известно, из
-        // каких именно объектов сложено количество, — структура в куче не потеряна, а
-        // отделённая часть знает своё происхождение. Только в структурном обходе: история
-        // показывает события как есть.
-        var lotOrigins = stopAt is not null && !forward
-            ? LotOriginsOf(conn, objectId)
-            : new List<(int Origin, bool Partial)>();
-        var lotsKnown = lotOrigins.Count > 0;
-
-        // ПРАВИЛА «СТРУКТУРА ПОТЕРЯНА В КУЧЕ» БОЛЬШЕ НЕТ (решение пользователя, 10.09.2026):
-        // куча ничего не теряет — происхождение штук помнят партии, а какая штука уйдёт
-        // первой, говорит метод выбытия. Настоящая потеря одна — разрезание составного
-        // объекта, и её даёт обрыв ветви на операции из stopAt.
-        var truncated = false;
-
-        // Ветвь может обрываться на определённых операциях (см. stopAt). Часть, воссозданную
-        // разборкой, не обрываем — её состав лежит по ссылке; отделённую сборку тоже — её
-        // состав выше по цепочке; часть с известными партиями — тоже.
-        //
-        // СТРУКТУРА ПОТЕРЯНА (решение пользователя, 18.09.2026): объект получен разрезанием,
-        // плавкой, расплавкой или разложением СОСТАВНОГО — ветвь обрывается и при известных
-        // партиях. Партии говорят, от чего кусок отрезан, но кусок — часть объектов, а не целые:
-        // половина разрезанного гаража показывала под собой весь гараж с машинами. Что внутри
-        // куска, не выводится — отчёт покажет строку вопросов.
-        var structureLost = !inheritExempt && stopAt is not null && !forward
-            && created.Number is 3 or 6 or 7 or 8 && stopAt.Contains(created.Number)
-            && RelatedByOperation(conn, objectId, objRef, created.OperationId, created.Number, forward: false)
-                .Any(id => id != objectId && ReadHistoryObject(conn, id)?.Composite == true);
-
-        var stopped = structureLost || (!inheritExempt && !splitKept && !lotsKnown
-            && stopAt is not null && created.Number > 0 && stopAt.Contains(created.Number));
-
-        // ПРЕДОК ПОТЕРЯН ПО ДОРОГЕ: обход его не отдал (кончился счёт узлов, ветвь замкнулась,
-        // строки объекта нет) — части известны не все.
-        var lost = false;
-
-        // ⚠️ ПРЕЖНЕЕ «Я» — ЭТО ТОТ ЖЕ ОБЪЕКТ, И СОСТАВ У НЕГО ТОТ ЖЕ. Спускаемся в него как в
-        // узел-изменение: уровня он не образует, а его состав определяется теми же правилами,
-        // какими определяется состав любого объекта, — и через сколько бы разборок он ни
-        // прошёл, разбираться в этом будет тот же обход.
-        //
-        // ⚠️ ПРЕЖДЕ ЗДЕСЬ БРАЛАСЬ ОПЕРАЦИЯ, СОЗДАВШАЯ ПРЕЖНЕЕ «Я», И ЭТО БЫЛА ГРУБАЯ ОШИБКА
-        // (замечено пользователем). Расчёт был на то, что прежнее «я» родилось СБОРКОЙ, и
-        // тогда её вход и есть состав. Но родиться оно могло и РАЗБОРКОЙ — тогда на входе
-        // стои́т объект, ИЗ КОТОРОГО часть вынули, и Система выдавала его за содержимое части:
-        // в «Объекте 3», однажды вынутом из «Объекта 3-4», показывался «Объект 3-4», а в нём —
-        // «Объект 4», давно вынутый и живущий отдельно. Ошибка накапливалась с каждой новой
-        // разборкой: цепочка «Наследует» длинная, а смотрели на один шаг назад.
-        if (depthLeft > 0 && !stopped && !forward && inherits is int origId)
+        if (depthLeft > 0)
         {
-            var previous = BuildHistory(conn, origId, forward, depthLeft, path, isChange: true,
-                stopAt, budget);
-            lost |= previous is null;
-            if (previous is not null)
-            {
-                // Обрезанную ветвь прежнего «я» не теряем (то же при схлопывании узла-изменения ниже).
-                truncated |= previous.Truncated;
-                lost |= previous.PartsUnknown;
-
-                foreach (var part in previous.Children)
-                {
-                    if (children.All(c => c.ObjectId != part.ObjectId))
-                    {
-                        children.Add(part);
-                    }
-                }
-            }
-        }
-        else if (depthLeft > 0 && !stopped && !forward && lotsKnown && created.Number == 4)
-        {
-            // ДЕЛЕНИЕ КУЧИ УРОВНЯ НЕ ОБРАЗУЕТ (ошибка, найденная пользователем 14.09.2026).
-            // «Разделить по количеству» (и авто-разделение при изъятии части) отделяет ТЕ ЖЕ
-            // штуки: исток по партиям — это прежняя куча, а не часть отделённого объекта. Прежде
-            // исток шёл настоящим поколением, и стол, отделённый от кучи в два стола, показывался
-            // составленным из «Стола» 2 шт.; разборка такого пути не находила соединения. Теперь
-            // исток — узел-изменение: глубины не тратит, строки не даёт, отдаёт наверх своих детей.
-            foreach (var (origin, _) in lotOrigins)
-            {
-                var unit = BuildHistory(conn, origin, forward, depthLeft, path, isChange: true, stopAt, budget);
-                if (unit is null)
-                {
-                    lost = true;
-                    continue;
-                }
-
-                truncated |= unit.Truncated;
-                lost |= unit.PartsUnknown;
-
-                // ЧАСТИ — В ДОЛЕ ОТДЕЛЁННЫХ ШТУК (решение пользователя, 18.09.2026): у стола,
-                // отделённого от кучи в два стола, половина ножек кучи, а не все восемь.
-                var share = LotShareOf(conn, objectId, origin);
-                foreach (var grand in unit.Children)
-                {
-                    if (children.All(c => c.ObjectId != grand.ObjectId))
-                    {
-                        children.Add(share is double s ? Scaled(grand, s) : grand);
-                    }
-                }
-            }
-        }
-        else if (depthLeft > 0 && !stopped && !forward && lotsKnown)
-        {
-            // СПУСК ПО ПАРТИЯМ: детьми кучи (или отделённой части) становятся её истоки —
-            // те самые объекты, что сложили количество, каждый настоящим поколением.
-            foreach (var (origin, _) in lotOrigins)
-            {
-                // ШТУКА КУЧИ СО СВОИМ СОСТАВОМ УРОВНЯ НЕ ОБРАЗУЕТ (тест пользователя № 25, 14.09.2026).
-                // Куча из двух «Объектов 5», собранных из 1+2 и 3+4, показывалась «5 → 1-2 → 1, 2;
-                // 3-4 → 3, 4»: штуки шли поколением, да ещё под прежними названиями. Части кучи — части
-                // её штук: под кучей сразу 1, 2, 3, 4. Штука без состава (болты, сложенные в кучу)
-                // остаётся узлом, как прежде. Только для авто-соединения куч (20): у разрезания и
-                // деления исток — целое, от которого отделена часть, а не штука кучи.
-                var unitIsLevel = created.Number != 20;
-                var child = BuildHistory(conn, origin, forward, unitIsLevel ? depthLeft - 1 : depthLeft, path,
-                    isChange: false, stopAt, budget);
-                if (child is null)
-                {
-                    lost = true;
-                    continue;
-                }
-
-                if (!unitIsLevel && child.Children.Count > 0)
-                {
-                    truncated |= child.Truncated;
-                    lost |= child.PartsUnknown;
-                    foreach (var grand in child.Children)
-                    {
-                        if (children.All(c => c.ObjectId != grand.ObjectId))
-                        {
-                            children.Add(grand);
-                        }
-                    }
-
-                    continue;
-                }
-
-                if (children.All(c => c.ObjectId != child.ObjectId))
-                {
-                    children.Add(child);
-                }
-            }
-        }
-        else if (depthLeft > 0 && !stopped)
-        {
-            // Куда смотреть за связями: назад — в расход создавшей операции, вперёд —
-            // в приход операции, которая объект израсходовала.
-            var link = forward
-                ? FindPhaseOperation(conn, objectId, expense: true)
-                : created;
-
+            // Куда смотреть за связями: назад — в расход создавшей операции, вперёд — в приход
+            // операции, которая объект израсходовала.
+            var link = forward ? FindPhaseOperation(conn, objectId, expense: true) : created;
             if (link.OperationId != 0)
             {
-                var related = RelatedByOperation(conn, objectId, objRef, link.OperationId, link.Number, forward);
-
-                // ТОТ ЖЕ ОБЪЕКТ, А НЕ ЕГО ЧАСТЬ — узел-изменение (в дереве он не образует уровня).
-                // Список ОДИН на всю Систему (см. PassThroughOperations): им же идёт вверх поиск
-                // соединения при разборке. Прежде здесь стояли только «Изменить» и
-                // «Актуализировать», и после ПЕРЕДАЧИ составного объекта дерево показывало лишний
-                // уровень («объект у прежнего хозяина»), а разборка тот же уровень пропускала —
-                // пути частей разъезжались, и изымалась не та часть.
-                var childIsChange = PassThroughOperations.Contains(link.Number) || splitKept;
-
-                foreach (var id in related)
+                // ТОТ ЖЕ ОБЪЕКТ, А НЕ ЕГО ЧАСТЬ — узел-изменение: глубины не тратит («Изменить», передачи, учёт
+                // труда; см. PassThroughOperations). Объект, двенадцать раз переданный, иначе исчерпывал бы глубину,
+                // не показав ни одного предка. В «Истории» узел-изменение – строка: передача – этап существования.
+                var childIsChange = PassThroughOperations.Contains(link.Number);
+                foreach (var id in RelatedByOperation(conn, objectId, objRef, link.OperationId, link.Number, forward))
                 {
                     if (id == objectId)
                     {
                         continue;
                     }
 
-                    // ГЛУБИНУ ТРАТИМ ТОЛЬКО НА НАСТОЯЩИЕ ПОКОЛЕНИЯ. Узел-изменение — тот же
-                    // объект на шаг назад, уровня он не образует; прежде он съедал уровень
-                    // наравне с поколением, и объект, двенадцать раз переданный между
-                    // субъектами, исчерпывал глубину, не показав ни одного предка.
-                    var child = BuildHistory(conn, id, forward,
-                        childIsChange ? depthLeft : depthLeft - 1, path, childIsChange, stopAt, budget);
-                    if (child is null)
-                    {
-                        lost = true;
-                        continue;
-                    }
-
-                    // ВЛОЖЕННОСТЬ И ВЕЩЕСТВЕННОСТЬ СКВОЗНЫХ ОПЕРАЦИЙ НЕ ЗАМЕЧАЮТ (правило
-                    // пользователя): «для Истории передача — этап существования объекта, она
-                    // должна присутствовать; для вложенности и вещественности передача —
-                    // ничто, её нужно опускать». Поэтому в структурном обходе (stopAt задан)
-                    // узел-изменение не даёт строки, а отдаёт наверх своих детей. Прежде он
-                    // строкой был, и составной объект после передачи показывался составной
-                    // частью САМОГО СЕБЯ.
-                    // СОСТАВНОЙ ИЗ ОДНОЙ ЧАСТИ (решение пользователя, 11.09.2026): «Изменить» может
-                    // объявить элементарный объект составным под новым названием — тогда прежний
-                    // объект и есть его единственная часть, и схлопывать его нельзя.
-                    var singlePart = composite && !child.Composite;
-
-                    if (stopAt is not null && childIsChange && !singlePart)
-                    {
-                        // ПРИЗНАК УЗЛА-ИЗМЕНЕНИЯ НЕ ТЕРЯЕМ: он сам мог оказаться обрезанной ветвью,
-                        // и, схлопнув его, мы схлопнули бы и объяснение.
-                        truncated |= child.Truncated;
-                        lost |= child.PartsUnknown;
-
-                        // ДЕЛЕНИЕ КУЧИ — ЧАСТИ В ДОЛЕ ОТДЕЛЁННЫХ ШТУК (решение пользователя,
-                        // 18.09.2026): источник — вся куча, у отделённого — её доля.
-                        double? share = splitKept && (child.Quantity ?? 0) > 0 && (qty ?? 0) > 0
-                                        && qty != child.Quantity
-                            ? Math.Abs((double)qty!.Value / child.Quantity!.Value)
-                            : null;
-
-                        foreach (var grand in child.Children)
-                        {
-                            if (children.All(c => c.ObjectId != grand.ObjectId))
-                            {
-                                children.Add(share is double s ? Scaled(grand, s) : grand);
-                            }
-                        }
-
-                        continue;
-                    }
-
-                    if (children.All(c => c.ObjectId != child.ObjectId))
+                    var child = BuildHistory(conn, id, forward, childIsChange ? depthLeft : depthLeft - 1, path,
+                        childIsChange, budget);
+                    if (child is not null && children.All(c => c.ObjectId != child.ObjectId))
                     {
                         children.Add(child);
                     }
@@ -447,12 +224,9 @@ public sealed partial class AccessReferenceRepository
         // ПРИХОДНОЙ фазе — значит, вещь к нам пришла, и читаться запись должна «Получение».
         // Исключение одно: отрицательный плановый объект в приходе есть ОБЯЗАТЕЛЬСТВО отдать,
         // то есть будущая передача, — его имя остаётся «Передача».
-        //
-        // Правится только ПОКАЗЫВАЕМЫЙ номер: created.Number ниже участвует в разборе связей
-        // (наследование, обрезка ветви), и подменять его там нельзя.
         var shownNumber = created.Number;
         if (AL.Services.OperationVerbs.IsTransfer(shownNumber)
-            && !(planned && ((qty ?? 0) < 0 || (mass ?? 0d) < 0 || (sum ?? 0m) < 0)))
+            && !(planned && values.AnyNegative))
         {
             shownNumber = AL.Services.OperationVerbs.Mirror(shownNumber);
         }
@@ -461,22 +235,17 @@ public sealed partial class AccessReferenceRepository
             composite, complex, planned, subject, isChange, qty, mass, sum,
             created.Creation == 1, created.Creation, children, obligation,
             departed,
-            // ВЕТВЬ ОБРЕЗАНА ГЛУБИНОЙ (либо счётом узлов) — не то же, что «предков больше
-            // нет». Прежде отличить было нечем, и обрезанный объект выглядел возникшим сам
-            // по себе.
-            // «Добавить» (1) исключено: у добавленного объекта предков нет по определению
-            // (у операции только приход), и на границе глубины он иначе объявлялся бы
-            // обрезанным — ровно там, где отличать и надо.
-            truncated || (depthLeft <= 0 && !stopped && created.Number is > 0 and not 1),
+            // ВЕТВЬ ОБРЕЗАНА ГЛУБИНОЙ — не то же, что «предков больше нет». «Добавить» (1) исключено: у
+            // добавленного объекта предков нет по определению.
+            depthLeft <= 0 && created.Number is > 0 and not 1,
             work,
             reserved,
-            PartsUnknown: stopAt is not null && !forward
-                && (structureLost || lost || (composite && children.Count == 0 && depthLeft > 0 && !truncated)));
+            Values: values);
     }
 
     /// <summary>
-    /// Поддерево в доле <paramref name="share"/> — части отделённой доли кучи (см. деление кучи
-    /// составных выше). Количество штучных частей — целое: у одинаковых штук кучи оно делится нацело.
+    /// Поддерево в доле <paramref name="share"/> — части отделённой доли кучи (дерево состава,
+    /// BuildCompositionTree). Количество штучных частей — целое: у одинаковых штук кучи оно делится нацело.
     /// </summary>
     private static ObjectHistoryItem Scaled(ObjectHistoryItem item, double share)
         => item with
@@ -485,6 +254,8 @@ public sealed partial class AccessReferenceRepository
             Mass = item.Mass is double m ? Math.Round(m * share, 4, MidpointRounding.AwayFromZero) : null,
             Sum = item.Sum is decimal s ? Math.Round(s * (decimal)share, 2, MidpointRounding.AwayFromZero) : null,
             WorkTime = item.WorkTime is double w ? w * share : null,
+            // Все измерители в той же доле (этап 6 «новых измерителей», 02.10.2026).
+            Values = item.Amounts.Scale((decimal)share),
             Children = item.Children.Select(c => Scaled(c, share)).ToList()
         };
 
@@ -498,29 +269,47 @@ public sealed partial class AccessReferenceRepository
     /// </summary>
     private static (string Name, DateTime EditDate, int ObjRef, bool Composite, bool Complex,
         bool Planned, string Subject, int? Quantity, double? Mass, decimal? Sum, bool Obligation,
-        DateTime? Departed, double? Work, bool Reserved)?
+        DateTime? Departed, double? Work, bool Reserved, Amounts Values, int? Inherits)?
         ReadHistoryObject(OleDbConnection conn, int objectId)
+        => ScopeRow("hist", objectId, () => ReadHistoryObjectCore(conn, objectId));
+
+    private static (string Name, DateTime EditDate, int ObjRef, bool Composite, bool Complex,
+        bool Planned, string Subject, int? Quantity, double? Mass, decimal? Sum, bool Obligation,
+        DateTime? Departed, double? Work, bool Reserved, Amounts Values, int? Inherits)?
+        ReadHistoryObjectCore(OleDbConnection conn, int objectId)
     {
-        using var cmd = new OleDbCommand(
-            // Составность и вещественность — по эталону названия (снятие чтений из «Объектов»).
-            $"SELECT o.[Дата создания], o.[Объект], so.[{ObjectTraits.Structure}] AS TrS, " +
-            $"so.[{ObjectTraits.Matter}] AS TrM, o.[Плановый], " +
-            "o.[Субъект], o.[Количество], o.[Масса], o.[Сумма], o.[Контрагент], o.[Дата выбытия], " +
-            $"o.[{ObjectReserve.Column}] AS Rsv, " +
-            $"o.[{WorkTimeRule.Column}] AS Wk, " +
-            "so.[Название] AS ObjName, ss.[Имя] AS SubjName " +
-            "FROM (([Объекты] AS o " +
-            "LEFT JOIN [Справочник объектов] AS so ON o.[Объект] = so.[ID]) " +
-            "LEFT JOIN [Справочник субъектов] AS ss ON o.[Субъект] = ss.[ID]) " +
-            "WHERE o.[ID] = ?", conn);
+        using var cmd = new OleDbCommand(HistorySelectSql(string.Empty) + "WHERE o.[ID] = ?", conn);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
 
         using var r = cmd.ExecuteReader();
-        if (!r.Read())
-        {
-            return null;
-        }
+        return r.Read() ? HistoryOf(r) : null;
+    }
 
+    /// <summary>
+    /// Выборка строки объекта для дерева (без WHERE); <paramref name="extra"/> – дополнительные столбцы перед FROM (пачечное чтение
+    /// «Трассировки», 20.10.2026: тот же разбор строки, что у одного объекта).
+    /// </summary>
+    private static string HistorySelectSql(string extra)
+        =>
+            // Составность и вещественность — по эталону названия (снятие чтений из «Объектов»).
+            $"SELECT {extra}o.[Дата создания], o.[Объект], so.[{ObjectTraits.Structure}] AS TrS, " +
+            $"so.[{ObjectTraits.Matter}] AS TrM, o.[Плановый], " +
+            "o.[Субъект], " + Measures.ColumnsSql("o") + ", o.[Контрагент], o.[Дата выбытия], " +
+            $"o.[{ObjectReserve.Column}] AS Rsv, " +
+            $"o.[{WorkTimeRule.Column}] AS Wk, " +
+            // «Наследует» – тем же чтением (07.10.2026): прежде отдельный запрос на узел.
+            "o.[Наследует] AS Inh, " +
+            "so.[Название] AS ObjName, ss.[Имя] AS SubjName " +
+            "FROM (([Объекты] AS o " +
+            "LEFT JOIN [Справочник объектов] AS so ON o.[Объект] = so.[ID]) " +
+            "LEFT JOIN [Справочник субъектов] AS ss ON o.[Субъект] = ss.[ID]) ";
+
+    /// <summary>Разбор строки выборки <see cref="HistorySelectSql"/>.</summary>
+    private static (string Name, DateTime EditDate, int ObjRef, bool Composite, bool Complex,
+        bool Planned, string Subject, int? Quantity, double? Mass, decimal? Sum, bool Obligation,
+        DateTime? Departed, double? Work, bool Reserved, Amounts Values, int? Inherits)
+        HistoryOf(System.Data.IDataRecord r)
+    {
         var objRef = r["Объект"] is null or DBNull ? 0 : Convert.ToInt32(r["Объект"]);
 
         var result = (
@@ -543,7 +332,10 @@ public sealed partial class AccessReferenceRepository
             // РАБОЧЕЕ ВРЕМЯ — для столбца «Рв» в деревьях и таблицах истории/вложенности.
             Work: r["Wk"] is null or DBNull ? (double?)null : Convert.ToDouble(r["Wk"]),
             // РЕЗЕРВ — для столбца «Рз» там же (решение пользователя, 12.09.2026).
-            Reserved: ObjectReserve.IsReserved(r["Rsv"]));
+            Reserved: ObjectReserve.IsReserved(r["Rsv"]),
+            // ВСЕ ИЗМЕРИТЕЛИ (этап 6 «новых измерителей», 02.10.2026).
+            Values: Amounts.Read(r),
+            Inherits: r["Inh"] is null or DBNull || Convert.ToInt32(r["Inh"]) <= 0 ? (int?)null : Convert.ToInt32(r["Inh"]));
 
         return result;
     }
@@ -593,22 +385,6 @@ public sealed partial class AccessReferenceRepository
         return v is not (null or DBNull) && Convert.ToBoolean(v);
     }
 
-    /// <summary>То же внутри транзакции (видит и только что записанное). Ошибка — «не плановый».</summary>
-    private static bool ReadPlannedTx(OleDbConnection conn, OleDbTransaction? tx, int objectId)
-    {
-        try
-        {
-            using var cmd = new OleDbCommand("SELECT [Плановый] FROM [Объекты] WHERE [ID] = ?", conn, tx);
-            cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
-            var v = cmd.ExecuteScalar();
-            return v is not (null or DBNull) && Convert.ToBoolean(v);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     /// <summary>Ссылка справочника объекта («Объект»); 0 — не прочиталось.</summary>
     private static int ReadCatalogRef(OleDbConnection conn, OleDbTransaction? tx, int objectId)
     {
@@ -625,30 +401,11 @@ public sealed partial class AccessReferenceRepository
         }
     }
 
-    /// <summary>«Наследует» объекта внутри транзакции (видит и только что записанное).</summary>
-    private static int? ReadInheritsTx(OleDbConnection conn, OleDbTransaction? tx, int objectId)
-    {
-        try
-        {
-            using var cmd = new OleDbCommand("SELECT [Наследует] FROM [Объекты] WHERE [ID] = ?", conn, tx);
-            cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
-            var v = cmd.ExecuteScalar();
-            if (v is null or DBNull)
-            {
-                return null;
-            }
-
-            var id = Convert.ToInt32(v);
-            return id > 0 ? id : null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
     /// <summary>«Наследует» объекта (ссылка на его прежнее «я») либо null, если пусто.</summary>
     private static int? ReadInherits(OleDbConnection conn, int objectId)
+        => ScopeRead("inherits", objectId.ToString(), null, () => ReadInheritsCore(conn, objectId));
+
+    private static int? ReadInheritsCore(OleDbConnection conn, int objectId)
     {
         try
         {
@@ -671,48 +428,42 @@ public sealed partial class AccessReferenceRepository
 
     private static (int OperationId, int Number, int Creation) FindPhaseOperation(OleDbConnection conn,
         int objectId, bool expense)
+        => ScopeRead("phaseop", $"{objectId}:{expense}", null, () => FindPhaseOperationCore(conn, objectId, expense));
+
+    private static (int OperationId, int Number, int Creation) FindPhaseOperationCore(OleDbConnection conn,
+        int objectId, bool expense)
     {
-        var opId = 0;
-        using (var cmd = new OleDbCommand(
+        // ОДНИМ ЗАПРОСОМ (ускорение, 07.10.2026): фаза и номер её операции прежде читались двумя запросами на каждый узел
+        // обхода. Берётся первая строка порядка – как и прежде.
+        using var cmd = new OleDbCommand(
             // ПРИХОД — ПЕРВЫЙ, РАСХОД — ПОСЛЕДНИЙ. Приходная фаза у объекта одна (сортировка
             // по возрастанию берёт исходную создающую операцию, а не приход от «Отменить»).
             // А расходных фаз может быть НЕСКОЛЬКО: «Отменить» оживляет объект сырым UPDATE,
             // и его расходуют заново. Прежде брался самый ранний расход — дерево «Потомки»
             // показывало ОТМЕНЁННОЕ будущее, а настоящих потомков не показывало вовсе.
-            "SELECT ph.[Операция] AS Op FROM [Фаза] AS ph " +
-            "INNER JOIN [Группы] AS gr ON gr.[Фаза] = ph.[ID] " +
+            "SELECT TOP 1 ph.[Операция] AS Op, op.[Номер операции] AS Num, op.[Создание] AS Cr " +
+            "FROM ([Фаза] AS ph INNER JOIN [Группы] AS gr ON gr.[Фаза] = ph.[ID]) " +
+            "LEFT JOIN [Операции] AS op ON ph.[Операция] = op.[ID] " +
             "WHERE gr.[Объект] = ? AND ph.[Расход] = ? " +
-            (expense ? "ORDER BY ph.[ID] DESC" : "ORDER BY ph.[ID]"), conn))
-        {
-            cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
-            cmd.Parameters.Add("?", OleDbType.Boolean).Value = expense;
+            (expense ? "ORDER BY ph.[ID] DESC" : "ORDER BY ph.[ID]"), conn);
+        cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
+        cmd.Parameters.Add("?", OleDbType.Boolean).Value = expense;
 
-            using var r = cmd.ExecuteReader();
-            if (r.Read())
-            {
-                opId = Convert.ToInt32(r["Op"]);
-            }
+        using var r = cmd.ExecuteReader();
+        if (!r.Read() || r["Op"] is null or DBNull)
+        {
+            return (0, 0, 0);
         }
 
+        var opId = Convert.ToInt32(r["Op"]);
         if (opId == 0)
         {
             return (0, 0, 0);
         }
 
-        using (var cmd = new OleDbCommand(
-            "SELECT [Номер операции], [Создание] FROM [Операции] WHERE [ID] = ?", conn))
-        {
-            cmd.Parameters.Add("?", OleDbType.Integer).Value = opId;
-            using var r = cmd.ExecuteReader();
-            if (r.Read())
-            {
-                var number = r["Номер операции"] is null or DBNull ? 0 : Convert.ToInt32(r["Номер операции"]);
-                var creation = r["Создание"] is null or DBNull ? 0 : Convert.ToInt32(r["Создание"]);
-                return (opId, number, creation);
-            }
-
-            return (opId, 0, 0);
-        }
+        var number = r["Num"] is null or DBNull ? 0 : Convert.ToInt32(r["Num"]);
+        var creation = r["Cr"] is null or DBNull ? 0 : Convert.ToInt32(r["Cr"]);
+        return (opId, number, creation);
     }
 
     /// <summary>
@@ -748,20 +499,19 @@ public sealed partial class AccessReferenceRepository
     /// массе целого, множитель не меняется. Ноль — законное значение; вопрос (null)
     /// остаётся только там, где массу не удалось установить вовсе.
     /// </summary>
-    public MaterialComposition GetMaterialComposition(int objectId)
+    public MaterialComposition GetMaterialComposition(int objectId, bool? singleUnit = null)
     {
+        using var memo = ReadMemo();   // смотровое чтение: свойства названий и справочное – раз (07.10.2026)
         using var conn = OpenConnection();
 
-        // СОСТАВ КУЧИ ЦЕЛИКОМ ИЛИ ОДНОЙ ЕЁ ШТУКИ — по параметру системы (решение пользователя,
-        // 10.09.2026). Штуку называет метод выбытия (см. SingleUnitOf); у однородной кучи
-        // выбирать нечего — штука есть её доля, и количества частей в ней уже не целые.
-        var start = AL.Services.UserSettings.Current.CompositionForSingleUnit
+        // Операции получают состав выбранного объекта целиком; старый параметр системы не применяется.
+        var start = singleUnit == true
             ? SingleUnitOf(conn, null, objectId)
             : (Id: objectId, Share: (double?)1.0, CountsKnown: true);
 
         var result = Compose(conn, new[] { (start.Id, start.Share) }, start.CountsKnown);
 
-        // Штука — под названием кучи (см. GetObjectHistory): исток мог носить прежнее название.
+        // Штука — под названием кучи (см. GetComposition): исток мог носить прежнее название.
         return result.Tree is { } tree && start.Id != objectId && ReadHistoryObject(conn, objectId) is { } heap
             ? result with { Tree = tree with { Name = heap.Name } }
             : result;
@@ -844,6 +594,8 @@ public sealed partial class AccessReferenceRepository
         // сорвана отменой либо кончилась глубина обхода.
         var complete = true;
         var leaves = new Dictionary<int, MaterialPart>();   // ключ — запись справочника
+        var scaledQty = new Dictionary<int, double>();      // количество листа в доле корня (до округления)
+        var unscaledQty = new HashSet<int>();               // хоть одно вхождение без доли – количество как есть
 
         // Путь нужен для защиты от зацикливания: помним объекты ТЕКУЩЕЙ ветви, а не все
         // посещённые. Один и тот же объект законно встречается в разных ветвях, и общий
@@ -855,8 +607,9 @@ public sealed partial class AccessReferenceRepository
         // «Считать коэффициенты перевода» в «Параметрах системы» (прежде – в настройке отчёта,
         // перенесено 19.09.2026). Считаются всегда. Кэш – по моменту.
         var factorsAtEnd = AL.Services.UserSettings.Current.FactorAtPeriodEnd;
-        var factorCache = new Dictionary<DateTime, Dictionary<int, (double? ToMass, double? ToQty)>>();
-        double? ToMassAt(int objRef, DateTime moment)
+        var factorCache = new Dictionary<DateTime, Dictionary<int, FactorValues>>();
+        // Множитель «собственная величина → масса» названия на момент (этап 4: не только у штучного).
+        double? ToMassAt(int objRef, Measure own, DateTime moment)
         {
             var at = factorsAtEnd ? moment : AL.Services.AppClock.Now;
             if (!factorCache.TryGetValue(at, out var map))
@@ -864,7 +617,67 @@ public sealed partial class AccessReferenceRepository
                 factorCache[at] = map = LoadFactorContext(conn, at);
             }
 
-            return map.TryGetValue(objRef, out var f) && f.ToMass is double m && m > 0d ? m : null;
+            return map.TryGetValue(objRef, out var f) && f.To(own, Measures.Mass) is double m && m > 0d ? m : null;
+        }
+
+        // МАССА ЕДИНИЦЫ ИСТОЧНИКА ПЛАВКИ (13.10.2026): с количеством перевод – у ПАРЫ «источник → итог» (вес болта в сплаве), в
+        // измерителе итога; не масса – дальше коэффициентом итога в массу. Объём, длина, площадь – коэффициентом источника.
+        var pairCache = new Dictionary<DateTime, Dictionary<(int Source, int Result), double>>();
+        double? SourceMassAt(int srcRef, Measure own, int resultRef, Amounts resultValues, DateTime moment)
+        {
+            if (Factors.Between(own, Measures.Mass) is not null)
+            {
+                return ToMassAt(srcRef, own, moment);
+            }
+
+            if (resultValues.FirstNonZero() is not { IsMoney: false } x || Factors.PairBetween(own, x) is null)
+            {
+                return null;
+            }
+
+            var at = factorsAtEnd ? moment : AL.Services.AppClock.Now;
+            if (!pairCache.TryGetValue(at, out var pairs))
+            {
+                pairCache[at] = pairs = LoadPairFactorContext(conn, at);
+            }
+
+            if (!pairs.TryGetValue((srcRef, resultRef), out var k) || k <= 0d)
+            {
+                return null;
+            }
+
+            return x == Measures.Mass ? k : ToMassAt(resultRef, x, moment) is double m ? k * m : null;
+        }
+
+        // О, Д, П ВЕЩЕСТВА В ДОЛЕ (этап 6 «новых измерителей», 02.10.2026) – для показа рядом с массой.
+        // Доля неизвестна – величины нет (окно покажет «?» по формату вещества).
+        static Amounts OwnShare(Amounts values, double? k)
+        {
+            var a = Amounts.Empty;
+            foreach (var m in new[] { Measures.Volume, Measures.Length, Measures.Area })
+            {
+                if (values.Value(m) != 0m && k is double kk && double.IsFinite(kk))
+                {
+                    a = a.With(m, values.Value(m) * (decimal)kk);
+                }
+            }
+
+            return a;
+        }
+
+        // Сложение двух вхождений одного вещества: одно неизвестное делает неизвестной и сумму.
+        static Amounts MergeOwn(Amounts x, Amounts y)
+        {
+            var a = Amounts.Empty;
+            foreach (var m in new[] { Measures.Volume, Measures.Length, Measures.Area })
+            {
+                if (x[m] is decimal p && y[m] is decimal q)
+                {
+                    a = a.With(m, p + q);
+                }
+            }
+
+            return a;
         }
 
         // effectiveMass – масса узла, переведённая из количества (штучный источник сплава, см. ниже);
@@ -887,7 +700,21 @@ public sealed partial class AccessReferenceRepository
                     return null;
                 }
 
-                var (objRef, name, composite, complex, planned, qty, storedMass, created, subjId, obligation) = info.Value;
+                var (objRef, name, composite, complex, planned, qty, storedMass, created, subjId, obligation, values) = info.Value;
+
+                // ВЕЩЕСТВЕННЫЙ СОСТАВ СЧИТАЕТСЯ В МАССЕ (решение пользователя; этап 6 «новых измерителей»,
+                // 02.10.2026): у объёмного, протяжённого и плоского объекта (ни массы, ни штук) масса –
+                // его величина × коэффициент в массу («М↔О» и т. д.); коэффициента нет – масса
+                // неизвестна («?»), как у доли, которую установить не удалось.
+                var selfMeasure = values.FirstNonZero();
+                if (Math.Abs(storedMass) < 1e-9 && qty == 0
+                    && values.FirstNonZero(Measures.Volume, Measures.Length, Measures.Area) is { } conserved)
+                {
+                    storedMass = ToMassAt(objRef, conserved, created) is double toMass
+                        ? (double)values.Value(conserved) * toMass
+                        : double.NaN;
+                }
+
                 var mass = effectiveMass ?? storedMass;
 
                 // Операция, которой объект появился, — для столбцов «№» и «Тип». Нужна и
@@ -903,97 +730,70 @@ public sealed partial class AccessReferenceRepository
                 // Простой элементарный — лист: он и есть вещественная часть.
                 if (!complex && !composite)
                 {
+                    // КОЛИЧЕСТВО – В ТОЙ ЖЕ ДОЛЕ, ЧТО И МАССА (тест 238 «О6», 12.10.2026): у половины кучи – половина ножек.
+                    // Доли складываются до округления (у двух столов по полдоски – одна доска); итог – в конце обхода.
+                    var leafQty = qty;
+                    if (k is double kq)
+                    {
+                        scaledQty[objRef] = scaledQty.GetValueOrDefault(objRef) + kq * qty;
+                    }
+                    else
+                    {
+                        unscaledQty.Add(objRef);   // доля неизвестна – количество как есть
+                    }
+
                     if (leaves.TryGetValue(objRef, out var had))
                     {
                         leaves[objRef] = had with
                         {
-                            Quantity = had.Quantity + qty,
+                            Quantity = had.Quantity + leafQty,
                             // Одна неизвестная масса делает неизвестной и сумму.
                             Mass = had.Mass is double a && own is double b ? a + b : null,
+                            Own = MergeOwn(had.Own, OwnShare(values, k)),
                             // Второй источник того же вещества → происхождение неоднозначно.
                             SourceId = null
                         };
                     }
                     else
                     {
-                        leaves[objRef] = new MaterialPart(objRef, name, qty, own,
-                            composite, complex, planned, SourceId: id);
+                        leaves[objRef] = new MaterialPart(objRef, name, leafQty, own,
+                            composite, complex, planned, SourceId: id, MeasureCode: selfMeasure?.Code, Own: OwnShare(values, k));
                     }
 
                     return new MaterialNode(id, name, false, false, planned, own, qty,
                         created, origin.Number, origin.Creation, subject,
-                        Array.Empty<MaterialNode>(), obligation);
+                        Array.Empty<MaterialNode>(), obligation, values);
                 }
 
-                // СОСТАВ КУЧИ ПО ПАРТИЯМ (см. Lots): истоки известны — вещественность не потеряна,
-                // спускаемся в них. Из истока взята часть — количества по нему неполны.
-                var lotOrigins = LotOriginsOf(conn, id);
-                if (lotOrigins.Any(o => o.Partial))
-                {
-                    quantityKnown = false;
-                }
+                // ИСТОЧНИКИ И ДОЛИ – ПО КЛАССИФИКАТОРУ СВЯЗЕЙ (решение пользователя, 12.10.2026: «Вещественный состав» – третий
+                // потребитель после «Разобрать» и «Составных частей»). Прежде здесь был свой разбор: партии, «Наследует»,
+                // фазы, сквозные операции, отдельное правило доли разборки.
+                var links = ObjectLinksOf(conn, id);
+                var kinds = links.Links.Select(l => l.Kind).Distinct().ToList();
 
-                // ПРАВИЛА «СТРУКТУРА ПОТЕРЯНА В КУЧЕ» БОЛЬШЕ НЕТ (решение пользователя,
-                // 10.09.2026). Куча не теряет ничего: сложена она из разных объектов — их
-                // происхождение помнят партии (см. Lots), а какая штука уйдёт первой, говорит
-                // метод выбытия (ФИФО/ЛИФО); получена целиком одной операцией — все штуки в
-                // ней одинаковы. Единственная настоящая потеря — разрезание СОСТАВНОГО объекта
-                // (какая часть куда попала, из базы не выводится), и она разбирается своими
-                // правилами ниже.
-
-                // Операцию уже прочитали выше (origin) — второй раз не спрашиваем.
-                if (origin.OperationId == 0)
+                // Граница (добавлен, получен от чужого, отмена), исполнение плана (план и факт не связаны – правило
+                // пользователя), не узнанная связь – вещества сложного или составного объекта не установить.
+                if (links.Links.Count == 0 || kinds.Any(x => x is LinkKind.PlanFulfilment or LinkKind.Unknown))
                 {
-                    // Происхождения нет (добавление) — дальше идти некуда. У СЛОЖНОГО или
-                    // СОСТАВНОГО объекта это и значит «вещества неизвестны»: их никто не называл.
                     complete = false;
                     return new MaterialNode(id, name, composite, complex, planned, own, qty,
                         created, origin.Number, origin.Creation, subject,
-                        Array.Empty<MaterialNode>(), obligation);
+                        Array.Empty<MaterialNode>(), obligation, values);
                 }
 
-                // ОТМЕНА СВЯЗЕЙ НЕ ДАЁТ (см. SeveringOperations): её приходная фаза содержит
-                // все восстановленные объекты блока, и спуск по ней ушёл бы к чужим вещам.
-                //
-                // Актуализация (10) сюда не входит: её разбирает ветка 10 в RelatedByOperation,
-                // оставляя единственную законную связь — тот же объект того же разряда у того
-                // же субъекта. Прежде спуск шёл во ВЕСЬ расход актуализации, где одной кучей
-                // лежат ±планы и факты обеих сторон, — и отрицательные плановые массы
-                // вычитались из настоящих, а вещество могло вовсе исчезнуть из списка.
-                if (SeveringOperations.Contains(origin.Number))
+                // ИЗВЛЕЧЕНИЕ («Разложить») – конец поиска, и это не обрыв, а ответ: вещества установила сама операция.
+                // Объект – ЛИСТ (обрыв убрал бы его из перечня молча); соседи по приходу – не наши потомки.
+                if (kinds.Contains(LinkKind.Extraction))
                 {
-                    complete = false;   // связь сорвана отменой — что ниже, не знаем
-                    return new MaterialNode(id, name, composite, complex, planned, own, qty,
-                        created, origin.Number, origin.Creation, subject,
-                        Array.Empty<MaterialNode>(), obligation);
-                }
-
-                // Разделение теряет количество: доли частей по кускам не проследить.
-                // Разрезание(3), РАЗДЕЛЕНИЕ(4), Разборка(5), Разложение(8). Четвёрки здесь
-                // прежде не было, и после деления кучи каждая половина уверенно показывала
-                // ПОЛНОЕ количество вещества исходной кучи — десять болтов и в куче из трёх,
-                // и в куче из семи.
-                if (lotOrigins.Count == 0 && origin.Number is 3 or 4 or 5 or 8)
-                {
-                    quantityKnown = false;
-                }
-
-                // РАЗЛОЖЕНИЕ (8, было 6) — конец поиска по этой ветви, и это не обрыв, а ответ.
-                // Раскладывая объект, мы уже установили его вещества и записали их в
-                // приход этой самой операции. Идти дальше означало бы разбирать, из чего
-                // состоял разложенный объект, — но он на вещества и разложен, состав
-                // взят из операции. Соседи по приходу (другие вещества и остаток) — не
-                // наши потомки: они поделили вещественность с нами.
-                if (origin.Number == 8) // «Разложить» (было 6)
-                {
-                    // Считаем объект ЛИСТОМ, а не просто обрываем ветвь: иначе он молча
-                    // пропал бы из списка — обрыв убирает узел, но ничего не добавляет.
+                    quantityKnown = false;     // количество такого листа – как есть, в долю не пересчитывается
+                    unscaledQty.Add(objRef);
                     if (leaves.TryGetValue(objRef, out var was))
                     {
                         leaves[objRef] = was with
                         {
                             Quantity = was.Quantity + qty,
                             Mass = was.Mass is double x && own is double y ? x + y : null,
+                            Own = MergeOwn(was.Own, OwnShare(values, k)),
                             // Второй источник того же вещества → происхождение неоднозначно.
                             SourceId = null
                         };
@@ -1001,108 +801,47 @@ public sealed partial class AccessReferenceRepository
                     else
                     {
                         leaves[objRef] = new MaterialPart(objRef, name, qty, own,
-                            composite, complex, planned, SourceId: id);
+                            composite, complex, planned, SourceId: id, MeasureCode: selfMeasure?.Code, Own: OwnShare(values, k));
                     }
 
                     return new MaterialNode(id, name, composite, complex, planned, own, qty,
                         created, origin.Number, origin.Creation, subject,
-                        Array.Empty<MaterialNode>(), obligation);
+                        Array.Empty<MaterialNode>(), obligation, values);
                 }
 
-                // ТОЛЬКО СВОИ ИСТОЧНИКИ, А НЕ ВСЯ РАСХОДНАЯ ФАЗА. Одна операция законно
-                // обрабатывает несколько объектов сразу («Изменить», передача, обмен пишут
-                // ОДНУ расходную фазу на весь список), и прежде в состав объекта попадали
-                // вещества ЧУЖИХ объектов той же операции: переименовали одним «Изменить»
-                // бронзу и латунь — и в бронзе появлялся цинк из латуни, а «Разложить» его
-                // материализовал. RelatedByOperation сопоставление уже умеет.
-                // ⚠️ ЧАСТЬ, ВОССОЗДАННАЯ РАЗБОРКОЙ, — ЭТО ТОТ ЖЕ ОБЪЕКТ, и вещество у него
-                // своё, прежнее (замечено пользователем). Такая часть несёт «Наследует» —
-                // ссылку на своё прежнее «я», а операция, её породившая, есть служебное
-                // разрезание: на её РАСХОДЕ стои́т объект, ИЗ КОТОРОГО часть вынули. Спускаясь
-                // туда, Система выдавала за состав «Тубы 3-4» вещество всей «Тубы 1-2-3-4-5»,
-                // от которой её когда-то отделили. Спускаемся в прежнее «я»: множитель и всё
-                // прочее считаются дальше обычным путём, как для единственного источника.
+                var sources = links.Links.Select(l => l.ParentId).ToList();
+
+                // МНОЖИТЕЛЬ ДЛЯ ПОТОМКА – k × w ПО КАЖДОЙ СВЯЗИ (12.10.2026): один предок – доля w по мере предка (у куска
+                // составного – по массе); сборка и соединение – w = 1 (части несут свои величины – решение пользователя,
+                // 12.10.2026); штуки кучи – по партиям; ПЛАВКА – ВЕЩЕСТВО РАСПРЕДЕЛЕНО РАВНОМЕРНО, доля пропорциональная
+                // (решения пользователя, 17.09.2026 и 12.10.2026; считает классификатор – MeltShare). Неизвестна – «?».
                 //
-                // Разложению (8) это не грозит: оно объявлено листом выше — там вещество уже
-                // установлено самой операцией, и ссылка ведёт к ДРУГОЙ вещи.
-                var inherited = ReadInherits(conn, id);
-                var sources = lotOrigins.Count > 0
-                    ? lotOrigins.Select(o => o.Origin).ToList()
-                    : inherited is int previousSelf
-                        ? new List<int> { previousSelf }
-                        : RelatedByOperation(conn, id, objRef, origin.OperationId,
-                            origin.Number, forward: false);
-
-                // Источников не нашлось вовсе (объект получен от чужого, связь не выводится):
-                // вещества сложного объекта остаются неизвестными.
-                if (sources.Count == 0)
-                {
-                    complete = false;
-                }
-
-                // Множитель для потомков.
-                var next = k;
-
-                // СКВОЗНЫЕ ОПЕРАЦИИ ДЛЯ ВЕЩЕСТВЕННОСТИ — НИЧТО (правило пользователя:
-                // «для вложенности и вещественности передача — ничто, её нужно опускать»).
-                // Тот же объект в новой строке: доля не меняется. Прежде множитель считался
-                // по отношению масс и здесь — и объект, переведённый «Изменить»-ом на штучный
-                // учёт (масса опустела), обнулял массы всего состава ниже.
-                if (!PassThroughOperations.Contains(origin.Number) && sources.Count == 1)
-                {
-                    // Доля = величина нашего объекта ÷ величина источника В МЕРЕ ИСТОЧНИКА (см.
-                    // ShareInSource; решение пользователя, 17.09.2026). Прежде — только по массам,
-                    // и половина штучной кучи без массы теряла массы всех веществ. Разборка (5) —
-                    // по массам, как прежде: деталь не доля сборки по количеству.
-                    if (origin.Number == 5)
-                    {
-                        var whole = ReadMass(conn, sources[0]);
-                        next = k is not double kv
-                            ? null
-                            : whole > 1e-9 ? kv * mass / whole : null;   // массы у сборки нет – доля неизвестна
-                    }
-                    else
-                    {
-                        next = k is double kv && ShareInSource(conn, id, sources[0], origin.Number is 3 or 4) is double share
-                            ? kv * share
-                            : null;
-                    }
-                }
-
-                // НЕСКОЛЬКО ИСТОЧНИКОВ — МАССА УЗЛА ДЕЛИТСЯ МЕЖДУ НИМИ ПРОПОРЦИОНАЛЬНО (решение
-                // пользователя, 17.09.2026, тест 65). Вес источника — его масса, у штучного —
-                // количество × коэффициент «К→М». Коэффициента нет хотя бы у одного — доли не
-                // определяются («?»). Прежде каждому источнику доставалась его собственная масса
-                // целиком, а штучный без массы давал ноль. Узел без массы делить нечем — как прежде.
+                // МАССА ИСТОЧНИКА ПЛАВКИ БЕЗ МАССЫ (штуки, объём …) – собственная величина × коэффициент в массу: её получает
+                // лист-вещество (NaN – коэффициента нет; массу такого источника по решению пользователя должна спрашивать
+                // сама операция).
                 var childMass = new double?[sources.Count];
-                if (!PassThroughOperations.Contains(origin.Number) && sources.Count > 1 && Math.Abs(mass) > 1e-9)
+                if (sources.Count > 1 && kinds.All(x => x == LinkKind.Melt))
                 {
-                    var weights = new double?[sources.Count];
                     for (var i = 0; i < sources.Count; i++)
                     {
-                        if (ReadMaterialObject(conn, sources[i]) is not { } src)
+                        if (ReadMaterialObject(conn, sources[i]) is not { } src || Math.Abs(src.Mass) > 1e-9)
                         {
                             continue;
                         }
 
-                        weights[i] = Math.Abs(src.Mass) > 1e-9
-                            ? Math.Abs(src.Mass)
-                            : src.Qty == 0
-                                ? 0d
-                                : ToMassAt(src.ObjRef, created) is double toMass ? Math.Abs(src.Qty) * toMass : null;
-                        if (Math.Abs(src.Mass) <= 1e-9)
-                        {
-                            childMass[i] = weights[i] ?? double.NaN;   // NaN — доля не определена
-                        }
+                        var (ownMeasure, ownValue) = src.Qty != 0
+                            ? (Measures.Qty, (double)src.Qty)
+                            : ReadConservedAmount(conn, sources[i]);
+                        childMass[i] = ownMeasure is null
+                            ? 0d
+                            : SourceMassAt(src.ObjRef, ownMeasure, objRef, values, created) is double toMass ? Math.Abs(ownValue) * toMass : double.NaN;
                     }
-
-                    var total = weights.All(w => w is not null) ? weights.Sum(w => w!.Value) : (double?)null;
-                    next = k is double kn && total is double t && t > 1e-9 ? kn * mass / t : null;
                 }
 
                 var children = new List<MaterialNode>();
                 for (var i = 0; i < sources.Count; i++)
                 {
+                    var next = k is double kv && links.Links[i].Weight is double w ? kv * w : (double?)null;
                     var child = Descend(sources[i], next, depthLeft - 1, childMass[i]);
                     if (child is not null)
                     {
@@ -1111,7 +850,7 @@ public sealed partial class AccessReferenceRepository
                 }
 
                 return new MaterialNode(id, name, composite, complex, planned, own, qty,
-                        created, origin.Number, origin.Creation, subject, children, obligation);
+                        created, origin.Number, origin.Creation, subject, children, obligation, values);
             }
             finally
             {
@@ -1132,228 +871,30 @@ public sealed partial class AccessReferenceRepository
         // округлялся вовсе, а запись при «Разложить» округляла каждое вещество отдельно —
         // и части переставали сходиться с целым: 0,16665 + 0,16665 давало в базе 0,3334
         // при исходных 0,3333.
+        // КОЛИЧЕСТВО В ДОЛЕ (12.10.2026): у всех вхождений листа доля известна – сумма долей; целой не вышла – ближайшее
+        // целое, и количества ненадёжны.
+        foreach (var (leafRef, total) in scaledQty)
+        {
+            if (unscaledQty.Contains(leafRef) || !leaves.TryGetValue(leafRef, out var leaf))
+            {
+                continue;
+            }
+
+            var rounded = Math.Round(total);
+            if (Math.Abs(total - rounded) > 1e-6)
+            {
+                quantityKnown = false;
+            }
+
+            leaves[leafRef] = leaf with { Quantity = (int)rounded };
+        }
+
         var parts = leaves.Values
             .Select(p => p.Mass is double m ? p with { Mass = RoundMass(m) } : p)
             .OrderBy(p => p.Name)
             .ToList();
 
         return new MaterialComposition(root, parts, quantityKnown, complete);
-    }
-
-    /// <summary>
-    /// ПОСТАВЩИКИ ОБЪЕКТА (решение пользователя, 10.09.2026): от кого объект получен.
-    ///
-    /// Обход тот же, что у вещественного состава, — вниз по предкам, — но ищет он не вещества,
-    /// а СМЕНУ ХОЗЯИНА. Поставщик записывается в двух случаях:
-    ///   • объект образован ОТ ОБЯЗАТЕЛЬСТВА (актуализация обещанного): поставщик — контрагент
-    ///     обязательства;
-    ///   • объект получен от ДРУГОГО СУБЪЕКТА (передача, обмен, одалживание, купля): поставщик —
-    ///     тот субъект.
-    /// Найдя поставщика, ветвь обрывается: дальше начинается ЕГО история, а нас спрашивали, от
-    /// кого вещь пришла к нам.
-    ///
-    /// КОЛИЧЕСТВО И МАССА ПОСТАВЛЕННОГО умножаются на долю по пути (решение пользователя,
-    /// 17.09.2026): источник один — доля объекта в нём по мере источника (весовой — по массе,
-    /// штучный — по количеству); несколько — доля не меняется. Количество бывает дробным. На
-    /// разборке и разложении количество объявляется ненадёжным, доля там — по массам.
-    /// Своего производства объект (никогда ни от кого не приходил) даёт пустой ответ.
-    /// </summary>
-    public ObjectSuppliers GetObjectSuppliers(int objectId)
-    {
-        const int MaxDepth = 40;
-
-        var quantityKnown = true;
-        var found = new List<SupplierRow>();
-
-        // Служебное поле «Отправители» приходной фазы (см. DealParty): в нём и записано, от кого
-        // вещь пришла. Спрашиваем один раз на весь обход.
-        var senderFieldId = GetDealPartyFieldIds().Senders;
-
-        using var conn = OpenConnection();
-        var path = new HashSet<int>();
-
-        void Remember(string name, double? qty, double? mass, bool byObligation)
-        {
-            var who = (name ?? string.Empty).Trim();
-            if (who.Length == 0)
-            {
-                return;
-            }
-
-            // Один поставщик — одна строка: встретился дважды (двумя ветвями), числа
-            // складываются. Неизвестная масса делает неизвестной и сумму.
-            var at = found.FindIndex(s => string.Equals(s.Name, who, StringComparison.CurrentCulture)
-                                          && s.ByObligation == byObligation);
-            if (at >= 0)
-            {
-                var had = found[at];
-                found[at] = had with
-                {
-                    // Одно неизвестное слагаемое делает неизвестной и сумму — и у количества тоже.
-                    Quantity = had.Quantity is double hq && qty is double nq ? hq + nq : null,
-                    Mass = had.Mass is double a && mass is double b ? a + b : null
-                };
-                return;
-            }
-
-            found.Add(new SupplierRow(who, qty, mass, byObligation));
-        }
-
-        void Descend(int id, double? k, int depthLeft)
-        {
-            if (depthLeft <= 0 || !path.Add(id))
-            {
-                return;
-            }
-
-            try
-            {
-                var info = ReadMaterialObject(conn, id);
-                if (info is null)
-                {
-                    return;
-                }
-
-                var (_, _, _, _, _, qty, mass, _, subjId, obligation) = info.Value;
-
-                // Нулевая собственная масса даёт НОЛЬ независимо от множителя (то же правило,
-                // что в вещественности).
-                var own = Math.Abs(mass) < 1e-9
-                    ? 0d
-                    : k is double kk ? kk * mass : (double?)null;
-
-                // Количество — в той же доле, что и масса, и может выйти дробным (решение
-                // пользователя, 17.09.2026): от 4 поставленных штук в половине кучи — 2.
-                var ownQty = k is double kq ? kq * qty : (double?)null;   // доля неизвестна — и количество тоже
-
-                // (а) САМ ОБЪЕКТ — ОБЯЗАТЕЛЬСТВО: поставщик его контрагент, дальше идти незачем.
-                //
-                // ТОЛЬКО ПОЛОЖИТЕЛЬНОЕ: обещано ПОЛУЧИТЬ — вещь придёт от контрагента, он и
-                // поставщик. У отрицательного (обещано отдать) контрагент, наоборот, получатель,
-                // и поставщика у такого объекта нет вовсе.
-                if (obligation)
-                {
-                    if (ReadSignedValue(conn, id) > 0m
-                        && ReadCounterpartyId(conn, id) is int promised && promised > 0)
-                    {
-                        Remember(ReadCatalogName(conn, "Справочник субъектов", promised), ownQty, own, true);
-                    }
-
-                    return;
-                }
-
-                var origin = FindPhaseOperation(conn, id, expense: false);
-                if (origin.OperationId == 0 || SeveringOperations.Contains(origin.Number))
-                {
-                    return;
-                }
-
-                // (б) ОТПРАВИТЕЛЬ ЗАПИСАН В САМОЙ ПРИХОДНОЙ ФАЗЕ (см. DealParty): служебное поле
-                // «Отправители» хранит ключ субъекта, от которого вещь пришла. Это главный
-                // источник ответа: у сделки с ЧУЖИМ контрагентом его объекта в нашей базе нет
-                // вовсе (переписка идёт документами), и по предкам поставщика не найти —
-                // прежде такой объект оставался без поставщика.
-                if (senderFieldId > 0
-                    && ReadPhaseValue(conn, ReadIncomePhase(conn, id), senderFieldId) is { } senderKey
-                    && int.TryParse(senderKey.Trim(), out var senderId) && senderId > 0)
-                {
-                    Remember(ReadCatalogName(conn, "Справочник субъектов", senderId), ownQty, own, false);
-                    return;
-                }
-
-                // (а) ОБЪЕКТ ОБРАЗОВАН АКТУАЛИЗАЦИЕЙ ОБЕЩАННОГО. Связь «план → факт» обычный
-                // разбор не даёт (см. RelatedByOperation, ветка 10: она оставляет объект того же
-                // разряда), поэтому обязательство ищется прямо в расходе операции.
-                if (origin.Number == 10)
-                {
-                    var fromObligation = false;
-                    foreach (var src in PhaseObjects(conn, origin.OperationId, expense: true))
-                    {
-                        if (ReadMaterialObject(conn, src) is { } si && si.Obligation
-                            && ReadSignedValue(conn, src) > 0m
-                            && ReadCounterpartyId(conn, src) is int contra && contra > 0)
-                        {
-                            Remember(ReadCatalogName(conn, "Справочник субъектов", contra), ownQty, own, true);
-                            fromObligation = true;
-                        }
-                    }
-
-                    if (fromObligation)
-                    {
-                        return;
-                    }
-                }
-
-                // Разборка и разложение теряют количество: деталь или вещество — не доля целого,
-                // и сколько поставленных штук в них ушло, не проследить. Разрезание и разделение
-                // — доля того же объекта, количество идёт в долю (решение пользователя, 17.09.2026).
-                var severing = origin.Number is 5 or 8;
-                if (severing)
-                {
-                    quantityKnown = false;
-                }
-
-                var lotOrigins = LotOriginsOf(conn, id);
-                var inherited = ReadInherits(conn, id);
-                var sources = lotOrigins.Count > 0
-                    ? lotOrigins.Select(o => o.Origin).ToList()
-                    : inherited is int previousSelf
-                        ? new List<int> { previousSelf }
-                        : RelatedByOperation(conn, id, info.Value.ObjRef, origin.OperationId,
-                            origin.Number, forward: false);
-
-                // Множитель для потомков. Источник один — доля объекта в источнике ПО МЕРЕ
-                // ИСТОЧНИКА (решение пользователя, 17.09.2026): весовой делится по массе, штучный
-                // — по количеству, денежный — по номиналу. Прежде доля считалась только по массе,
-                // и часть штучной кучи без массы давала поставщику нулевую массу. Меры источника у
-                // объекта нет (весь источник сменил формат) — объект и есть весь источник.
-                // Разборка и разложение — прежним расчётом по массам, как в вещественности.
-                var next = k;
-                if (!PassThroughOperations.Contains(origin.Number) && sources.Count == 1)
-                {
-                    if (severing)
-                    {
-                        // Массы у источника нет — доля НЕИЗВЕСТНА, а не равна нулю (решение
-                        // пользователя, 17.09.2026): ноль читался бы как «от поставщика ничего».
-                        var whole = ReadMass(conn, sources[0]);
-                        next = k is double kv && whole > 1e-9 ? kv * mass / whole : null;
-                    }
-                    else
-                    {
-                        next = k is double kv && ShareInSource(conn, id, sources[0], origin.Number is 3 or 4) is double share
-                            ? kv * share
-                            : null;
-                    }
-                }
-
-                foreach (var source in sources)
-                {
-                    // (б) ИСТОЧНИК ПРИНАДЛЕЖИТ ДРУГОМУ СУБЪЕКТУ — он и поставщик: объект пришёл
-                    // от него передачей, обменом, одалживанием либо куплей.
-                    if (ReadMaterialObject(conn, source) is { } src && src.SubjectId != 0
-                        && subjId != 0 && src.SubjectId != subjId)
-                    {
-                        Remember(ReadCatalogName(conn, "Справочник субъектов", src.SubjectId), ownQty, own, false);
-                        continue;
-                    }
-
-                    Descend(source, next, depthLeft - 1);
-                }
-            }
-            finally
-            {
-                path.Remove(id);
-            }
-        }
-
-        Descend(objectId, 1.0, MaxDepth);
-
-        var rows = found
-            .Select(s => s.Mass is double m ? s with { Mass = RoundMass(m) } : s)
-            .OrderBy(s => s.Name, StringComparer.CurrentCulture)
-            .ToList();
-
-        return new ObjectSuppliers(rows, quantityKnown);
     }
 
     /// <summary>
@@ -1369,19 +910,15 @@ public sealed partial class AccessReferenceRepository
     private static double? ShareInSource(OleDbConnection conn, int objectId, int sourceId, bool division)
     {
         var src = ReadAmounts(conn, sourceId);
-        var format = ReadTraits(conn, null, ReadMaterialObject(conn, sourceId)?.ObjRef ?? 0).Format;
-        if (format is < 1 or > 3)
-        {
-            format = src.Mass > 1e-9 ? 2 : src.Sum > 0m ? 3 : 1;
-        }
+        // Мера источника — по эталону; формат не известен — первый ненулевой из нештучных (в хранимых
+        // долях), иначе количество.
+        var measure = Measures.ByFormat(ReadTraits(conn, null, ReadMaterialObject(conn, sourceId)?.ObjRef ?? 0).Format)
+                      ?? Measures.All.FirstOrDefault(m => !m.IsPiece && m.Units(src[m]) > 0)
+                      ?? Measures.Qty;
 
         var self = ReadAmounts(conn, objectId);
-        var (whole, part) = format switch
-        {
-            2 => ((decimal)src.Mass, (decimal)self.Mass),
-            3 => (src.Sum, self.Sum),
-            _ => (src.Qty, self.Qty)
-        };
+        var whole = src.Value(measure);
+        var part = self.Value(measure);
 
         // ДОЛЯ НЕИЗВЕСТНА, А НЕ РАВНА НУЛЮ (решение пользователя, 17.09.2026): у источника нет
         // меры (делить не от чего) либо у части нет меры источника (от весового отрезали штучную
@@ -1392,42 +929,20 @@ public sealed partial class AccessReferenceRepository
     }
 
     /// <summary>Числа объекта по модулю (пусто — ноль): доля по мере формата.</summary>
-    private static (decimal Qty, double Mass, decimal Sum) ReadAmounts(OleDbConnection conn, int objectId)
+    private static Amounts ReadAmounts(OleDbConnection conn, int objectId)
+        => ReadObjectAmounts(conn, null, objectId).Abs().NullsToZero();
+
+    /// <summary>Величины объекта из «Объектов» (нет объекта — пусто).</summary>
+    private static Amounts ReadObjectAmounts(OleDbConnection conn, OleDbTransaction? tx, int objectId)
+        => ScopeRead("amounts", objectId.ToString(), tx, () => ReadObjectAmountsCore(conn, tx, objectId));
+
+    private static Amounts ReadObjectAmountsCore(OleDbConnection conn, OleDbTransaction? tx, int objectId)
     {
         using var cmd = new OleDbCommand(
-            "SELECT [Количество], [Масса], [Сумма] FROM [Объекты] WHERE [ID] = ?", conn);
+            $"SELECT {Measures.ColumnsSql()} FROM [Объекты] WHERE [ID] = ?", conn, tx);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
         using var r = cmd.ExecuteReader();
-        if (!r.Read())
-        {
-            return (0m, 0d, 0m);
-        }
-
-        return (
-            r["Количество"] is null or DBNull ? 0m : Math.Abs(Convert.ToDecimal(r["Количество"])),
-            r["Масса"] is null or DBNull ? 0d : Math.Abs(Convert.ToDouble(r["Масса"])),
-            r["Сумма"] is null or DBNull ? 0m : Math.Abs(Convert.ToDecimal(r["Сумма"])));
-    }
-
-    /// <summary>
-    /// Величина объекта СО ЗНАКОМ — своим измерителем: количество, иначе масса, иначе номинал.
-    /// По знаку различаются обещание получить и обещание отдать.
-    /// </summary>
-    private static decimal ReadSignedValue(OleDbConnection conn, int objectId)
-    {
-        using var cmd = new OleDbCommand(
-            "SELECT [Количество], [Масса], [Сумма] FROM [Объекты] WHERE [ID] = ?", conn);
-        cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
-        using var r = cmd.ExecuteReader();
-        if (!r.Read())
-        {
-            return 0m;
-        }
-
-        var qty = r["Количество"] is null or DBNull ? 0m : Convert.ToDecimal(r["Количество"]);
-        var mass = r["Масса"] is null or DBNull ? 0m : Convert.ToDecimal(r["Масса"]);
-        var sum = r["Сумма"] is null or DBNull ? 0m : Convert.ToDecimal(r["Сумма"]);
-        return qty != 0m ? qty : mass != 0m ? mass : sum;
+        return r.Read() ? Amounts.Read(r) : Amounts.Empty;
     }
 
     /// <summary>Приходная фаза объекта (0 — её нет): по ней читаются стороны сделки.</summary>
@@ -1457,24 +972,20 @@ public sealed partial class AccessReferenceRepository
         return v is null or DBNull ? null : v.ToString();
     }
 
-    /// <summary>Контрагент объекта (0 — не задан).</summary>
-    private static int ReadCounterpartyId(OleDbConnection conn, int objectId)
-    {
-        using var cmd = new OleDbCommand("SELECT [Контрагент] FROM [Объекты] WHERE [ID] = ?", conn);
-        cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
-        var v = cmd.ExecuteScalar();
-        return v is null or DBNull ? 0 : Convert.ToInt32(v);
-    }
-
     /// <summary>Свойства объекта, нужные обходу вещественного состава.</summary>
     private static (int ObjRef, string Name, bool Composite, bool Complex, bool Planned,
-        int Qty, double Mass, DateTime Created, int SubjectId, bool Obligation)?
+        int Qty, double Mass, DateTime Created, int SubjectId, bool Obligation, Amounts Values)?
         ReadMaterialObject(OleDbConnection conn, int objectId)
+        => ScopeRow("material", objectId, () => ReadMaterialObjectCore(conn, objectId));
+
+    private static (int ObjRef, string Name, bool Composite, bool Complex, bool Planned,
+        int Qty, double Mass, DateTime Created, int SubjectId, bool Obligation, Amounts Values)?
+        ReadMaterialObjectCore(OleDbConnection conn, int objectId)
     {
         using var cmd = new OleDbCommand(
             // Составность и вещественность — по эталону названия (снятие чтений из «Объектов»).
             $"SELECT o.[Объект], so.[{ObjectTraits.Structure}] AS TrS, so.[{ObjectTraits.Matter}] AS TrM, " +
-            "o.[Плановый], o.[Количество], o.[Масса], " +
+            "o.[Плановый], " + Measures.ColumnsSql("o") + ", " +
             "o.[Дата создания], o.[Субъект], o.[Контрагент], so.[Название] " +
             // ЛЕВОЕ соединение: осиротевшая ссылка справочника прежде уносила весь узел, а
             // с ним и всё его поддерево веществ — молча, без единого признака.
@@ -1504,7 +1015,37 @@ public sealed partial class AccessReferenceRepository
             r["Субъект"] is null or DBNull ? 0 : Convert.ToInt32(r["Субъект"]),
             // ОБЯЗАТЕЛЬСТВО — плановый объект С КОНТРАГЕНТОМ: у него свой значок.
             r["Плановый"] is not (null or DBNull) && Convert.ToBoolean(r["Плановый"])
-                && r["Контрагент"] is not (null or DBNull) && Convert.ToInt32(r["Контрагент"]) != 0);
+                && r["Контрагент"] is not (null or DBNull) && Convert.ToInt32(r["Контрагент"]) != 0,
+            // Все измерители (этап 6 «новых измерителей», 02.10.2026): объём, длина, площадь.
+            Amounts.Read(r));
+    }
+
+    /// <summary>
+    /// Величина объекта в объёме, длине либо площади (первый ненулевой показатель; нет – null):
+    /// собственный измеритель источника сплава, у которого нет ни массы, ни количества.
+    /// </summary>
+    private static (Measure? Measure, double Value) ReadConservedAmount(OleDbConnection conn, int objectId)
+    {
+        try
+        {
+            using var cmd = new OleDbCommand($"SELECT {Measures.ColumnsSql()} FROM [Объекты] WHERE [ID] = ?", conn);
+            cmd.Parameters.Add("?", OleDbType.Integer).Value = objectId;
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                var amounts = Amounts.Read(r);
+                if (amounts.FirstNonZero(Measures.Volume, Measures.Length, Measures.Area) is { } own)
+                {
+                    return (own, (double)amounts.Value(own));
+                }
+            }
+        }
+        catch
+        {
+            // столбцов новых измерителей у базы ещё нет – величины нет
+        }
+
+        return (null, 0d);
     }
 
     /// <summary>Масса объекта или null, если не заполнена. Нужна для долей при спуске.</summary>
@@ -1520,12 +1061,19 @@ public sealed partial class AccessReferenceRepository
 
     /// <summary>Объекты фазы операции (в порядке записи, без дублей).</summary>
     private static List<int> PhaseObjects(OleDbConnection conn, int operationId, bool expense)
+        => PhaseObjectsTx(conn, null, operationId, expense);
+
+    /// <summary>То же внутри транзакции (поиск сборки при «Разобрать» – тем же порядком строк, что дерево).</summary>
+    private static List<int> PhaseObjectsTx(OleDbConnection conn, OleDbTransaction? tx, int operationId, bool expense)
+        => new(ScopeRead("phase", $"{operationId}:{expense}", tx, () => PhaseObjectsCore(conn, tx, operationId, expense)));   // копия: список правят
+
+    private static List<int> PhaseObjectsCore(OleDbConnection conn, OleDbTransaction? tx, int operationId, bool expense)
     {
         var list = new List<int>();
         using var cmd = new OleDbCommand(
             "SELECT gr.[Объект] AS Obj FROM [Фаза] AS ph " +
             "INNER JOIN [Группы] AS gr ON gr.[Фаза] = ph.[ID] " +
-            "WHERE ph.[Операция] = ? AND ph.[Расход] = ? ORDER BY gr.[ID]", conn);
+            "WHERE ph.[Операция] = ? AND ph.[Расход] = ? ORDER BY gr.[ID]", conn, tx);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = operationId;
         cmd.Parameters.Add("?", OleDbType.Boolean).Value = expense;
 
@@ -1595,9 +1143,9 @@ public sealed partial class AccessReferenceRepository
                 .ToList();
         }
 
-        // Сделки (передача, обмен, купля, продажа, долг в обе стороны), возврат и
+        // Сделки (все – операция 11: передача, обмен, долг в обе стороны) и
         // резервирование: все они пишут расход и приход одним циклом по одному набору.
-        if (AL.Services.OperationVerbs.IsDeal(operationNumber) || operationNumber is 21 or 23 or 24)
+        if (AL.Services.OperationVerbs.IsTransfer(operationNumber))
         {
             // ПОСТРОЧНО, КОГДА СПИСКИ СХОДЯТСЯ. Передача пишет расход и приход одним циклом по
             // одному набору, поэтому i-му отданному отвечает i-й полученный — это самое точное
@@ -1622,7 +1170,7 @@ public sealed partial class AccessReferenceRepository
         // «Изменить» (9) и «Рабочее время» (15) — ПОСТРОЧНО. Обе пишут ОДНУ расходную и ОДНУ
         // приходную фазу на весь список объектов, и без этой ветки каждый источник связался бы
         // с КАЖДЫМ результатом: в состав одного изделия попали бы вещества другого.
-        if (operationNumber is 9 or 15)
+        if (OperationLabor.IsRowWise(operationNumber))
         {
             var own = PhaseObjects(conn, operationId, expense: forward);
             var position = own.IndexOf(objectId);

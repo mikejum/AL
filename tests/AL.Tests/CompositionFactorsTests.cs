@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -12,8 +9,9 @@ namespace AL.Tests;
 /// ТЕСТ ПОЛЬЗОВАТЕЛЯ № 65 (17.09.2026). Вещественный состав.
 /// А (1 шт.) и Б (2 шт.) сплавлены в В (100 кг), от В отрезан Г (20 кг). Состав Г:
 /// а) вещества – А и Б;
-/// б) коэффициентов К→М нет – доли не определяются;
+/// б) коэффициентов К↔М нет – доли не определяются;
 /// в) коэффициенты есть (А – 70, Б – 15) – в Г содержится 14 А и 6 Б;
+///    13.10.2026: коэффициенты с количеством – у пар «исходный → итоговый» (А → В, Б → В), а не у названий;
 /// г) коэффициенты – современные или исторические, по отметке «Считать коэффициенты перевода»
 ///    в «Остатках и оборотах».
 /// </summary>
@@ -80,6 +78,28 @@ public sealed class CompositionFactorsTests : IDisposable
             moment, moment, null, NoValues, NoValues, NoValues);
     }
 
+    /// <summary>
+    /// Пара «исходный → В» вида «К↔М» (13.10.2026: коэффициенты с количеством – у пар) моментом <paramref name="moment"/>:
+    /// журнал пары помечается часами Системы, поэтому на время записи они переводятся.
+    /// </summary>
+    private void Pair(string source, double value, DateTime moment)
+    {
+        var (system, custom) = (AppClock.UseSystemTime, AppClock.Custom);
+        AppClock.UseSystemTime = false;
+        AppClock.Custom = moment;
+        try
+        {
+            var existing = _db.Repo.GetPairFactors(Factors.QtyMass).Rows.Cast<System.Data.DataRow>()
+                .FirstOrDefault(r => Equals(r[PairFactors.Source], source));
+            Assert.Null(_db.Repo.SavePairFactor(existing is null ? null : (int)existing[PairFactors.Id],
+                Factors.QtyMass, source, "В", value));
+        }
+        finally
+        {
+            (AppClock.UseSystemTime, AppClock.Custom) = (system, custom);
+        }
+    }
+
     private IReadOnlyList<MaterialPart> Composition(string what)
     {
         var result = _db.Repo.GetMaterialComposition(Obj("Г"));
@@ -109,8 +129,8 @@ public sealed class CompositionFactorsTests : IDisposable
     public void Тест65_с_коэффициентами_доли_определяются()
     {
         Scenario();
-        _db.Repo.ArchivePrice("А", null, 70d, null, _t0);
-        _db.Repo.ArchivePrice("Б", null, 15d, null, _t0);
+        Pair("А", 70d, _t0);
+        Pair("Б", 15d, _t0);
 
         var parts = Composition("с коэффициентами");
 
@@ -124,10 +144,10 @@ public sealed class CompositionFactorsTests : IDisposable
     {
         Scenario();
 
-        // До сплавления у А коэффициент 70, после – 35; у Б всё время 15.
-        _db.Repo.ArchivePrice("А", null, 70d, null, _t0);
-        _db.Repo.ArchivePrice("А", null, 35d, null, _t0.AddDays(1));
-        _db.Repo.ArchivePrice("Б", null, 15d, null, _t0);
+        // До сплавления у пары А → В коэффициент 70, после – 35; у Б → В всё время 15.
+        Pair("А", 70d, _t0);
+        Pair("А", 35d, _t0.AddDays(1));
+        Pair("Б", 15d, _t0);
 
         // Момент коэффициентов – параметр системы (перенесён из настройки отчёта, 19.09.2026).
         var saved = UserSettings.Current.FactorAtPeriodEnd;
@@ -139,11 +159,12 @@ public sealed class CompositionFactorsTests : IDisposable
             Assert.Equal(14d, history.Single(p => p.Name == "А").Mass!.Value, 4);
             Assert.Equal(6d, history.Single(p => p.Name == "Б").Mass!.Value, 4);
 
-            // г) современные – на текущий момент: 35 и 15 → 20 × 35/65 и 20 × 30/65.
+            // Единственный сплав содержит источники целиком (22.11.2026), кусок – их пятую часть.
+            // Современный коэффициент меняет перевод этой доли в массу, без нормирования к прежним 20 кг.
             UserSettings.Current.FactorAtPeriodEnd = false;
             var modern = Composition("современные");
-            Assert.Equal(20d * 35d / 65d, modern.Single(p => p.Name == "А").Mass!.Value, 3);
-            Assert.Equal(20d * 30d / 65d, modern.Single(p => p.Name == "Б").Mass!.Value, 3);
+            Assert.Equal(0.2d * 35d, modern.Single(p => p.Name == "А").Mass!.Value, 3);
+            Assert.Equal(0.2d * 2d * 15d, modern.Single(p => p.Name == "Б").Mass!.Value, 3);
         }
         finally
         {

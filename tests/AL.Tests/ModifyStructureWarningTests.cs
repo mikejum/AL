@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using AL.Data;
 using AL.Services;
 using AL.ViewModels;
@@ -18,6 +15,7 @@ namespace AL.Tests;
 ///   особой необходимости не рекомендуется. Продолжить?»; «Да» — операция выполняется, «Нет» —
 ///   возврат в окно. Понижение «Изменить» по-прежнему запрещено (решение от 11.09.2026).
 /// </summary>
+[Collection("Настройки программы")]
 public sealed class ModifyStructureWarningTests : IDisposable
 {
     private readonly TestBase _db;
@@ -25,13 +23,25 @@ public sealed class ModifyStructureWarningTests : IDisposable
     private readonly DateTime _t0 = new(2026, 1, 1, 10, 0, 0);
     private int _step;
 
+    /// <summary>
+    /// «ПРИНУДИТЕЛЬНЫЙ РАСЧЁТ ТРУДОВОЙ СТОИМОСТИ» – СНЯТ на время теста, прежнее значение возвращается: тесты берут копию
+    /// настоящего settings.json, и при включённой галочке (умолчание с 01.10.2026) запись требовала «Работа выполнена»
+    /// (07.10.2026). Тест, на итог которого влияет параметр, задаёт его сам.
+    /// </summary>
+    private readonly bool _wasForceCost = UserSettings.Current.ForceCostCalculation;
+
     public ModifyStructureWarningTests(ITestOutputHelper output)
     {
         _db = new TestBase();
         _out = output;
+        UserSettings.Current.ForceCostCalculation = false;
     }
 
-    public void Dispose() => _db.Dispose();
+    public void Dispose()
+    {
+        UserSettings.Current.ForceCostCalculation = _wasForceCost;
+        _db.Dispose();
+    }
 
     private DateTime Moment() => _t0.AddMinutes(++_step);
 
@@ -84,10 +94,6 @@ public sealed class ModifyStructureWarningTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }

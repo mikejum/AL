@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
-using System.Linq;
-using System.Text;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -17,6 +13,12 @@ namespace AL.ViewModels;
 /// </summary>
 public partial class CurrentOperationsViewModel : ReportViewModelBase
 {
+    public const string UndoStatusColumn = "Отмена";
+
+    public bool SelectedOperationHasUndoMark => SelectedRow is { } row && HasUndoMark(row);
+
+    internal static bool HasUndoMark(DataRowView row)
+        => row.Row.Table.Columns.Contains(UndoStatusColumn) && row[UndoStatusColumn] is true;
     private const string TblOperations = "Операции";
     private const string TblBlocks = "Операционные блоки";
     private const string TblPhase = "Фаза";
@@ -68,6 +70,17 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
 
     /// <summary>Подпись кнопки действия.</summary>
     public virtual string ActionText => string.Empty;
+
+    /// <summary>Окно живёт в «3. Выбрать операцию» (07.10.2026): вместо своей кнопки – кнопка со списком действий.</summary>
+    public bool IsHosted => Host is not null;
+
+    public bool ShowOwnActionButton => ShowActionButton && !IsHosted;
+
+    /// <summary>
+    /// Своя кнопка «Детализация»: в окне выбора у списка без действия («3. Выбрать операцию → Детализация», 09.10.2026) её делает
+    /// кнопка со списком – своя не нужна.
+    /// </summary>
+    public bool ShowOwnBreakdownButton => ShowBreakdownButton && !(IsHosted && !ShowActionButton);
 
     /// <summary>Действие над выбранной операцией. true — экран нужно перечитать.</summary>
     public virtual bool RunAction() => false;
@@ -166,9 +179,8 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// Операция-создатель в БАЗЕ есть (её номер уже получен), а в списке её не видно —
     /// значит, дело в отборе самого списка. Прежде здесь просто сообщалось «не в текущем
     /// отборе» и пользователю предлагалось всё сбросить руками; теперь спрашиваем и делаем
-    /// это сами. Снимаем ровно то, что может прятать операцию: отборы списка и, если он
-    /// выключен, показ служебных (авто-) операций — объект вполне мог быть создан именно
-    /// авто-операцией. true — отбор снят, список перечитан, можно искать заново.
+    /// это сами. Снимаем отборы списка.
+    /// true — отбор снят, список перечитан, можно искать заново.
     /// </summary>
     public bool AskClearFiltersToShow()
     {
@@ -176,15 +188,6 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
                 "Для того, чтобы показать операцию, нужно очистить фильтры. Выполнить?"))
         {
             return false;
-        }
-
-        // Через AppState, а не прямо в настройки: на нём держатся и чекбокс «Параметров
-        // системы», и Ctrl+Shift+S. Записав настройку в обход, мы получили бы служебные
-        // операции на экране при снятом чекбоксе, а первое же Ctrl+Shift+S ничего бы не
-        // изменило. Сохранение настройки AppState делает сам.
-        if (!AppState.ShowServiceRecords)
-        {
-            AppState.ShowServiceRecords = true;
         }
 
         // Строку поиска — тоже: она такой же отбор, просто по тексту, и точно так же может
@@ -198,75 +201,27 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// <summary>Передать экрану операцию, перетащенную на пункт меню.</summary>
     public void RequestOperation(int operationId)
     {
+        DemandLoad();   // переход с целью – список нужен и при выборке по запросу
         PendingOperation = operationId;
         OperationRequested?.Invoke(operationId);
     }
 
-    /// <summary>
-    /// Принимать перетаскивание ОБЪЕКТОВ (из любых окон объектов): курсор встаёт на
-    /// операцию, которой объект создан.
-    ///
-    /// ВЫКЛЮЧЕНО (решение пользователя, 22.09.2026): к операции объекта теперь ведёт кнопка
-    /// «Посмотреть операцию» в окнах объектов (тот же LocateByObject). Признак оставлен
-    /// выключателем – приём объекта в MainWindow по нему и решается.
-    /// </summary>
-    public virtual bool LocatesDroppedObject => false;
-
-    /// <summary>
-    /// Принимать перетаскивание ОБЪЕКТОВ и сразу предлагать к действию ту операцию, которой
-    /// объект создан. Отличие от <see cref="LocatesDroppedObject"/> — там курсор просто
-    /// встаёт на операцию, здесь операция идёт в действие экрана. Только «Отменить»: отменяют
-    /// именно ту операцию, что объект породила, и искать её в списке руками незачем.
-    /// </summary>
-    public virtual bool UndoesDroppedObject => false;
-
-    /// <summary>
-    /// Найти операцию, которой создан объект, и передать её экрану КАК ДЕЙСТВИЕ (открыть
-    /// окно отмены). Не нашли — говорим и возвращаем пользователя туда, откуда он тащил.
-    /// </summary>
-    public void RequestActionByObject(int objectId)
+    /// <summary>Встать на операцию по ключу (окно «Шаблоны» → «Детализация», 23.10.2026).</summary>
+    public void LocateOperation(int operationId)
     {
-        var opId = FindCreatingOperation(objectId);
-        if (opId is null)
-        {
-            Dialog.ShowMessage("Не удалось определить операцию, которой создан объект.");
-            ReturnAfterFailedDrop();
-            return;
-        }
-
-        // Отменять операцию отмены или исправления нельзя — тот же отбор, что при
-        // перетаскивании самой операции (Accepts). Сообщаем сразу, а не после открытия окна.
-        var number = OperationNumberOf(opId.Value);
-        if (number is int n && !Accepts(n))
-        {
-            Dialog.ShowMessage(
-                "Объект создан операцией, которую отменять нельзя. "
-                + "Отмене подлежат операции, создающие объекты.");
-            ReturnAfterFailedDrop();
-            return;
-        }
-
-        RequestOperation(opId.Value);
+        PendingLocate = operationId;
+        DemandLoad();
+        Activate();
+        OperationLocateRequested?.Invoke(operationId);
     }
 
-    /// <summary>Номер операции (не ID) — для проверки, годится ли она экрану. null — не прочли.</summary>
-    private int? OperationNumberOf(int operationId)
+    protected override void AfterLoad()
     {
-        try
+        base.AfterLoad();
+        if (PendingLocate is int id && View is not null)
         {
-            var t = Repo.Query("SELECT [Номер операции] AS N FROM [Операции] WHERE [ID] = ?",
-                new object?[] { operationId });
-            if (t is not null && t.Rows.Count > 0 && t.Rows[0]["N"] is not (null or System.DBNull))
-            {
-                return System.Convert.ToInt32(t.Rows[0]["N"]);
-            }
+            SelectedRow = View.Cast<DataRowView>().FirstOrDefault(r => Convert.ToInt32(r["ID"]) == id);
         }
-        catch
-        {
-            // не прочли — проверку пропускаем, окно отмены разберётся само
-        }
-
-        return null;
     }
 
     /// <summary>Операция, на которую надо ВСТАТЬ (без действия) — ждёт построения экрана.</summary>
@@ -276,18 +231,18 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     public event Action<int>? OperationLocateRequested;
 
     /// <summary>Найти операцию, которой создан объект, и встать на неё в списке.</summary>
-    public void LocateByObject(int objectId)
+    public bool LocateByObject(int objectId)
     {
         var opId = FindCreatingOperation(objectId);
         if (opId is null)
         {
             Dialog.ShowMessage("Не удалось определить операцию, которой создан объект.");
             ReturnAfterFailedDrop();
-            return;
+            return false;
         }
 
-        PendingLocate = opId;
-        OperationLocateRequested?.Invoke(opId.Value);
+        LocateOperation(opId.Value);
+        return true;
     }
 
     /// <summary>
@@ -308,22 +263,41 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     [ObservableProperty]
     private int _selectedBlock;
 
+    private int? SelectedDocumentBlock
+        => SelectedRow is { } row && row.Row.Table.Columns.Contains("Блок")
+            && row["Блок"] is not (null or DBNull)
+                ? Convert.ToInt32(row["Блок"])
+                : null;
+
+    /// <summary>Есть ли извещение у блока выбранной операции.</summary>
+    public bool SelectedHasNotice
+    {
+        get
+        {
+            try
+            {
+                return SelectedDocumentBlock is int block && block > 0 && Repo.FindDealByBlock(block) is not null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
     /// <summary>
     /// К ДОКУМЕНТУ ВЫДЕЛЕННОЙ ОПЕРАЦИИ (решение пользователя): архив, открытый на документе
     /// сделки, по которому записан её блок.
     /// </summary>
     public void OpenDocument()
     {
-        var row = SelectedRow;
-        if (row is null)
+        if (SelectedRow is null)
         {
             Dialog.ShowMessage("Выберите операцию.");
             return;
         }
 
-        var block = row.Row.Table.Columns.Contains("Блок") && row["Блок"] is not (null or DBNull)
-            ? Convert.ToInt32(row["Блок"]) : (int?)null;
-        DealListViewModel.OpenBlock(Repo, AppState, Dialog, _shell, block);
+        DealListViewModel.OpenBlock(Repo, AppState, Dialog, _shell, SelectedDocumentBlock);
     }
 
     /// <summary>
@@ -351,38 +325,6 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         // первая видимая операция блока.
         var user = Repo.UserOperationOfBlock(block);
         SelectedRow = rows.FirstOrDefault(r => user is int id && Convert.ToInt32(r["ID"]) == id) ?? rows[0];
-    }
-
-    /// <summary>
-    /// К ЦЕНАМ ВЫДЕЛЕННОЙ ОПЕРАЦИИ (решение пользователя, 13.09.2026): «Архив цен» окном поверх
-    /// страницы, с выделенными строками, которые записал её блок. Не записал ничего — сообщение.
-    /// </summary>
-    public void OpenPrices()
-    {
-        var row = SelectedRow;
-        if (row is null)
-        {
-            Dialog.ShowMessage("Выберите операцию.");
-            return;
-        }
-
-        if (!row.Row.Table.Columns.Contains("Блок") || row["Блок"] is null or DBNull)
-        {
-            Dialog.ShowMessage("Эта операция в «Архив цен» ничего не записывала.");
-            return;
-        }
-
-        var ids = Repo.PriceArchiveRowsOfBlock(Convert.ToInt32(row["Блок"]));
-        if (ids.Count == 0)
-        {
-            Dialog.ShowMessage("Эта операция в «Архив цен» ничего не записывала.");
-            return;
-        }
-
-        var archive = PriceArchiveViewModel.Create(Repo, Dialog, _shell, level: 1);
-        archive.SelectOnShow(ids);
-        archive.Load();
-        _shell.ShowModal(archive, blocksMenu: false);
     }
 
     /// <summary>
@@ -464,6 +406,13 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     }
 
     /// <summary>
+    /// МОМЕНТ ПО УМОЛЧАНИЮ, ПОСТАВЛЕННЫЙ В ПОЛЕ (ошибка пользователя, 03.10.2026, тест 140): рамку сверяем с ним, а не
+    /// с умолчанием на ЭТУ минуту. У окон с умолчанием «сейчас» оно уходит вперёд, и нетронутое поле через минуту
+    /// при первой же перерисовке (возврат из второго окна) получало жёлтую рамку.
+    /// </summary>
+    private DateTime? _defaultShown;
+
+    /// <summary>
     /// МОМЕНТ ОТБОРА СДВИНУТ ПРОТИВ УМОЛЧАНИЯ — поле берётся в жёлтую рамку, как значковые
     /// отборы с заданным критерием, и рядом появляется кнопка возврата. То же самое сделано в
     /// списках объектов (решение пользователя): список показан не на том моменте, на котором
@@ -473,7 +422,7 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     {
         get
         {
-            var moment = DefaultFilterMoment;
+            var moment = _defaultShown ?? DefaultFilterMoment;
             return FilterDate?.Date != moment.Date
                    || !string.Equals((FilterTime ?? string.Empty).Trim(),
                        moment.ToString("HH:mm"), StringComparison.Ordinal);
@@ -499,10 +448,12 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     public void ResetFilterMoment()
     {
         var moment = DefaultFilterMoment;
+        _defaultShown = moment;
         _suppressReload = true;
         FilterDate = moment;
         FilterTime = moment.ToString("HH:mm");
         _suppressReload = false;
+        _filterUserChanged = false;
         Load();
     }
 
@@ -511,6 +462,13 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// выставить фильтр на «сейчас»; при повторных — перечитать данные, сохранив
     /// выбранную пользователем дату-время фильтра (запоминается в пределах сеанса).
     /// </summary>
+    /// <summary>«Показать» (выборка по запросу): как при открытии окна – момент по умолчанию следует за «сейчас».</summary>
+    public override void ShowOnDemand()
+    {
+        DemandLoad();
+        Activate();
+    }
+
     public void Activate()
     {
         if (FirstActivation())
@@ -536,6 +494,14 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
 
     [ObservableProperty]
     private int? _filterNumber;
+
+    [ObservableProperty]
+    private int? _filterAction;
+
+    partial void OnFilterActionChanged(int? value)
+    {
+        if (!_suppressReload) Load();
+    }
 
     [ObservableProperty]
     private int? _filterKind;
@@ -564,57 +530,42 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// Пункт списка номеров. <c>Name</c> — название операции: показывается подсказкой,
     /// когда идёшь по списку, чтобы не держать соответствие номеров в голове.
     /// </summary>
-    public sealed record OperationChoice(int? Number, string Text, string Name);
+    public sealed record OperationChoice(int? Number, string Text, string Name)
+    {
+        /// <summary>
+        /// ПОДПИСЬ В РАСКРЫТОМ СПИСКЕ – ОДНОЙ СТРОКОЙ, КАК В ТЕКСТЕ (решение пользователя, 17.10.2026): «Все», «1. Добавить»…; пункт без
+        /// номера («Не определено») – одним названием. Прежде номер и название стояли двумя столбцами, номер без точки.
+        /// </summary>
+        public string Caption => Number is null
+            ? AL.Services.Lang.T("Все")
+            : Text == "—" ? $"— {AL.Services.Lang.T(Name)}"
+            : Text.Length > 0 && Text.All(char.IsDigit) ? $"{Text}. {AL.Services.Lang.T(Name)}" : AL.Services.Lang.T(Name);
+    }
+
+    /// <summary>Действия блоков; нулевой критерий обозначает неизвестный или пустой код.</summary>
+    public IReadOnlyList<OperationChoice> ActionNumbers { get; } =
+        new[] { new OperationChoice(null, string.Empty, "Без отбора") }
+            .Concat(OperationAction.Current.Select(code => new OperationChoice(code,
+                code.ToString(System.Globalization.CultureInfo.InvariantCulture), OperationAction.NameOf(code))))
+            .Append(new OperationChoice(0, "—", OperationAction.Undefined)).ToList();
 
     /// <summary>Номера операций для выпадающего списка — с расшифровкой.</summary>
-    public IReadOnlyList<OperationChoice> OperationNumbers { get; } = new List<OperationChoice>
-    {
-        // ТОЛЬКО ЦИФРЫ: номер операции — привычное обозначение, а расшифровка удлиняет
-        // список и мешает читать полосу отбора.
-        new(null, string.Empty, "Без отбора"),
-        new(1, "1", "Добавление"), new(2, "2", "Сбор"), new(3, "3", "Разрезание"),
-        new(4, "4", "Разделение"), new(5, "5", "Разборка"), new(6, "6", "Плавка"),
-        new(7, "7", "Расплавка"), new(8, "8", "Разложение"), new(9, "9", "Изменение"),
-        new(10, "10", "Актуализация"),
+    // ГЛАГОЛАМИ И ПО ТЕКУЩЕМУ СОСТОЯНИЮ (решение пользователя, 12.10.2026): словарь общий с отчётной иерархией («№» операции,
+    // AL.Data.OperationNumber). НА КНОПКЕ – ТОЛЬКО ЦИФРА, в раскрытом списке – номер и название (11.10.2026).
+    // ⚠️ ПЕРЕДАЧА И ПОЛУЧЕНИЕ — ОДНА ОПЕРАЦИЯ, ДВА ИМЕНИ. В базе у обеих записан номер 11; какое из двух имён показать, решает
+    // СТОРОНА смотрящего (см. ApplyDealSide). Поэтому отбор по 22 не может идти запросом — он доделывается после чтения
+    // (FilterSideRows).
+    public IReadOnlyList<OperationChoice> OperationNumbers { get; } =
+        new[] { new OperationChoice(null, string.Empty, "Без отбора") }
+            .Concat(AL.Data.OperationNumber.Current.Select(c =>
+                new OperationChoice(c.Number, c.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Name)))
+            .ToList();
 
-        // ⚠️ ПЕРЕДАЧА И ПОЛУЧЕНИЕ — ОДНА ОПЕРАЦИЯ, ДВА ИМЕНИ. В базе у обеих записан номер 11;
-        // какое из двух имён показать, решает СТОРОНА смотрящего (см. ApplyDealSide). Поэтому
-        // отбор по 22 не может идти запросом — он доделывается после чтения (FilterSideRows).
-        new(11, "11", "Передача"),
-        new(22, "22", "Получение"),
-
-        new(14, "14", "Удаление"),
-        new(15, "15", "Рабочее время"), new(16, "16", "Исправление"),
-        new(17, "17", "Отмена"),
-        new(20, "20", "Автосоединение") // служебная: авто-соединение одинаковых объектов
-    };
-
-
-    // ==================== ОТБОР ПО ДЕЙСТВИЮ ====================
-    //
-    // ⚠️ ДЕЙСТВИЕ ПРИНАДЛЕЖИТ БЛОКУ, А НЕ ОПЕРАЦИИ (решение пользователя). Человек совершает
-    // ДЕЙСТВИЕ, Система записывает по нему ОПЕРАЦИИ, и одно к одному они не сводятся: у обмена
-    // операций две, и ни одна из них не есть «обмен».
-    //
-    // Поэтому столбца «Действие» в списке НЕТ и быть не должно: в строке-операции он читался бы
-    // как её свойство — ровно та подмена, из-за которой убрана «Главная операция». А ОТБОР
-    // законен: он не приписывает признак строке, а сужает список по связанному факту. Так же
-    // отбирают по дате регистрации, которая тоже принадлежит блоку.
-    //
-    // Отбор идёт ЗАПРОСОМ и доводки не требует: действие хранится как есть, в отличие от номера
-    // операции, у которого две стороны и одно хранимое значение (см. FilterSideRows).
-
-    /// <summary>«Не определено» — блоки, у которых действия нет (см. ActionChoices).</summary>
-    public const int UndefinedAction = -1;
-
-    /// <summary>Все действия, какие Система пишет в блок. Совпадают с пунктами меню.</summary>
-    private static readonly int[] KnownActions =
-        { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17 };
 
     [ObservableProperty]
-    private int? _filterAction;
+    private bool? _filterUndo;
 
-    partial void OnFilterActionChanged(int? value)
+    partial void OnFilterUndoChanged(bool? value)
     {
         if (!_suppressReload)
         {
@@ -622,44 +573,20 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         }
     }
 
-    /// <summary>
-    /// Действия для выпадающего списка. Названия — ТЕ ЖЕ, что в меню: отбор должен называть
-    /// вещи так же, как пункт, которым их делают.
-    ///
-    /// ⚠️ КНОПКА ПОКАЗЫВАЕТ НОМЕР, СПИСОК — НОМЕР И НАЗВАНИЕ (решение пользователя). Свёрнутая
-    /// кнопка стои́т в полосе отбора рядом с прочими и обязана быть такой же узкой; а выбирают
-    /// по названию — держать в голове семнадцать номеров человек не должен.
-    ///
-    /// Служебных номеров здесь нет намеренно: авто-соединение, авто-разрезание и авто-возврат
-    /// своих блоков не заводят — они ложатся в блок вызвавшего их действия, и отбор по этому
-    /// действию их и покажет.
-    /// </summary>
-    public IReadOnlyList<OperationChoice> ActionChoices { get; } = BuildActionChoices();
+    public sealed record UndoChoice(bool? Value, string Text);
 
-    /// <summary>
-    /// Названия берутся из ОДНОГО места — <see cref="AL.Data.OperationAction"/>: тем же списком
-    /// пользуется отчёт «Остатки и обороты», и расходиться им нельзя.
-    /// </summary>
-    private static IReadOnlyList<OperationChoice> BuildActionChoices()
-    {
-        var list = new List<OperationChoice> { new(null, string.Empty, "Без отбора") };
-        for (var n = 1; n <= 17; n++)
+    public IReadOnlyList<UndoChoice> UndoChoices { get; } =
+        new UndoChoice[]
         {
-            list.Add(new OperationChoice(n, n.ToString(System.Globalization.CultureInfo.CurrentCulture),
-                AL.Data.OperationAction.NameOf(n)));
-        }
+            new(null, "Все"),
+            new(false, "Без отмены"),
+            new(true, "Отмена или исправление"),
+        };
 
-        // ⚠️ «НЕ ОПРЕДЕЛЕНО» — НЕ УКРАШЕНИЕ (решение пользователя). Блоку случается остаться без
-        // действия: у старых записей его не было вовсе, а у извещения, о сделке которого
-        // договориться не удалось, вместо действия ложится номер самого извещения. Без этого
-        // пункта такие блоки не достать отбором ни одним выбором. Номера у него нет — на
-        // кнопке стои́т сокращение.
-        list.Add(new OperationChoice(UndefinedAction, "н/о", AL.Data.OperationAction.Undefined));
-        return list;
-    }
     /// <summary>
     /// Пункт отбора по типу. Признаки нужны разметке, чтобы нарисовать тот же значок,
-    /// что в столбце «Тип»; подписи у значков нет — только у пункта «Все».
+    /// что в столбце «Тип». Подпись – только в раскрытом списке (как у отборов списков объектов),
+    /// на кнопке – один значок.
     /// </summary>
     public sealed record KindChoice(int? Value, string Text)
     {
@@ -672,14 +599,15 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
 
     public IReadOnlyList<KindChoice> KindChoices { get; } = new List<KindChoice>
     {
-        new(null, string.Empty), new(0, string.Empty), new(1, string.Empty), new(2, string.Empty)
+        new(null, "Все"), new(0, "Выполнено пользователем"), new(1, "Выполнено автоматически"),
+        new(2, "Выполнено «своим»")
     };
 
     /// <summary>Пункты отбора плановых — те же, что в списках объектов (со значком).</summary>
     public IReadOnlyList<CurrentObjectsViewModel.IconChoice> PlannedChoices { get; } =
         new List<CurrentObjectsViewModel.IconChoice>
         {
-            new(null, string.Empty, 2), new(true, string.Empty, 2), new(false, string.Empty, 2)
+            new(null, "Все", 2), new(true, "Плановая операция", 2), new(false, "Фактическая операция", 2)
         };
 
     /// <summary>Отбор по плановым операциям (у операций тоже есть этот признак).</summary>
@@ -704,11 +632,13 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         _suppressReload = true;
         FilterNumber = null;
         FilterAction = null;
+        FilterUndo = null;
         FilterKind = null;
         FilterPlanned = null;
         // К моменту ПО УМОЛЧАНИЮ, а не к «сейчас»: у «Всех операций» это 3000 год, и очистка
         // фильтра должна возвращать экран к тому виду, в котором он открывается.
         var moment = DefaultFilterMoment;
+        _defaultShown = moment;
         FilterDate = moment.Date;
         FilterTime = moment.ToString("HH:mm");
         _filterUserChanged = false;
@@ -772,17 +702,15 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         // ⚠️ ДЕЙСТВИЕ — У БЛОКА, И ОТБИРАЕТСЯ ОНО ЗАПРОСОМ. Никакой доводки по прочитанному
         // тут не нужно: хранится оно как есть, в отличие от номера операции, у которого две
         // стороны и одно хранимое значение.
-        if (FilterAction is { } action)
-        {
-            parts.Add(action == UndefinedAction
-                // «Не определено»: действия нет вовсе (старая запись) либо в столбце оказался
-                // номер извещения, о сделке которого договориться не удалось.
-                ? $"(blk.[Действие] IS NULL OR blk.[Действие] NOT IN ({string.Join(",", KnownActions)}))"
-                : $"blk.[Действие] = {action}");
-        }
-
         // ТИП ОПЕРАЦИИ ЗДЕСЬ НЕ ОТБИРАЕТСЯ — см. FilterKindRows. «На стороне» (2) в базе не
         // хранится вовсе: он вычисляется по инициатору, уже после чтения.
+
+        if (FilterAction is { } action)
+        {
+            parts.Add(action == 0
+                ? $"(blk.[Действие] IS NULL OR blk.[Действие] NOT IN ({string.Join(",", OperationAction.Current)}))"
+                : $"blk.[Действие] = {action}");
+        }
 
         if (FilterPlanned is { } planned)
         {
@@ -869,73 +797,45 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
             return null;
         }
 
-        // Шаг 1. Фазы, в которых есть объекты текущего субъекта.
+        // Читаем только фазы субъекта и последующие версии этих фаз.
         var phaseSql =
-            $"SELECT DISTINCT ph.[ID] " +
+            $"SELECT DISTINCT ph.[ID], ph.[Операция], ph.[Актуальность] " +
             $"FROM ([{TblPhase}] AS ph INNER JOIN [{TblRecords}] AS rec ON rec.[Фаза] = ph.[ID]) " +
             $"INNER JOIN [{TblObjects}] AS ob ON rec.[Объект] = ob.[ID] " +
             $"WHERE ob.[Субъект] = ?";
 
-        var basePhases = new HashSet<long>();
-        var basePhaseTable = Repo.Query(phaseSql, new object?[] { subjectId });
-        if (basePhaseTable is not null)
+        var idSet = new HashSet<long>();
+        var visited = new HashSet<long>();
+        var phases = Repo.Query(phaseSql, new object?[] { subjectId });
+        while (phases.Rows.Count > 0)
         {
-            foreach (DataRow r in basePhaseTable.Rows)
+            var next = new HashSet<long>();
+            foreach (DataRow row in phases.Rows)
             {
-                if (r[0] is not (null or DBNull))
-                {
-                    basePhases.Add(Convert.ToInt64(r[0]));
-                }
-            }
-        }
-
-        // Шаг 2. Все фазы: ID → операция и новая версия. Исправление создаёт новые фазы,
-        // привязанные к операции исправления, — их тоже нужно показать, поэтому идём
-        // по цепочке «Актуальность» от фаз с объектами субъекта.
-        var phaseOwner = new Dictionary<long, long>();
-        var phaseNext = new Dictionary<long, long>();
-        var phaseTable = Repo.Query($"SELECT [ID], [Операция], [Актуальность] FROM [{TblPhase}]",
-            System.Array.Empty<object?>());
-        if (phaseTable is not null)
-        {
-            foreach (DataRow r in phaseTable.Rows)
-            {
-                if (r["ID"] is null or DBNull)
+                if (!visited.Add(Convert.ToInt64(row[0])))
                 {
                     continue;
                 }
 
-                var pid = Convert.ToInt64(r["ID"]);
-                if (r["Операция"] is not (null or DBNull))
+                if (row[1] is not DBNull)
                 {
-                    phaseOwner[pid] = Convert.ToInt64(r["Операция"]);
+                    idSet.Add(Convert.ToInt64(row[1]));
                 }
 
-                if (phaseTable.Columns.Contains("Актуальность") && r["Актуальность"] is not (null or DBNull))
+                if (row[2] is not DBNull)
                 {
-                    phaseNext[pid] = Convert.ToInt64(r["Актуальность"]);
+                    next.Add(Convert.ToInt64(row[2]));
                 }
             }
-        }
 
-        var idSet = new HashSet<long>();
-        foreach (var start in basePhases)
-        {
-            var cur = start;
-            for (var guard = 0; guard < 100; guard++)
+            next.ExceptWith(visited);
+            if (next.Count == 0)
             {
-                if (phaseOwner.TryGetValue(cur, out var op))
-                {
-                    idSet.Add(op);
-                }
-
-                if (!phaseNext.TryGetValue(cur, out var next) || next == cur)
-                {
-                    break;
-                }
-
-                cur = next;
+                break;
             }
+
+            phases = QueryByIds(next, filter =>
+                $"SELECT [ID], [Операция], [Актуальность] FROM [{TblPhase}] WHERE [ID] IN ({filter})");
         }
 
         // Субъект видит и операции, которые сам записал, даже если его объектов в них
@@ -955,36 +855,21 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
             }
         }
 
-        var ids = idSet.ToList();
-
-        // Шаг 2. Сами операции: дата регистрации ≤ момента И ID из найденного набора.
-        // ID — целые из базы, подставляются литералами; единственный параметр — дата.
-        var idFilter = ids.Count > 0 ? $"op.[ID] IN ({string.Join(",", ids)})" : "1=0";
-
-        // Служебные (авто-) операции скрываем, если в параметрах не включён их показ.
-        // ПУСТОЕ «Создание» — НЕ СЛУЖЕБНАЯ ЗАПИСЬ. В Access сравнение с NULL даёт NULL, и
-        // условие «<> 1» выбрасывало такие операции вовсе: в старых базах поле могло не
-        // заполняться, и операция навсегда пропадала из списка, из «Исправить» и из «Отменить».
-        var serviceFilter = UserSettings.Current.ShowServiceRecords
-            ? string.Empty
-            : " AND (op.[Создание] <> 1 OR op.[Создание] IS NULL)";
-
-        var sql =
+        // Все типы видны по умолчанию; отбор задаётся фильтром «Тип».
+        var table = QueryByIds(idSet.OrderByDescending(id => id), filter =>
             // op.[ID] и op.[Блок] — служебные (нужны для «Расшифровки» и подсветки блока),
             // в таблице скрываются. Дата регистрации теперь берётся из «Операционных блоков».
             // Порядок столбцов = порядок в SELECT: Тип (Создание), затем «№», затем время и комментарий.
             // «Инициатор» читается служебно (в таблице скрыт): по нему подставляется
             // признак «своя / на стороне» под того, чей учёт открыт.
             $"SELECT op.[ID], op.[Блок], op.[Создание], op.[Плановая], op.[Номер операции], " +
-            $"blk.[Дата регистрации], op.[Комментарий], op.[Инициатор] " +
+            $"blk.[Дата регистрации], op.[Комментарий], op.[Инициатор], op.[Актуальность] " +
             $"FROM [{TblOperations}] AS op INNER JOIN [{TblBlocks}] AS blk ON op.[Блок] = blk.[ID] " +
-            $"WHERE blk.[Дата регистрации] <= ? AND {idFilter}{serviceFilter}{NumberAndKindFilter()} " +
+            $"WHERE blk.[Дата регистрации] <= ? AND op.[ID] IN ({filter}){NumberAndKindFilter()} " +
             // Новые записи сверху: единый порядок для всех таблиц приложения. Заодно
             // сохраняется прежнее полезное свойство — авто-соединение (больший ID)
             // показывается выше породившего его добавления.
-            $"ORDER BY op.[ID] DESC";
-
-        var table = Repo.Query(sql, new object?[] { FilterMomentEnd() });
+            $"ORDER BY op.[ID] DESC", new object?[] { FilterMomentEnd() });
 
         // Служебные столбцы: в сетке они скрыты (номер блока — для подсветки всей операции,
         // инициатор — для значка «на стороне»), в форму и в выгрузку идти не должны.
@@ -1007,26 +892,38 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         // одним номером, и различить их можно только по прочитанному (см. FilterSideRows).
         FilterSideRows(table);
 
+        var undoStatus = new DataColumn(UndoStatusColumn, typeof(bool)) { DefaultValue = false };
+        table.Columns.Add(undoStatus);
+        undoStatus.SetOrdinal(table.Columns["Создание"]!.Ordinal + 1);
+        if (table.Rows.Count > 0)
+        {
+            var undoneBlocks = Repo.GetUndoneOperationBlocks();
+            foreach (DataRow row in table.Rows)
+            {
+                if (undoneBlocks.Contains(Convert.ToInt32(row["Блок"]))
+                    || row["Номер операции"] is not DBNull && Convert.ToInt32(row["Номер операции"]) is 16 or 17)
+                {
+                    row[undoStatus] = true;
+                }
+            }
+        }
+
+        if (FilterUndo is { } undo)
+        {
+            for (var i = table.Rows.Count - 1; i >= 0; i--)
+            {
+                if ((bool)table.Rows[i][undoStatus] != undo)
+                {
+                    table.Rows.RemoveAt(i);
+                }
+            }
+        }
+
         // Исправления: комментарий и свойства берутся из действующей версии записи
         // (по цепочке «Актуальность»), сама устаревшая строка при этом остаётся на месте.
         var actualById = ApplyOperationRelevance(table);
 
-        // Пользовательские свойства операции показываем столбцами прямо здесь
-        // (в «Детализации» остаются только объекты и свойства фаз).
-        // ПОИСК ПО МНОЖЕСТВУ, А НЕ ПЕРЕБОРОМ СПИСКА. Проверка «уже есть?» перебором шла по
-        // ВСЕМУ списку операций на каждую строку: на базе в десятки тысяч операций это
-        // миллиарды сравнений в одном потоке — окно замирало бы надолго.
-        var seenValueIds = new HashSet<long>(ids);
-        var valueIds = ids.ToList();
-        foreach (var actual in actualById.Values)
-        {
-            if (seenValueIds.Add(actual))
-            {
-                valueIds.Add(actual);
-            }
-        }
-
-        AppendOperationFieldColumns(table, valueIds, actualById);
+        AppendOperationFieldColumns(table, actualById);
 
         // ⚠️ СВЁРТКИ БЛОКА БОЛЬШЕ НЕТ. Она была нужна, пока обмен считался ОДНОЙ сделкой: две
         // записи блока сворачивались в одну строку, а «Было-Стало» собиралось по всему блоку.
@@ -1034,6 +931,28 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         // свои: в обмене он одну вещь отдал («Передали») и одну получил («Получили»). Свернув
         // их, мы прятали бы от него половину его же обмена.
         return table;
+    }
+
+    private DataTable QueryByIds(IEnumerable<long> ids, Func<string, string> sql, IReadOnlyList<object?>? args = null)
+    {
+        // Ограничиваем длину запроса Access независимо от размера журнала.
+        DataTable? result = null;
+        foreach (var batch in ids.Chunk(500).DefaultIfEmpty(new[] { 0L }))
+        {
+            var page = Repo.Query(sql(string.Join(",", batch)), args ?? Array.Empty<object?>());
+            if (result is null)
+            {
+                result = page;
+                continue;
+            }
+
+            foreach (DataRow row in page.Rows)
+            {
+                result.ImportRow(row);
+            }
+        }
+
+        return result!;
     }
 
     /// <summary>
@@ -1079,7 +998,7 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// расходе нет — значит, вещь пришла к нему, и операция для него зовётся зеркально
     /// (см. OperationVerbs.Mirror).
     ///
-    /// Одним запросом на всю таблицу, а не по строке на операцию: список бывает длинным.
+    /// Читаем по группам ID: список бывает длинным, запрос на каждую строку не нужен.
     /// </summary>
     private void ApplyDealSide(DataTable? table, int subjectId)
     {
@@ -1115,14 +1034,14 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
             // пользователем: иначе либо имя не то, либо вкладки перепутаны).
             //
             // Оба круга одним запросом: расход — как есть, приход — только отрицательный
-            // плановый. Число у объекта заполнено ровно одно, поэтому проверяем все три.
-            var gave = Repo.Query(
+            // плановый. Число у объекта заполнено ровно одно, поэтому проверяем все.
+            var gave = QueryByIds(ids, filter =>
                 "SELECT DISTINCT f.[Операция] " +
                 $"FROM (([{TblRecords}] g INNER JOIN [{TblPhase}] f ON g.[Фаза] = f.[ID]) " +
                 $"INNER JOIN [{TblObjects}] o ON g.[Объект] = o.[ID]) " +
-                $"WHERE o.[Субъект] = ? AND f.[Операция] IN ({string.Join(",", ids)}) " +
+                $"WHERE o.[Субъект] = ? AND f.[Операция] IN ({filter}) " +
                 "AND (f.[Расход] = True OR (o.[Плановый] = True AND " +
-                "(o.[Количество] < 0 OR o.[Масса] < 0 OR o.[Сумма] < 0)))",
+                $"{Measures.AnyNegativeSql("o")}))", // знак – по всем измерителям (этап 6, 02.10.2026)
                 new object?[] { subjectId });
 
             if (gave is not null)
@@ -1187,7 +1106,11 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
                 continue; // авто-операция
             }
 
-            row["Создание"] = Convert.ToInt32(row["Инициатор"]) == subjectId ? 0 : 2;
+            var shownCreation = Convert.ToInt32(row["Инициатор"]) == subjectId ? 0 : 2;
+            if (creation != shownCreation || row["Создание"] is DBNull)
+            {
+                row["Создание"] = shownCreation;
+            }
         }
 
         // Служебный столбец в таблице не показываем.
@@ -1199,68 +1122,57 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// соответствие «показанная строка → действующая версия». Пустая «Актуальность»
     /// означает, что запись действующая; заполненная — что её заменила другая.
     /// </summary>
-    private Dictionary<long, long> ApplyOperationRelevance(DataTable? table)
+    private Dictionary<long, long> ApplyOperationRelevance(DataTable table)
     {
+        var versions = new Dictionary<long, (long? Next, string Comment)>();
+        var pending = table.Rows.Cast<DataRow>().Where(row => row["Актуальность"] is not DBNull)
+            .Select(row => Convert.ToInt64(row["Актуальность"])).ToHashSet();
+        while (pending.Count > 0)
+        {
+            var batch = QueryByIds(pending, filter =>
+                $"SELECT [ID], [Актуальность], [Комментарий] FROM [{TblOperations}] WHERE [ID] IN ({filter})");
+            pending.Clear();
+            foreach (DataRow row in batch.Rows)
+            {
+                var id = Convert.ToInt64(row[0]);
+                long? next = row[1] is DBNull ? null : Convert.ToInt64(row[1]);
+                versions[id] = (next, row[2] as string ?? string.Empty);
+                if (next.HasValue)
+                {
+                    pending.Add(next.Value);
+                }
+            }
+
+            pending.ExceptWith(versions.Keys);
+        }
+
         var result = new Dictionary<long, long>();
-        if (table is null || !table.Columns.Contains("ID"))
-        {
-            return result;
-        }
-
-        var comment = new Dictionary<long, string>();
-        var next = new Dictionary<long, long>();
-
-        var all = Repo.Query($"SELECT [ID], [Комментарий], [Актуальность] FROM [{TblOperations}]",
-            System.Array.Empty<object?>());
-        if (all is null)
-        {
-            return result;
-        }
-
-        foreach (DataRow r in all.Rows)
-        {
-            if (r["ID"] is null or DBNull)
-            {
-                continue;
-            }
-
-            var id = Convert.ToInt64(r["ID"]);
-            comment[id] = r["Комментарий"] is null or DBNull ? string.Empty : r["Комментарий"].ToString() ?? string.Empty;
-
-            if (all.Columns.Contains("Актуальность") && r["Актуальность"] is not (null or DBNull))
-            {
-                next[id] = Convert.ToInt64(r["Актуальность"]);
-            }
-        }
-
         foreach (DataRow row in table.Rows)
         {
-            if (row["ID"] is null or DBNull)
+            if (row["Актуальность"] is DBNull)
             {
                 continue;
             }
 
             var id = Convert.ToInt64(row["ID"]);
-            var cur = id;
-            for (var guard = 0; guard < 100; guard++)
+            var actual = Convert.ToInt64(row["Актуальность"]);
+            for (var guard = 0; guard < 99 && versions.TryGetValue(actual, out var version)
+                && version.Next is long next && next != actual; guard++)
             {
-                if (!next.TryGetValue(cur, out var n) || n == cur)
-                {
-                    break;
-                }
-
-                cur = n;
+                actual = next;
             }
 
-            result[id] = cur;
-
-            if (cur != id && table.Columns.Contains("Комментарий") &&
-                comment.TryGetValue(cur, out var text))
+            if (actual != id)
             {
-                row["Комментарий"] = text;
+                result[id] = actual;
+                if (versions.TryGetValue(actual, out var version))
+                {
+                    row["Комментарий"] = version.Comment;
+                }
             }
         }
 
+        table.Columns.Remove("Актуальность");
         return result;
     }
 
@@ -1268,14 +1180,8 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// Добавить в таблицу операций по столбцу на каждое «Поле операции» и заполнить
     /// значениями из «Значения операции». Незаполненные ячейки — пустые.
     /// </summary>
-    private void AppendOperationFieldColumns(DataTable? table, List<long> ids,
-        Dictionary<long, long>? actualById = null)
+    private void AppendOperationFieldColumns(DataTable table, Dictionary<long, long> actualById)
     {
-        if (table is null)
-        {
-            return;
-        }
-
         var fields = Repo.GetOperationFields();
         if (fields.Count == 0)
         {
@@ -1298,16 +1204,16 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
             colByField[f.Id] = col;
         }
 
-        if (ids.Count == 0)
+        if (table.Rows.Count == 0)
         {
             return;
         }
 
-        // Значения по всем показываемым операциям: (операция → поле → значение).
-        var idFilter = $"[Операция] IN ({string.Join(",", ids)})";
-        var valTable = Repo.Query(
-            $"SELECT [Операция] AS Op, [Поле] AS Fld, [Значение] AS Val FROM [Значения операции] WHERE {idFilter}",
-            System.Array.Empty<object?>());
+        var ids = table.Rows.Cast<DataRow>().Select(row => Convert.ToInt64(row["ID"]))
+            .Select(id => actualById.GetValueOrDefault(id, id)).Distinct();
+        var valTable = QueryByIds(ids, filter =>
+            "SELECT [Операция] AS Op, [Поле] AS Fld, [Значение] AS Val FROM [Значения операции] " +
+            $"WHERE [Операция] IN ({filter})");
 
         var byOp = new Dictionary<long, Dictionary<int, string>>();
         if (valTable is not null)
@@ -1341,7 +1247,7 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
             }
 
             var op = Convert.ToInt64(row["ID"]);
-            if (actualById is not null && actualById.TryGetValue(op, out var actual))
+            if (actualById.TryGetValue(op, out var actual))
             {
                 op = actual; // исправленные значения лежат в новой версии записи
             }
@@ -1351,11 +1257,11 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
                 continue;
             }
 
-            foreach (var kv in colByField)
+            foreach (var (field, value) in map)
             {
-                if (map.TryGetValue(kv.Key, out var val))
+                if (colByField.TryGetValue(field, out var column))
                 {
-                    row[kv.Value] = val;
+                    row[column] = value;
                 }
             }
         }

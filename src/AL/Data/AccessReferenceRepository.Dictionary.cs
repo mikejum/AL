@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 
 namespace AL.Data;
 
@@ -19,24 +16,6 @@ public sealed partial class AccessReferenceRepository
 {
     private const string DictRegistry = "Словари полей";
 
-    /// <summary>Гарантировать реестр словарей (создаётся при первом обращении).</summary>
-    private void EnsureDictRegistry()
-    {
-        try
-        {
-            var tables = GetTableNames();
-            if (!tables.Any(t => string.Equals(t, DictRegistry, StringComparison.OrdinalIgnoreCase)))
-            {
-                ExecuteDdl($"CREATE TABLE {Q(DictRegistry)} " +
-                           "([ID] AUTOINCREMENT PRIMARY KEY, [Поле] TEXT(255), [Таблица] TEXT(255))");
-            }
-        }
-        catch
-        {
-            // не удалось создать — словари просто не будут работать; не критично
-        }
-    }
-
     /// <inheritdoc />
     public FieldDictionary? FindFieldDictionary(string field)
     {
@@ -46,7 +25,6 @@ public sealed partial class AccessReferenceRepository
             return null;
         }
 
-        EnsureDictRegistry();
         try
         {
             using var conn = OpenConnection();
@@ -80,7 +58,6 @@ public sealed partial class AccessReferenceRepository
             return new ReferenceTableOptions { TableName = existing.TableName, IdColumn = "ID", UniqueColumn = f };
         }
 
-        EnsureDictRegistry();
 
         // Регистрируем запись (техническое имя таблицы — по её номеру, оно не меняется при
         // переименовании поля).
@@ -137,7 +114,8 @@ public sealed partial class AccessReferenceRepository
     /// <inheritdoc />
     public IReadOnlyList<string> GetCharacteristicValues(string category, string name)
     {
-        var cat = (category ?? string.Empty).Trim();
+        // «Операция (выбытие)» – словари те же, что у операции (26.10.2026).
+        var cat = CharacteristicKey.DepartureBase((category ?? string.Empty).Trim());
         var field = (name ?? string.Empty).Trim();
         if (field.Length == 0)
         {
@@ -150,8 +128,8 @@ public sealed partial class AccessReferenceRepository
             // операциях: тот же источник, что у быстрого ввода и панели «Словарь»).
             if (string.Equals(cat, "Операция", StringComparison.Ordinal))
             {
-                return OperationAction.IsAction(field)
-                    ? OperationAction.Values
+                return OperationAction.IsService(field)   // «Действие» и «№» (12.10.2026) – словари известны заранее
+                    ? OperationAction.ValuesOf(field)
                     : GetFieldSuggestions(field, null);
             }
 
@@ -163,6 +141,26 @@ public sealed partial class AccessReferenceRepository
             if (string.Equals(cat, CharacteristicKey.PhaseExpenseCategory, StringComparison.Ordinal))
             {
                 return GetFieldSuggestions(field, true);
+            }
+
+            // ОРУДИЕ И ПРЕДМЕТ (14.10.2026): ветвь «Вещи» – названия вещей, «Имя» – и люди, и вещи.
+            if (CharacteristicKey.IsLaborCategory(cat, true) || CharacteristicKey.IsLaborCategory(cat, false))
+            {
+                if (string.Equals(field, "Название", StringComparison.Ordinal))
+                {
+                    return GetDistinctColumnValues("Справочник объектов", field);   // орудие – объект (14.10.2026)
+                }
+
+                if (string.Equals(field, SubjectSide.ThingsTitle, StringComparison.Ordinal))
+                {
+                    return GetThingNames();
+                }
+
+                if (string.Equals(field, "Имя", StringComparison.Ordinal) && cat.IndexOf(": ", StringComparison.Ordinal) < 0)
+                {
+                    return GetDistinctColumnValues("Справочник субъектов", field).Concat(GetThingNames())
+                        .Distinct(StringComparer.CurrentCulture).ToList();
+                }
             }
 
             // СУБЪЕКТЫ И ИХ РОДНЯ (контрагент, отправитель, получатель) — поля справочника
@@ -183,12 +181,30 @@ public sealed partial class AccessReferenceRepository
                     return ObjectKind.Values;
                 }
 
+                // «Характер использования» – так же (10.10.2026; см. ObjectUsage).
+                if (ObjectUsage.IsField(field))
+                {
+                    return ObjectUsage.Values;
+                }
+
+                // «Операторы» – зарегистрированные логины (24.10.2026).
+                if (Operators.IsField(field))
+                {
+                    return GetOperatorLogins();
+                }
+
                 // «Фт», «Сч», «Вщ» и «Рз» — тоже служебные свойства с готовым словарём
                 // (решение пользователя, 12.09.2026): у первых трёх значения живут в эталоне
                 // названия (см. ObjectTraits), у резерва их всего два (см. ObjectReserve).
                 if (ObjectReserve.IsField(field))
                 {
                     return ObjectReserve.Values;
+                }
+
+                // ССЫЛОЧНОЕ ПОЛЕ – «Свободно»/«Связано» (решение пользователя, 14.10.2026; SubjectLink.Values).
+                if (GetObjectLinkFields().Contains(field, StringComparer.OrdinalIgnoreCase))
+                {
+                    return SubjectLink.Values;
                 }
 
                 // «Пл» — фактический/плановый (решение пользователя, 19.09.2026).
@@ -458,27 +474,6 @@ public sealed partial class AccessReferenceRepository
         using var cmd = new OleDbCommand($"DELETE FROM {Q(dict.TableName)} WHERE {Q(f)} = ?", conn);
         cmd.Parameters.Add("?", OleDbType.VarWChar).Value = v;
         cmd.ExecuteNonQuery();
-    }
-
-    /// <inheritdoc />
-    public bool ColumnValueUsed(string table, string column, string value)
-    {
-        var t = (table ?? string.Empty).Trim();
-        var c = (column ?? string.Empty).Trim();
-        var v = (value ?? string.Empty).Trim();
-        if (t.Length == 0 || c.Length == 0 || v.Length == 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            return OwnerStillHasValue(t, c, v);
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     /// <inheritdoc />

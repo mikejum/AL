@@ -139,64 +139,83 @@
                               Padding="0,0,4,8">
                     <!-- Своего отступа сверху не нужно: первый же заголовок раздела
                          («Числовые поля») отбивается от ярлыков сам. -->
-                    <StackPanel Margin="4,0,20,0">
+                    <!-- Общая ширина столбца подписей у измерителей и пользовательских измерителей – списки единиц одним столбцом (09.10.2026). -->
+                    <StackPanel Margin="4,0,20,0" Grid.IsSharedSizeScope="True">
 
                         <!-- Числовые поля -->
-                        <StackPanel>
-                            <TextBlock Text="{views:Loc Числовые поля}" Style="{StaticResource SectionCaption}" />
-                            <CheckBox Content="{views:Loc Количество (К)}" IsChecked="{Binding UseQuantity}" Style="{StaticResource Check}" />
-                            <CheckBox Content="{views:Loc Масса (М)}" IsChecked="{Binding UseMass}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                            <CheckBox Content="{views:Loc Номинал (Н)}" IsChecked="{Binding UseSum}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                            <CheckBox Content="{views:Loc Стоимость (Ст)}" IsChecked="{Binding UseCost}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                            <!-- ПОД «СТОИМОСТЬЮ» И С ОТСТУПОМ: это не отдельное числовое поле,
-                                 а уточнение к ней — стоимость считать вместе с вложенным трудом
-                                 (по цене труда, заданной строкой ниже). -->
-                            <CheckBox Content="{views:Loc Вычислять стоимость с учётом потраченного рабочего времени}"
-                                      IsChecked="{Binding UseWorkCost}" Style="{StaticResource Check}"
-                                      IsEnabled="{Binding UseCost}" Margin="20,8,0,0" />
-                            <!-- ЦЕНА РАБОЧЕГО ВРЕМЕНИ ЗА ЕДИНИЦУ — перенесена сюда из «Параметров
-                                 системы» (решение пользователя, 16.09.2026). Поле не запирается:
-                                 цена нужна и «Стоимости» с трудом, и «Рв» в стоимостном измерителе
-                                 ниже. Одна на все отчёты. -->
-                            <StackPanel Orientation="Horizontal" Margin="20,8,0,0" HorizontalAlignment="Left">
-                                <TextBlock Text="{views:Loc Цена рабочего времени за единицу:}"
-                                           VerticalAlignment="Center" FontSize="15"
-                                           Foreground="{DynamicResource App.Foreground}" />
-                                <TextBox Text="{Binding WorkTimePrice, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
-                                         Width="80" Height="28" Margin="10,0,0,0" Padding="6,0"
-                                         VerticalContentAlignment="Center"
-                                         ToolTip="{views:Loc .В основной валюте. Денежное значение: не более четырёх знаков после запятой.}" />
+                        <StackPanel Margin="0,18,0,0">
+                            <!-- Заголовок «Числовые поля» снят (решение пользователя, 14.10.2026): ярлык и так называется «Числовые измерители»; отступ сверху – у панели. -->
+                            <!-- ЕДИНИЦЫ ОТЧЁТА – списки рядом с галочками (решение пользователя, 06.10.2026); по умолчанию – текущая
+                                 единица. Списки – ровным столбцом (сетка: галочки – первый столбец по самой широкой подписи);
+                                 «Номинал» – последним, над «Стоимостью», без списка (единицы у каждой валюты свои). -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <Grid.Resources>
+                                    <Style x:Key="ReportUnitBox" TargetType="ComboBox" BasedOn="{StaticResource LightCombo}">
+                                        <Setter Property="FontSize" Value="15" />
+                                        <Setter Property="Width" Value="170" />
+                                        <Setter Property="Margin" Value="16,8,0,0" />
+                                        <Setter Property="VerticalAlignment" Value="Center" />
+                                        <Setter Property="DisplayMemberPath" Value="Text" />
+                                        <Setter Property="ToolTip" Value="{views:Loc 'Единица, в которой строится отчёт'}" />
+                                    </Style>
+                                </Grid.Resources>
+
+                                <CheckBox Grid.Row="0" Content="{views:Loc Количество (К)}" IsChecked="{Binding UseQuantity}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0" />
+                                <ComboBox Grid.Row="0" Grid.Column="1" Style="{StaticResource ReportUnitBox}" Margin="16,0,0,0"
+                                          ItemsSource="{Binding QtyUnit.Items}" SelectedItem="{Binding QtyUnit.Selected}" IsEnabled="{Binding UseQuantity}" />
+
+                                <CheckBox Grid.Row="1" Content="{views:Loc Масса (М)}" IsChecked="{Binding UseMass}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                                <ComboBox Grid.Row="1" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                          ItemsSource="{Binding MassUnit.Items}" SelectedItem="{Binding MassUnit.Selected}" IsEnabled="{Binding UseMass}" />
+
+                                <!-- Объём, длина, площадь (этап 6 «новых измерителей», 02.10.2026). -->
+                                <CheckBox Grid.Row="2" Content="{views:Loc Объём (О)}" IsChecked="{Binding UseVolume}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                                <ComboBox Grid.Row="2" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                          ItemsSource="{Binding VolumeUnit.Items}" SelectedItem="{Binding VolumeUnit.Selected}" IsEnabled="{Binding UseVolume}" />
+
+                                <CheckBox Grid.Row="3" Content="{views:Loc Длина (Д)}" IsChecked="{Binding UseLength}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                                <ComboBox Grid.Row="3" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                          ItemsSource="{Binding LengthUnit.Items}" SelectedItem="{Binding LengthUnit.Selected}" IsEnabled="{Binding UseLength}" />
+
+                                <CheckBox Grid.Row="4" Content="{views:Loc Площадь (П)}" IsChecked="{Binding UseArea}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                                <ComboBox Grid.Row="4" Grid.Column="1" Style="{StaticResource ReportUnitBox}"
+                                          ItemsSource="{Binding AreaUnit.Items}" SelectedItem="{Binding AreaUnit.Selected}" IsEnabled="{Binding UseArea}" />
+
+                                <!-- «Номинал» – над «Стоимостью» (решение пользователя, 06.10.2026). -->
+                                <CheckBox Grid.Row="5" Content="{views:Loc Номинал (Н)}" IsChecked="{Binding UseSum}" Style="{StaticResource Check}" VerticalAlignment="Center" Margin="0,8,0,0" />
+                            </Grid>
+                            <CheckBox Content="{views:Loc Считать коэффициенты перевода}" IsChecked="{Binding UseFactors, Mode=TwoWay}"
+                                      Style="{StaticResource Check}" Margin="20,8,0,0" />
+                            <StackPanel IsEnabled="{Binding UseFactors}" Margin="40,8,0,0">
+                                <RadioButton GroupName="FactorMoment" Style="{StaticResource Radio}"
+                                             Content="{views:Loc на текущий момент (современные)}"
+                                             IsChecked="{Binding FactorAtNow, Mode=TwoWay}" />
+                                <RadioButton GroupName="FactorMoment" Style="{StaticResource Radio}" Margin="0,6,0,0"
+                                             Content="{views:Loc 'на конец отчётного периода (исторические)'}"
+                                             IsChecked="{Binding FactorAtPeriodEnd, Mode=TwoWay}" />
                             </StackPanel>
+                            <CheckBox Content="{views:Loc 'Стоимость, валюта (Ст)'}" IsChecked="{Binding UseCost}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                            <!-- «С УЧЁТОМ РАБОЧЕГО ВРЕМЕНИ» И ИЗМЕРИТЕЛЬ «ВРЕМЯ × ЦЕНА» У Рв, Ов, АМОРТИЗАЦИИ СНЯТЫ (решение пользователя, 10.10.2026:
+                                 средняя цена часа – профанация): всё считается в натуральных измерителях, единица – в подписи. -->
+                            <!-- «Цена рабочего времени за единицу» ПЕРЕНЕСЕНА в «Параметры системы» (решение пользователя,
+                                 30.09.2026). -->
                             <!-- ВАЛЮТА (три элемента: эталон и момент цены) — ПОД ЦЕНОЙ РАБОЧЕГО
                                  ВРЕМЕНИ (решение пользователя, 19.09.2026; прежде – отдельным
                                  разделом в конце вкладки). Способ счёта «Стоимости», поэтому с тем же
                                  отступом и доступна, только когда «Стоимость» включена. -->
-                            <StackPanel IsEnabled="{Binding UseCost}" Margin="20,8,0,0" HorizontalAlignment="Left">
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8"
-                                            VerticalAlignment="Center">
-                                    <TextBlock Text="{views:Loc Считать стоимость по эталону:}" VerticalAlignment="Center"
-                                               FontSize="15" Margin="0,0,8,0"
-                                               Foreground="{DynamicResource App.Foreground}" />
-                                    <!-- Список — ДЕНЕЖНЫЕ объекты справочника (у кого проставлена
-                                         «Валюта»), одними названиями. Пустая строка — «основная
-                                         валюта» из «Параметров системы». Эталон, а не валюта: одну
-                                         валюту могут нести несколько объектов с разными ценами.
-                                         Видно Label, записывается Name (SelectedValuePath). -->
-                                    <ComboBox Style="{StaticResource LightCombo}" FontSize="15" Width="230"
-                                              ItemsSource="{Binding Standards}"
-                                              SelectedValuePath="Name"
-                                              SelectedValue="{Binding ReportStandard, Mode=TwoWay}"
-                                              ToolTip="{views:Loc 'Пусто – основная валюта. Иначе «Стоимость» пересчитывается по ЦЕНЕ выбранного денежного объекта: объекты его валюты берутся по номиналу, деньги основной валюты – номинал ÷ цену эталона, прочие – измеритель × цена ÷ цену эталона. Цены нет (у эталона или у самого объекта) – в ячейке стоит «?»: неизвестно, сколько это стоит. В подсчёте «?» идёт за ноль'}">
-                                        <!-- ШАБЛОН СТРОКИ, А НЕ DisplayMemberPath: у меню свой шаблон
-                                             (LightCombo), и подстановка из DisplayMemberPath через него
-                                             не проходит — в поле оказывалось «StandardChoice { Name = … }». -->
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding Label}" />
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </StackPanel>
+                            <StackPanel IsEnabled="{Binding CostOptionsEnabled}" Margin="20,8,0,0" HorizontalAlignment="Left">
 
                                 <RadioButton GroupName="PriceMoment"
                                              Content="{views:Loc Цена на текущий момент (современная)}"
@@ -207,70 +226,199 @@
                                              Style="{StaticResource Radio}" Margin="0,8,0,0"
                                              IsChecked="{Binding PriceAtPeriodEnd, Mode=TwoWay}" />
                             </StackPanel>
-                            <CheckBox Content="{views:Loc Рабочее время (Рв)}" IsChecked="{Binding UseWorkTime}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                            <!-- ПОД «РАБОЧИМ ВРЕМЕНЕМ» И С ОТСТУПОМ: это не отдельные поля,
-                                 а измеритель у самого «Рв» — время или деньги. Цена единицы
-                                 труда задана строкой выше; не задана — столбец
-                                 остаётся временем (умножать не на что).
-                                 НЕ ПУТАТЬ с флажком у «Стоимости» выше: тот прибавляет труд
-                                 К СТОИМОСТИ, а эти две кнопки меняют СОБСТВЕННЫЙ столбец. -->
-                            <RadioButton GroupName="WorkMeasure"
-                                         Content="{views:Loc Вычислять в натуральном измерителе (время)}"
-                                         Style="{StaticResource Radio}"
-                                         IsEnabled="{Binding UseWorkTime}" Margin="20,8,0,0"
-                                         IsChecked="{Binding WorkInNatural, Mode=TwoWay}" />
-                            <RadioButton GroupName="WorkMeasure"
-                                         Content="{views:Loc Вычислять в стоимостном измерителе (время × цена)}"
-                                         Style="{StaticResource Radio}"
-                                         IsEnabled="{Binding UseWorkTime}" Margin="20,8,0,0"
-                                         IsChecked="{Binding WorkInMoney, Mode=TwoWay}" />
-                        </StackPanel>
-
-                        <!-- «Что показывать» и «Какие обороты» — В ДВА СТОЛБЦА: они читаются
-                             вместе (обороты уточняют то, что выбрано слева), а порознь между
-                             ними оставалась пустая полоса во всю ширину окна.
-                             Столбцы ПО СОДЕРЖИМОМУ (Auto), оба прижаты ВЛЕВО и стоят друг за
-                             другом: равные доли (*) растягивали правый столбец к дальнему краю
-                             окна, и группа уезжала от своей пары. Выравнивание по верху:
-                             в группах разное число строк. -->
-                        <Grid Margin="0,20,0,0" HorizontalAlignment="Left">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" MinWidth="240" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-
-                            <StackPanel Grid.Column="0" VerticalAlignment="Top">
-                                <TextBlock Text="{views:Loc Что показывать?}" Style="{StaticResource SectionCaption}" Margin="0,0,0,8" />
-                                <CheckBox Content="{views:Loc Остатки (итоги) на начало периода}" IsChecked="{Binding UseOpening}"
-                                          Style="{StaticResource Check}" />
-                                <CheckBox Content="{views:Loc Обороты}" IsChecked="{Binding UseTurnover}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                                <CheckBox Content="{views:Loc Остатки (итоги) на конец периода}" IsChecked="{Binding UseClosing}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                                <!-- Нарастающий итог касается только оборотов и промежутков (вкладка
-                                     «Периоды»): без оборотов галочке делать нечего. -->
-                                <CheckBox Content="{views:Loc Считать обороты нарастающим итогом}" IsChecked="{Binding TurnoverCumulative}"
-                                          IsEnabled="{Binding UseTurnover}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                            </StackPanel>
-
-                            <StackPanel Grid.Column="1" VerticalAlignment="Top" Margin="24,0,0,0">
-                                <TextBlock Text="{views:Loc Какие обороты?}" Style="{StaticResource SectionCaption}" Margin="0,0,0,8" />
-                                <StackPanel IsEnabled="{Binding UseTurnover}">
-                                    <RadioButton Content="{views:Loc Свёрнутые}" GroupName="Turn" Style="{StaticResource Radio}"
-                                                 IsChecked="{Binding TurnoverCollapsed, Mode=TwoWay}" />
-                                    <RadioButton Content="{views:Loc Развёрнутые}" GroupName="Turn" Style="{StaticResource Radio}" Margin="0,8,0,0"
-                                                 IsChecked="{Binding TurnoverExpanded, Mode=TwoWay}" />
-                                    <StackPanel Margin="26,8,0,0" IsEnabled="{Binding TurnoverExpanded}">
-                                        <CheckBox Content="{views:Loc Приход}" IsChecked="{Binding TurnoverIncome}" Style="{StaticResource Check}" />
-                                        <CheckBox Content="{views:Loc Расход}" IsChecked="{Binding TurnoverExpense}" Style="{StaticResource Check}" Margin="0,8,0,0" />
-                                    </StackPanel>
+                            <!-- ПОД ИСТОРИЧЕСКОЙ ЦЕНОЙ (решение пользователя, 01.10.2026): стоимость уменьшается на износ
+                                 объекта – после труда. Уточнение к «Стоимости», поэтому с её отступом и доступностью. -->
+                            <CheckBox Content="{views:Loc Вычислять стоимость за минусом износа (остаточную)}"
+                                      IsChecked="{Binding UseCostWear}" Style="{StaticResource Check}"
+                                      IsEnabled="{Binding UseCost}" Margin="20,8,0,0" />
+                            <!-- «СЧИТАТЬ СТОИМОСТЬ ПО ЭТАЛОНУ» – НАД «ТРУДОВЫМ ВРЕМЕНЕМ» (решение пользователя, 11.10.2026; прежде – сразу
+                                 под «Стоимостью», над моментом цены). -->
+                            <StackPanel IsEnabled="{Binding CostOptionsEnabled}" Margin="20,8,0,0" HorizontalAlignment="Left">
+                                <TextBlock Text="{views:Loc Считать стоимость по эталону:}" VerticalAlignment="Center"
+                                           FontSize="15" Margin="0,0,0,4"
+                                           Foreground="{DynamicResource App.Foreground}" />
+                                <!-- СПИСОК ЭТАЛОНА – СТРОКОЙ НИЖЕ, ровным столбцом со списками единиц (решение пользователя, 11.10.2026):
+                                     первый столбец – общая ширина подписей измерителей; отступ панели (20) снят отрицательным полем. -->
+                                <Grid Margin="-20,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                                    <!-- Список — ДЕНЕЖНЫЕ объекты справочника (у кого проставлена
+                                         «Валюта»), одними названиями. Пустая строка — «основная
+                                         валюта» из «Параметров системы». Эталон, а не валюта: одну
+                                         валюту могут нести несколько объектов с разными ценами.
+                                         Видно Label, записывается Name (SelectedValuePath). -->
+                                    <ComboBox Style="{StaticResource LightCombo}" FontSize="15" Width="170"
+                                              ItemsSource="{Binding Standards}"
+                                              SelectedValuePath="Name"
+                                              SelectedValue="{Binding ReportStandard, Mode=TwoWay}">
+                                        <!-- ШАБЛОН СТРОКИ, А НЕ DisplayMemberPath: у меню свой шаблон
+                                             (LightCombo), и подстановка из DisplayMemberPath через него
+                                             не проходит — в поле оказывалось «StandardChoice { Name = … }». -->
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <!-- ПОСМОТРЕТЬ ЦЕНУ ЭТАЛОНА (решение пользователя, 11.10.2026): справа от списка; эталон не выбран –
+                                         притушена. Ctrl – сразу правка. -->
+                                    <Button Style="{StaticResource IconButton}" Margin="8,0,0,0" VerticalAlignment="Center"
+                                            Command="{Binding OpenStandardPriceCommand}" IsEnabled="{Binding HasReportStandard}"
+                                            ToolTipService.ShowOnDisabled="True" ToolTip="{views:Loc Посмотреть цену}">
+                                        <Viewbox Width="24" Height="24"><Canvas Width="24" Height="24">
+                                            <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                  Data="M21.41,11.58 l-9,-9 C12.05,2.22 11.55,2 11,2 H4 c-1.1,0 -2,0.9 -2,2 v7
+                                                        c0,0.55 0.22,1.05 0.59,1.42 l9,9 c0.36,0.36 0.86,0.58 1.41,0.58
+                                                        0.55,0 1.05,-0.22 1.41,-0.59 l7,-7 c0.37,-0.36 0.59,-0.86 0.59,-1.41
+                                                        0,-0.55 -0.23,-1.06 -0.59,-1.42 z
+                                                        M13,20.01 L4,11 V4 h7 v-0.01 l9,9 -7,7.02 z
+                                                        M6.5,5 C5.67,5 5,5.67 5,6.5 S5.67,8 6.5,8 8,7.33 8,6.5 7.33,5 6.5,5 z" /></Canvas></Viewbox>
+                                    </Button>
                                 </StackPanel>
+                                </Grid>
                             </StackPanel>
-                        </Grid>
+                            <!-- ОВ И ПВ – накопители Труда, СРАЗУ ПОСЛЕ «СТОИМОСТИ» (решения пользователя, 14.10.2026), в единице времени Труда. -->
+                            <!-- У КАЖДОГО – СВОЙ СПИСОК ЕДИНИЦ ВРЕМЕНИ, по образцу «Прибыли/Убытка» (решение пользователя, 14.10.2026). -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Content="{views:Loc 'Отработанное время (Ов)'}" IsChecked="{Binding UseSpent}" Style="{StaticResource Check}"
+                                          VerticalAlignment="Center" Margin="0"
+                                          ToolTip="{views:Loc 'Труд, отданный объектом как орудием труда (только накапливается)'}" />
+                                <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                          VerticalAlignment="Center" DisplayMemberPath="Text"
+                                          ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                          ItemsSource="{Binding SpentUnit.Items}" SelectedItem="{Binding SpentUnit.Selected}"
+                                          IsEnabled="{Binding UseSpent}" />
+                            </Grid>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Content="{views:Loc 'Потребленное время (Пв)'}" IsChecked="{Binding UseConsumed}" Style="{StaticResource Check}"
+                                          VerticalAlignment="Center" Margin="0"
+                                          ToolTip="{views:Loc 'Труд, принятый объектом как предметом труда (только накапливается)'}" />
+                                <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                          VerticalAlignment="Center" DisplayMemberPath="Text"
+                                          ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                          ItemsSource="{Binding ConsumedUnit.Items}" SelectedItem="{Binding ConsumedUnit.Selected}"
+                                          IsEnabled="{Binding UseConsumed}" />
+                            </Grid>
+                            <!-- ТРУД – СО СПИСКОМ ЕДИНИЦ ВРЕМЕНИ (решение пользователя, 11.10.2026), ровным столбцом со списками измерителей
+                                 (общая ширина подписей – SharedSizeGroup). Подпись «Трудовой результат (Тр = Пв – Ов), время» – только здесь (решение
+                                 пользователя, 14.10.2026). -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Content="{views:Loc 'Трудовой результат (Тр = Пв – Ов), время'}" IsChecked="{Binding UseWorkTime}" Style="{StaticResource Check}"
+                                          VerticalAlignment="Center" Margin="0"
+                                          ToolTip="{views:Loc 'Труд: потребленное время (Пв) минус отработанное (Ов)'}" />
+                                <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                          VerticalAlignment="Center" DisplayMemberPath="Text"
+                                          ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                          ItemsSource="{Binding WorkUnit.Items}" SelectedItem="{Binding WorkUnit.Selected}"
+                                          IsEnabled="{Binding UseWorkTime}" />
+                            </Grid>
+                            <!-- «ПРИБЫЛЬ/УБЫТОК» – под «Трудовым временем», со своим списком единиц времени (решение пользователя,
+                                 11.10.2026): прирост Труда за промежуток, только обороты (в остатках – крестик). -->
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox Content="{views:Loc 'Прибыль/Убыток (прирост Тр), время'}" IsChecked="{Binding UseProfit}" Style="{StaticResource Check}"
+                                          VerticalAlignment="Center" Margin="0"
+                                          ToolTip="{views:Loc Прирост Труда за промежуток: Труд на конец минус Труд на начало (только обороты)}" />
+                                <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                          VerticalAlignment="Center" DisplayMemberPath="Text"
+                                          ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                          ItemsSource="{Binding ProfitUnit.Items}" SelectedItem="{Binding ProfitUnit.Selected}"
+                                          IsEnabled="{Binding UseProfit}" />
+                            </Grid>
+                            <!-- ИЗНОС – под «Трудовым временем» (решение пользователя, 01.10.2026). -->
+                            <CheckBox Content="{views:Loc 'Износ, % (Из)'}" IsChecked="{Binding UseWear}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                            <!-- «ЧИСЛО ОДНОИМЕННЫХ ОБЪЕКТОВ (КУЧ)» – ПОСЛЕДНИМ (решение пользователя, 12.10.2026: показатель малоупотребительный):
+                                 одно название – один объект, независимо от прочего. -->
+                            <CheckBox Content="{views:Loc Число одноименных объектов (куч)}" IsChecked="{Binding UseNameCount}" Style="{StaticResource Check}"
+                                      Margin="0,8,0,0" ToolTip="{views:Loc 'Одно название – один объект, независимо от прочего (куч, количества, плана, резерва)'}" />
+                        </StackPanel>
+                        <!-- ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ (решение пользователя, 05.10.2026): числовые поля объектов
+                             из «Свойств объектов» (только зависимые ветви), галочкой – в отчёт как измеритель:
+                             значение поля у названия × собственная величина объекта. Нет полей – нет и раздела. -->
+                        <StackPanel Visibility="{Binding HasUserMeasures, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{views:Loc Пользовательские измерители}" Style="{StaticResource SectionCaption}" />
+                            <!-- СПИСОК ЕДИНИЦ (решение пользователя, 09.10.2026) – как у количества и массы: единицы ярлыка поля
+                                 «Единиц измерения»; столбцом – общая ширина подписей (SharedSizeGroup). -->
+                            <ItemsControl ItemsSource="{Binding UserMeasureChoices}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="MeasureCheck" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox IsChecked="{Binding IsChecked}" Style="{StaticResource Check}" VerticalAlignment="Center"
+                                                      ToolTip="{Binding Path}">
+                                                <TextBlock Text="{Binding Caption}" />
+                                            </CheckBox>
+                                            <ComboBox Grid.Column="1" Style="{StaticResource LightCombo}" FontSize="15" Width="170" Margin="16,0,0,0"
+                                                      VerticalAlignment="Center" DisplayMemberPath="Text"
+                                                      ToolTip="{views:Loc 'Единица, в которой строится отчёт'}"
+                                                      ItemsSource="{Binding Unit.Items}" SelectedItem="{Binding Unit.Selected}"
+                                                      IsEnabled="{Binding IsChecked}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
 
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
 
-            <!-- ===== Вкладка 2: нечисловые параметры ===== -->
+            <!-- ===== Вкладка 2: остатки и обороты (решение пользователя, 01.10.2026) ===== -->
+            <!-- Посередине, между числовыми и нечисловыми: «Что показывать» и «Какие обороты» прежде
+                 стояли внизу первой вкладки. ОДНИМ СТОЛБЦОМ и С ТЕМ ЖЕ ОТСТУПОМ, что на первой вкладке
+                 (решение пользователя): отступ сверху даёт сам заголовок раздела (SectionCaption). -->
+            <TabItem HeaderTemplate="{x:Null}">
+                <TabItem.Header><TextBlock Text="{views:Loc Остатки и обороты}" FontSize="15" FontWeight="Bold" /></TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,0,4,8">
+                    <StackPanel Margin="4,0,20,0">
+                        <TextBlock Text="{views:Loc Что показывать?}" Style="{StaticResource SectionCaption}" />
+                        <CheckBox Content="{views:Loc Остатки (итоги) на начало периода}" IsChecked="{Binding UseOpening}"
+                                  Style="{StaticResource Check}" />
+                        <CheckBox Content="{views:Loc Обороты}" IsChecked="{Binding UseTurnover}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                        <!-- ПОД «ОБОРОТАМИ» И С ОТСТУПОМ (решение пользователя, 01.10.2026): нарастающий итог –
+                             уточнение к оборотам (и промежуткам вкладки «Периоды»); без оборотов делать нечего. -->
+                        <CheckBox Content="{views:Loc Считать обороты нарастающим итогом}" IsChecked="{Binding TurnoverCumulative}"
+                                  IsEnabled="{Binding UseTurnover}" Style="{StaticResource Check}" Margin="20,8,0,0" />
+                        <!-- «КАКИЕ ОБОРОТЫ?» БЕЗ ЗАГОЛОВКА, ПОД НАРАСТАЮЩИМ ИТОГОМ (решение пользователя, 15.10.2026): свёрнутые либо
+                             развёрнутые – тоже уточнение к «Оборотам», тем же отступом. -->
+                        <StackPanel x:Name="TurnoverKinds" IsEnabled="{Binding UseTurnover}" Margin="20,8,0,0">
+                            <RadioButton Content="{views:Loc Свёрнутые}" GroupName="Turn" Style="{StaticResource Radio}"
+                                         IsChecked="{Binding TurnoverCollapsed, Mode=TwoWay}" />
+                            <RadioButton Content="{views:Loc Развёрнутые}" GroupName="Turn" Style="{StaticResource Radio}" Margin="0,8,0,0"
+                                         IsChecked="{Binding TurnoverExpanded, Mode=TwoWay}" />
+                            <StackPanel Margin="26,8,0,0" IsEnabled="{Binding TurnoverExpanded}">
+                                <CheckBox Content="{views:Loc Приход}" IsChecked="{Binding TurnoverIncome}" Style="{StaticResource Check}" />
+                                <CheckBox Content="{views:Loc Расход}" IsChecked="{Binding TurnoverExpense}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                        <CheckBox Content="{views:Loc Остатки (итоги) на конец периода}" IsChecked="{Binding UseClosing}" Style="{StaticResource Check}" Margin="0,8,0,0" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- ===== Вкладка 3: нечисловые параметры ===== -->
             <TabItem HeaderTemplate="{x:Null}">
                 <TabItem.Header><TextBlock Text="{views:Loc Нечисловые параметры}" FontSize="15" FontWeight="Bold" /></TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
@@ -307,7 +455,7 @@
                                       SelectedItem="{Binding PeriodPreset, Mode=TwoWay}">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource Loc}}" />
+                                        <TextBlock Text="{views:LocItem}" />
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
                             </ComboBox>
@@ -315,23 +463,22 @@
 
                         <!-- Прочее -->
                         <TextBlock Text="{views:Loc Прочее}" Style="{StaticResource SectionCaption}" />
-                        <CheckBox Content="{views:Loc Не показывать строки с пустым значением хотя бы в одном текстовом столбце (Ctrl+Пробел)}"
+                        <CheckBox Content="{views:Loc Не показывать строки с пустым значением ни в одном текстовом столбце (Ctrl+Пробел)}"
                                   IsChecked="{Binding HideEmpty}"
                                   ToolTip="{views:Loc 'Ctrl+Пробел – та же галочка, но из окна отчёта'}"
                                   Style="{StaticResource Check}" />
-                        <CheckBox Content="{views:Loc Не показывать нули}"
+                        <!-- «НЕ ПОКАЗЫВАТЬ ВЕТВИ С ПУСТЫМ ЗНАЧЕНИЕМ» (решение пользователя, 12.10.2026): ветвь «(н/з)» прячется вместе со всем, что
+                             ниже; Shift+Пробел – из окна отчёта. -->
+                        <CheckBox Content="{views:Loc 'Не показывать ветви с пустым значением (Shift+Пробел)'}"
+                                  IsChecked="{Binding HideEmptyBranches}" Style="{StaticResource Check}" Margin="0,8,0,0"
+                                  ToolTip="{views:Loc 'Ветвь со значением [Пусто] не показывается вместе со всем, что ниже. Shift+Пробел – та же галочка, но из окна отчёта'}" />
+                        <!-- Shift+0 – У ЭТОЙ ГАЛОЧКИ (решение пользователя, 30.09.2026; прежде был запасным
+                             к Ctrl+0 у галочки ниже). -->
+                        <CheckBox Content="{views:Loc 'Не показывать нули (Shift+0)'}"
                                   IsChecked="{Binding HideZeroValues}" Style="{StaticResource Check}" Margin="0,8,0,0"
-                                  ToolTip="{views:Loc Нулевое значение выводится пустотой; сама строка остаётся}" />
-                        <!-- ГАЛОЧКА СКРЫТА (решение пользователя, 10.09.2026): пустое значение
-                             ПОДПИСЫВАЕТСЯ ВСЕГДА — пустая клетка сама по себе не говорит, чем
-                             она пуста (значения нет или строки нет). Разметку и настройку не
-                             удаляем: понадобится управление — снять Collapsed. -->
-                        <CheckBox Content="{views:Loc 'Показывать пустые значения как н/з (не задано)'}"
-                                  IsChecked="{Binding ShowUnset}" Style="{StaticResource Check}" Margin="0,8,0,0"
-                                  Visibility="Collapsed"
-                                  ToolTip="{views:Loc 'Снять – пустое значение выводится пустотой'}" />
-                        <CheckBox Content="{views:Loc 'Не показывать строки и столбцы с нулевыми значениями (Ctrl+0, Shift+0)'}"
-                                  ToolTip="{views:Loc 'Ctrl+0 или Shift+0 – та же галочка, но из окна отчёта'}"
+                                  ToolTip="{views:Loc 'Нулевое значение выводится пустотой; сама строка остаётся. Shift+0 – та же галочка, но из окна отчёта'}" />
+                        <CheckBox Content="{views:Loc 'Не показывать строки и столбцы с нулевыми значениями (Ctrl+0)'}"
+                                  ToolTip="{views:Loc 'Ctrl+0 – та же галочка, но из окна отчёта'}"
                                   IsChecked="{Binding HideZeroRows}" Style="{StaticResource Check}" Margin="0,8,0,0" />
                         <!-- ГАЛОЧКИ «Принимать во внимание момент регистрации» и «Развернуть
                              отчётную иерархию» ПЕРЕЕХАЛИ СЮДА (решение пользователя, 16.09.2026),
@@ -344,9 +491,7 @@
                              о ней никто не знал, и отчёт «на тот день» её показывать не должен. -->
                         <CheckBox Content="{views:Loc Принимать во внимание момент регистрации}"
                                   IsChecked="{Binding UseRegistrationMoment}"
-                                  Style="{StaticResource Check}" Margin="0,8,0,0" />
-                        <CheckBox Content="{views:Loc Развернуть отчётную иерархию (строки)}" IsChecked="{Binding ExpandRows}"
-                                  Style="{StaticResource Check}" Margin="0,8,0,0" />
+                                  Style="{StaticResource Check}" Margin="0,28,0,0" />   <!-- отделена пустой строкой (решение пользователя, 21.10.2026) -->
 
                         <!-- ПО ЧЕМУ СЧИТАТЬ ПЛАНОВЫЕ (решение пользователя, 10.09.2026). По
                              регистрации план виден с того дня, как записан: заведённый в августе
@@ -368,7 +513,7 @@
                         <RadioButton GroupName="PlannedBasis" FontSize="15" VerticalContentAlignment="Center"
                                      Margin="0,6,0,0"
                                      IsChecked="{Binding PlannedByArrival, Mode=TwoWay}">
-                            <TextBlock Text="{views:Loc моменту операции}"
+                            <TextBlock Text="{views:Loc 'моменту операции (сроку исполнения)'}"
                                        TextWrapping="Wrap" MaxWidth="620"
                                        Foreground="{DynamicResource App.Foreground}" />
                         </RadioButton>
@@ -382,7 +527,7 @@
                             <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
                                     BorderBrush="{Binding FilterObjectType, Converter={StaticResource FilterHighlight}}">
                                 <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                          ToolTip="{views:Loc 'Отбор: штучный, весовой, денежный'}"
+                                          ToolTip="{Binding SelectedItem.Text, RelativeSource={RelativeSource Self}, Converter={StaticResource Loc}}"
                                           ItemsSource="{Binding ObjectTypeChoices}"
                                           ItemTemplate="{StaticResource TypeFilterIcon}"
                                           SelectedValuePath="Value"
@@ -420,7 +565,7 @@
                             <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
                                     BorderBrush="{Binding FilterPlanned, Converter={StaticResource FilterHighlight}}">
                                 <ComboBox Width="70" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                          ToolTip="{views:Loc 'Отбор: фактический, плановый, обязательство, не обязательство'}"
+                                          ToolTip="{Binding SelectedItem.Text, RelativeSource={RelativeSource Self}, Converter={StaticResource Loc}}"
                                           ItemsSource="{Binding PlannedChoices}"
                                           ItemTemplate="{StaticResource PlannedFilterIcon}"
                                           SelectedValuePath="Value"
@@ -437,7 +582,7 @@
                                     Visibility="{Binding Data.ReserveEnabled, Source={StaticResource AppStateProxy}, Converter={StaticResource BoolToVis}}"
                                     BorderBrush="{Binding FilterReserve, Converter={StaticResource FilterHighlight}}">
                                 <ComboBox Width="54" Height="30" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                          ToolTip="{views:Loc 'Отбор: свободные, зарезервированные'}"
+                                          ToolTip="{Binding SelectedItem.Text, RelativeSource={RelativeSource Self}, Converter={StaticResource Loc}}"
                                           ItemsSource="{Binding ReserveChoices}"
                                           ItemTemplate="{StaticResource ReserveFilterIcon}"
                                           SelectedValuePath="Value"
@@ -456,6 +601,28 @@
                                           SelectedValuePath="Value"
                                           SelectedValue="{Binding FilterQuantity, Mode=TwoWay}" />
                             </Border>
+                            <Button Style="{StaticResource IconButton}" Command="{Binding ResetObjectFiltersCommand}"
+                                    Width="30" Height="30" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    ToolTip="{views:Loc Сбросить все фильтры}">
+                                <Grid Width="24" Height="24">
+                                    <Rectangle Width="22" Height="22" RadiusX="4" RadiusY="4"
+                                               Fill="White" Stroke="#888888" StrokeThickness="1.2" />
+                                    <TextBlock Text="✕" FontSize="18" Foreground="#D32F2F"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                    <Border Width="22" Height="22" CornerRadius="4">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Value="True" Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}">
+                                                        <Setter Property="Background" Value="#33000000" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                    </Border>
+                                </Grid>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -484,9 +651,9 @@
             <Border Grid.Column="0" Background="White" BorderBrush="#C0C0C0" BorderThickness="1"
                     AllowDrop="True" DragOver="OnTreesDragOver" Drop="OnTreesDrop">
                 <DockPanel>
-                    <!-- Вкладки-деревья: Субъекты, Объекты, Фазы (расход/приход), Операции. Только выбор:
-                         ветвь → поле в иерархию (двойным щелчком или стрелкой). Рядом — словарь поля. -->
-                    <TabControl ItemsSource="{Binding Trees}" SelectedItem="{Binding ActiveTree, Mode=TwoWay}"
+                    <!-- Вкладки-деревья: «Свойства» (одно дерево: объекты, субъекты, фазы, операции – 07.10.2026), затем прочие.
+                         Только выбор: ветвь → поле в иерархию (двойным щелчком или стрелкой). Рядом — словарь поля. -->
+                    <TabControl ItemsSource="{Binding ShownTrees}" SelectedItem="{Binding ShownTree, Mode=TwoWay}"
                                 Background="Transparent" BorderThickness="0">
                         <TabControl.ItemTemplate>
                             <DataTemplate>
@@ -509,6 +676,14 @@
                     <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
                         <Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" />
                     </Canvas></Viewbox>
+                </Button>
+                <Button Style="{StaticResource ArrowButton}" Height="42" Margin="0,8,0,0"
+                        ToolTip="{views:Loc 'Не равняется: исключить выбранные значения'}"
+                        Command="{Binding AddNotCharacteristicCommand}">
+                    <StackPanel>
+                        <Viewbox Width="15" Height="15"><Canvas Width="24" Height="24"><Path Fill="#333333" Data="M8,5 L18,12 L8,19 Z" /></Canvas></Viewbox>
+                        <TextBlock Text="не" FontSize="12" FontWeight="Bold" Foreground="#333333" HorizontalAlignment="Center" Margin="0,-1,0,0" />
+                    </StackPanel>
                 </Button>
                 <Button Style="{StaticResource ArrowButton}" ToolTip="{views:Loc Удалить из иерархии}" Margin="0,8,0,0"
                         Command="{Binding RemoveCharacteristicCommand}">
@@ -561,6 +736,12 @@
                         <TextBlock Text="{}{...}" FontFamily="Segoe UI" FontSize="20" FontWeight="SemiBold"
                                    Foreground="#333333" />
                     </Viewbox>
+                </Button>
+                <Button Style="{StaticResource ArrowButton}" Margin="0,24,0,0"
+                        ToolTip="{views:Loc 'Очистить текущее окно'}" Command="{Binding ClearHierarchyCommand}">
+                    <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">
+                        <Path Fill="#333333" Data="M9,3 H15 L16.5,5 H20 V7 H4 V5 H7.5 Z M6.5,8.5 H17.5 L16.5,20.5 A1.5,1.5 0 0 1 15,22 H9 A1.5,1.5 0 0 1 7.5,20.5 Z" />
+                    </Canvas></Viewbox>
                 </Button>
             </StackPanel>
 
@@ -617,7 +798,7 @@
                                             <Ellipse Width="8" Height="8" Fill="Black"
                                                      VerticalAlignment="Center" Margin="2,0,7,0" />
                                             <TextBlock Text="{Binding DisplayName}" FontSize="14" Padding="0,2"
-                                                       ToolTip="{Binding Name, Converter={StaticResource TraitTip}}" />
+                                                       ToolTip="{Binding Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
                                         </StackPanel>
                                     </Border>
                                     <DataTemplate.Triggers>
@@ -647,7 +828,7 @@
                             <RowDefinition Height="*" />
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="0,1,0,1">
-                            <TextBlock Text="{views:Loc Отчётная иерархия (поля)}" FontWeight="Bold" Foreground="#C71585"
+                            <TextBlock Text="{views:Loc Отчётная иерархия (столбцы)}" FontWeight="Bold" Foreground="#C71585"
                                        FontSize="14"
                                        HorizontalAlignment="Center" Padding="0,4"
                                        ToolTip="{views:Loc 'Свойства, вынесенные в заголовок (перекрёстный отчёт), не больше двух. Заполняется как строки: выделите поле в дереве и жмите ▶, когда активно это окно.'}" />
@@ -677,7 +858,7 @@
                                             <Ellipse Width="8" Height="8" Fill="#C71585"
                                                      VerticalAlignment="Center" Margin="2,0,7,0" />
                                             <TextBlock Text="{Binding DisplayName}" FontSize="14" Padding="0,2"
-                                                       ToolTip="{Binding Name, Converter={StaticResource TraitTip}}" />
+                                                       ToolTip="{Binding Name, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
                                         </StackPanel>
                                     </Border>
                                     <DataTemplate.Triggers>
@@ -696,22 +877,24 @@
         </Grid>
 
         <!-- ===== Кнопки ===== -->
-        <!-- «Сохранить отчёт как» (только страница 2): надпись, строка на всю ширину, иконка. -->
+        <!-- «Сохранить отчёт как» (только страница 2): надпись – В ТОЙ ЖЕ СТРОКЕ, слева от поля (решение пользователя,
+             07.10.2026; прежде – над строкой), строка до иконки, иконка. -->
         <StackPanel Grid.Row="1" Margin="0,14,0,0"
                     Visibility="{Binding IsPage2, Converter={StaticResource BoolToVis}}">
-            <TextBlock Text="{views:Loc Сохранить отчёт как пользовательский}" FontSize="14" Margin="0,0,0,4"
-                       Foreground="{DynamicResource App.Foreground}" />
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="0" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{views:Loc Сохранить отчёт как пользовательский}" FontSize="14"
+                           Margin="0,0,10,0" VerticalAlignment="Center"
+                           Foreground="{DynamicResource App.Foreground}" />
                 <!-- Редактируемый выпадающий список: выбрать сохранённый отчёт (перезаписать)
                      или набить новое имя вручную. Text привязан к ReportName. -->
-                <ComboBox Grid.Column="0" FontSize="14" VerticalContentAlignment="Center"
+                <ComboBox Grid.Column="1" FontSize="14" VerticalContentAlignment="Center"
                           Margin="0,0,8,0" IsEditable="True" StaysOpenOnEdit="True"
-                          ItemsSource="{Binding SavedReportNames}"
+                          x:Name="SaveReportName" ItemsSource="{Binding SavedReportNames}"
                           Text="{Binding ReportName, UpdateSourceTrigger=PropertyChanged}"
                           ToolTip="{views:Loc Перезаписать отчет или записать новый}" />
                 <Button Grid.Column="2" Style="{StaticResource IconButton}" Command="{Binding SaveReportCommand}"
@@ -726,15 +909,16 @@
         </StackPanel>
 
         <DockPanel Grid.Row="2" Margin="0,16,0,0" LastChildFill="False">
-            <Button DockPanel.Dock="Right" Content="{views:Loc Дальше}" MinWidth="120" Padding="0,7" views:ActionButton.IsAction="True"
+            <Button ToolTip="Ctrl+Enter" DockPanel.Dock="Right" Content="{views:Loc Дальше}" MinWidth="120" Padding="0,7" views:ActionButton.IsAction="True"
                     Command="{Binding NextCommand}"
                     Visibility="{Binding IsPage1, Converter={StaticResource BoolToVis}}" />
-            <Button DockPanel.Dock="Right" Content="{views:Loc Дальше}" MinWidth="120" Padding="0,7" views:ActionButton.IsAction="True"
+            <Button ToolTip="Ctrl+Enter" DockPanel.Dock="Right" Content="{views:Loc Дальше}" MinWidth="120" Padding="0,7" views:ActionButton.IsAction="True"
                     Command="{Binding ShowCommand}"
                     Visibility="{Binding IsPage2, Converter={StaticResource BoolToVis}}" />
-            <Button DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="0,7"
-                    Command="{Binding BackCommand}"
-                    Visibility="{Binding IsPage2, Converter={StaticResource BoolToVis}}" />
+            <!-- «Назад» – на обеих страницах (решение пользователя, 12.10.2026): с третьего окна – во второе, со второго – в первое,
+                 «Отчёты пользователя» (BackCommand). -->
+            <Button ToolTip="Alt+←" x:Name="BackButton" DockPanel.Dock="Left" Content="{views:Loc Назад}" MinWidth="120" Padding="0,7"
+                    Command="{Binding BackCommand}" />
             <Button DockPanel.Dock="Left" Content="{views:Loc Закрыть}" MinWidth="120" Padding="0,7" Margin="12,0,0,0"
                     Command="{Binding CloseCommand}"
                     Visibility="{Binding IsModalHost, Converter={StaticResource BoolToVis}}" />

@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Data.OleDb;
 using AL.Data;
 using AL.Services;
 using Xunit;
@@ -45,7 +42,7 @@ public sealed class SplitInheritsPriceTests : IDisposable
 
     private object? Scalar(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -59,7 +56,7 @@ public sealed class SplitInheritsPriceTests : IDisposable
 
     private void Run(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -91,7 +88,7 @@ public sealed class SplitInheritsPriceTests : IDisposable
     private void UserPrice(string name, decimal price)
     {
         Run($"UPDATE [{PriceCatalog.OwnerTable}] SET [{PriceCatalog.Price}] = ? WHERE [ID] = ?", price, CatalogRef(name));
-        _db.Repo.ArchivePrice(name, price, null, null, Moment());
+        _db.Repo.ArchivePrice(name, price, FactorValues.Empty, Moment());
     }
 
     private decimal? CatalogPrice(string name)

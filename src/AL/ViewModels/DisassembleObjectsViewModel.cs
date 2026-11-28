@@ -1,6 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using System.Data;
 using AL.Data;
 using AL.Services;
 
@@ -16,6 +14,9 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed class DisassembleObjectsViewModel : CurrentObjectsViewModel
 {
+    /// <summary>Абстрактный не разбирают (решение пользователя, 04.10.2026).</summary>
+    protected override bool AllowsAbstract => false;
+
     private readonly IShellHost _shell;
 
     public DisassembleObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
@@ -36,10 +37,7 @@ public sealed class DisassembleObjectsViewModel : CurrentObjectsViewModel
     protected override int? LockedPlanned => PlannedNotObligation;
 
     /// <summary>Подпись только в левом меню (заголовок окна и прочее — по <see cref="Title"/>).</summary>
-    public override string MenuTitle => "5. Разобрать/Вынуть";
-
-    /// <summary>Экран принимает перетаскивание: он умеет работать с выбранными объектами.</summary>
-    public override bool AcceptsDroppedObjects => true;
+    public override string MenuTitle => "4. Разобрать/Вынуть";
 
     // Денежные объекты (правила г/д): разбирать нельзя (к тому же они всегда элементарные).
     protected override bool AllowsMoney => false;
@@ -97,9 +95,12 @@ public sealed class DisassembleObjectsViewModel : CurrentObjectsViewModel
     /// </summary>
     protected override bool RememberFilter => false;
 
+    /// <summary>Переключатель «Разделить» новой кнопки (ставит и снимает ObjectMenuViewModel; 27.10.2026) – окну выбора.</summary>
+    public DivideSwitch? Switch { get; set; }
+
     public override bool RunSelectionAction(IReadOnlyList<DataRowView> rows)
     {
-        if (rows.Count == 0)
+        if (rows.Count == 0 || RejectNegativeSelection(rows))
         {
             return false;
         }
@@ -133,14 +134,20 @@ public sealed class DisassembleObjectsViewModel : CurrentObjectsViewModel
             return false;
         }
 
-        var parts = new DisassemblePartsViewModel(Repo, AppState, Dialog, _shell, id);
-        if (!parts.Load())
+        // Область чтения (07.10.2026): окно при открытии спрашивает одни и те же поля и названия – раз.
+        DisassemblePartsViewModel parts;
+        using (Repo.ReadMemo())
         {
-            return false;
+            parts = Switch?.Editor as DisassemblePartsViewModel ?? new DisassemblePartsViewModel(Repo, AppState, Dialog, _shell, id) { Switch = Switch };
+            if (Switch?.Editor is null && !parts.Load())
+            {
+                return false;
+            }
         }
 
         // Разборка записывается из третьего окна; при успехе окно выбора закрывается
         // с true — тогда список объектов устарел и его нужно перечитать.
+        if (Switch is { } sw) sw.Editor = parts;
         if (_shell.ShowModal(parts) == true)
         {
             Load();

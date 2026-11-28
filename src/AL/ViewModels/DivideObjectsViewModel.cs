@@ -11,6 +11,9 @@ namespace AL.ViewModels;
 /// </summary>
 public sealed class DivideObjectsViewModel : SplitObjectsViewModel
 {
+    /// <summary>Абстрактный делится по количеству, как штучный (решение пользователя, 04.10.2026).</summary>
+    protected override bool AllowsAbstract => true;
+
     public DivideObjectsViewModel(IReferenceRepository repo, IAppState appState, IDialogService dialog,
         IShellHost shell)
         : base(repo, appState, dialog, shell)
@@ -19,7 +22,7 @@ public sealed class DivideObjectsViewModel : SplitObjectsViewModel
 
     public override string Title => "4. Разделить";
 
-    public override string MenuTitle => "4. Разделить по количеству";
+    public override string MenuTitle => "3. Разделить по количеству";
 
     public override string MergeActionText => "Выбрать для разделения";
 

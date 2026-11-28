@@ -1,11 +1,6 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
-using System.Data.OleDb;
 using System.Globalization;
-using System.Linq;
-using AL.Data;
 using AL.Services;
 using AL.ViewModels;
 using Xunit;
@@ -76,10 +71,6 @@ public sealed class MassAddAutoMergeTests : IDisposable
         public bool CreatePacketFields { get; set; }
         public bool RenameConflictingObjects { get; set; }
         public bool ShowWorkTime { get; set; }
-        public bool ShowElementaryIcon { get; set; }
-        public bool ShowSimpleIcon { get; set; }
-        public bool ShowNonPlannedIcon { get; set; }
-        public bool ShowUserTypeIcon { get; set; }
         public int TreeDepth { get; set; } = 10;
         public bool UseSystemTime { get; set; } = true;
         public bool UseCustomTime { get; set; }
@@ -96,7 +87,7 @@ public sealed class MassAddAutoMergeTests : IDisposable
 
     private List<int> Ints(string sql, params object[] args)
     {
-        using var conn = new OleDbConnection($"Provider={_db.DbOptions.Provider};Data Source={_db.DbOptions.Path}");
+        using var conn = new OleDbConnection(_db.ConnectionString);
         conn.Open();
         using var cmd = new OleDbCommand(sql, conn);
         foreach (var a in args)
@@ -207,5 +198,56 @@ public sealed class MassAddAutoMergeTests : IDisposable
 
         Assert.Equal(Count, mergedNames.Count);
         Assert.Empty(_dialog.Messages);
+    }
+    // ---------------- ТЕСТ 167: пакетная запись «Добавить» (ускорение, 07.10.2026) ----------------
+
+    /// <summary>Записать вкладки окном (название и количество); возвращает, записалось ли.</summary>
+    private bool AddViaWindow(params (string Name, string Qty)[] items)
+    {
+        var catalog = new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, _dialog, shell: null!);
+        catalog.Load();
+        var w = new AddOperationViewModel(catalog, _db.Repo, new State { CurrentSubjectId = _db.Me }, _dialog, _shell);
+        var level = w.BuildOperationLevelFields();
+        var tabs = new List<(IReadOnlyList<FieldEntry>, DataRowView?)>();
+        foreach (var (name, qty) in items)
+        {
+            var tab = w.BuildOperationFieldsFor(null);
+            Named(tab, "Название").Value = name;
+            Named(tab, "Количество").Value = qty;
+            tabs.Add((tab, null));
+        }
+
+        // «Принудительный расчёт трудовой стоимости» снимает TestBase (07.10.2026).
+        return w.CommitObjects(tabs, level);
+    }
+
+    private int CatalogCount(string name)
+        => Ints("SELECT COUNT(*) FROM [Справочник объектов] WHERE [Название] = ?", name).Single();
+
+    /// <summary>
+    /// а) Одно новое название на двух вкладках: в «Свойствах объектов» заводится ОДИН раз (пакетное заведение названий),
+    /// объекты соединяются в одну кучу, её партии – оба поступления.
+    /// </summary>
+    [Fact]
+    public void Тест167_а_одно_новое_название_на_двух_вкладках()
+    {
+        Assert.True(AddViaWindow(("Гвоздь", "3"), ("Гвоздь", "4")), string.Join(" | ", _dialog.Messages));
+        Assert.Equal(1, CatalogCount("Гвоздь"));
+        Assert.Equal((1, 7), Live()["Гвоздь"]);
+
+        var heap = _db.LiveObjectIds().Single();
+        var lots = Ints("SELECT [Количество] FROM [Фифо] WHERE [Объект] = ? AND [Выбыл] IS NULL ORDER BY [ID]", heap);
+        Assert.Equal(new[] { 3, 4 }, lots);
+    }
+
+    /// <summary>
+    /// б) Отказ на последней вкладке: названия первых в справочнике НЕ остаются (их заводят после проверки всех вкладок).
+    /// </summary>
+    [Fact]
+    public void Тест167_б_отказ_на_последней_вкладке_не_заводит_названий()
+    {
+        Assert.False(AddViaWindow(("Шуруп", "5"), ("Дюбель", "-1")));
+        Assert.Equal(0, CatalogCount("Шуруп"));
+        Assert.Empty(_db.LiveObjectIds());
     }
 }

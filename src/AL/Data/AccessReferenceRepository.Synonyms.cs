@@ -1,7 +1,4 @@
-using System;
-using System.Collections.Generic;
 using System.Data.OleDb;
-using System.Linq;
 
 namespace AL.Data;
 
@@ -30,28 +27,9 @@ public sealed partial class AccessReferenceRepository
     private const string SynValue = "Значение";
     private const string SynText = "Синоним";
 
-    /// <summary>Гарантировать таблицу синонимов (создаётся при первом обращении).</summary>
-    private void EnsureSynonymsTable()
-    {
-        try
-        {
-            var tables = GetTableNames();
-            if (!tables.Any(t => string.Equals(t, SynonymsTable, StringComparison.OrdinalIgnoreCase)))
-            {
-                ExecuteDdl($"CREATE TABLE {Q(SynonymsTable)} ([ID] AUTOINCREMENT PRIMARY KEY, "
-                           + $"{Q(SynField)} TEXT(255), {Q(SynValue)} TEXT(255), {Q(SynText)} TEXT(255))");
-            }
-        }
-        catch
-        {
-            // не удалось создать — синонимы просто не будут работать; не критично
-        }
-    }
-
     /// <inheritdoc />
     public IReadOnlyList<SynonymRow> GetAllSynonyms()
     {
-        EnsureSynonymsTable();
         var list = new List<SynonymRow>();
         try
         {
@@ -82,7 +60,6 @@ public sealed partial class AccessReferenceRepository
             return Array.Empty<SynonymRow>();
         }
 
-        EnsureSynonymsTable();
         var list = new List<SynonymRow>();
         try
         {
@@ -116,7 +93,6 @@ public sealed partial class AccessReferenceRepository
         var s = (synonym ?? string.Empty).Trim();
         CheckSynonym(f, v, s, exceptId: 0);
 
-        EnsureSynonymsTable();
         using var conn = OpenConnection();
         using (var ins = new OleDbCommand(
                    $"INSERT INTO {Q(SynonymsTable)} ({Q(SynField)}, {Q(SynValue)}, {Q(SynText)}) VALUES (?, ?, ?)", conn))
@@ -150,7 +126,6 @@ public sealed partial class AccessReferenceRepository
     /// <inheritdoc />
     public void DeleteSynonym(int id)
     {
-        EnsureSynonymsTable();
         using var conn = OpenConnection();
         using var cmd = new OleDbCommand($"DELETE FROM {Q(SynonymsTable)} WHERE [ID] = ?", conn);
         cmd.Parameters.Add("?", OleDbType.Integer).Value = id;
@@ -167,7 +142,6 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        EnsureSynonymsTable();
         try
         {
             using var conn = OpenConnection();
@@ -192,7 +166,6 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        EnsureSynonymsTable();
         try
         {
             using var conn = OpenConnection();
@@ -217,7 +190,6 @@ public sealed partial class AccessReferenceRepository
             return;
         }
 
-        EnsureSynonymsTable();
         try
         {
             using var conn = OpenConnection();

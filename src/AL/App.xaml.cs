@@ -1,5 +1,3 @@
-using System;
-using System.Threading;
 using System.Windows;
 using AL.Data;
 using AL.Services;
@@ -27,8 +25,12 @@ public partial class App : Application
     private Mutex? _singleInstanceMutex;
     private EventWaitHandle? _activateEvent;
     private RegisteredWaitHandle? _activateWait;
+    private Views.SplashWindow? _startupSplash;
 
     private bool _hostStarted;
+    private const string ImportMessageVariable = "AL_IMPORT_COMPLETED_MESSAGE";
+    private const string RestartParentVariable = "AL_RESTART_PARENT_PID";
+    private string? _importMessage;
 
     // ⚠️ ОБРАБОТЧИК КАЛЕНДАРЯ ПЕРЕЕХАЛ вместе со своей разметкой в общий словарь оформления
     // (см. Resources/Styles.xaml и Styles.xaml.cs): разметка окна приложения ушла туда целиком.
@@ -45,6 +47,20 @@ public partial class App : Application
         // единственности): если сбой случится здесь, запись ляжет в хвост прошлого сеанса.
         // Это лучше, чем ничего, а при нормальном запуске хвост тут же и стирается.
         HookCrashHandlers();
+
+        // При перезапуске прежнее окно сначала закрывается и сохраняет профиль.
+        // Новый экземпляр до этого не читает настройки и не показывает окна.
+        var restartParent = Environment.GetEnvironmentVariable(RestartParentVariable);
+        Environment.SetEnvironmentVariable(RestartParentVariable, null);
+        if (int.TryParse(restartParent, out var parentId) && parentId != Environment.ProcessId)
+        {
+            try
+            {
+                using var parent = System.Diagnostics.Process.GetProcessById(parentId);
+                parent.WaitForExit();
+            }
+            catch (ArgumentException) { /* прежний экземпляр уже закрылся */ }
+        }
 
         // КАКУЮ БАЗУ ОТКРЫВАЕМ — ДО СБОРКИ КОНТЕЙНЕРА, и это обязательно: контейнер тут же
         // читает настройки базы, а OnStartup случится позже. Аргументы берём у среды, а не у
@@ -140,9 +156,9 @@ public partial class App : Application
             System.Windows.Input.Mouse.OverrideCursor = null;
 
             MessageBox.Show(
-                "Произошёл сбой, работа программы прервана.\n\n"
-                    + "Журнал сеанса сохранён:\n" + DebugLog.Locations
-                    + "\n\nПришлите этот файл – по нему видно, что случилось.",
+                SystemMessageText.SingleParagraph("Произошёл сбой, работа программы прервана. "
+                    + "Журнал сеанса сохранён: " + DebugLog.Locations
+                    + " Пришлите этот файл – по нему видно, что случилось."),
                 "AL", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch
@@ -222,6 +238,10 @@ public partial class App : Application
     {
         // ПРОМЕЖУТОК СПРАВА ПРИ СУЖЕНИИ СТОЛБЦА — у всех таблиц приложения (тест пользователя № 43).
         AL.Views.ColumnResizeGap.Register();
+        // Число не влезает в столбец – звёздочки (решение пользователя, 02.10.2026).
+        AL.Views.NumberOverflowStars.Register();
+        // При листании формы выделена та же строка-поле (решение пользователя, 03.10.2026).
+        AL.Views.FormRowMemory.Register();
 
         // ОДИН ЭКЗЕМПЛЯР — НА ОДНУ БАЗУ. Если программа уже запущена НА ЭТОЙ ЖЕ базе, просим тот
         // экземпляр показать своё окно и молча выходим: две программы над одним файлом Access —
@@ -284,12 +304,12 @@ public partial class App : Application
         _primaryInstance = true;
         DebugLog.Reset(databasePath);
         DebugLog.Write("запуск");
+        AL.Data.DbCounter.ReportWhenIdle("запуск");
+        // Сторож зависаний окна (просьба пользователя, 09.10.2026): «ЗАВИСАНИЕ» в журнале – что делалось, что шло в базе.
+        UiFreezeWatch.Start(Dispatcher);
 
         // ЯЗЫК ИНТЕРФЕЙСА — до построения окон: надписи разметки читаются при их создании.
         Lang.Init();
-
-        // ПЕРЕИМЕНОВАННЫЕ ОПЕРАЦИИ: снять устаревшие умолчания (см. RepairRenamedComments).
-        OperationDefaults.RepairRenamedComments();
 
         // Первый экземпляр: слушаем сигнал активации от последующих запусков (в фоне).
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, eventName);
@@ -304,6 +324,14 @@ public partial class App : Application
         // при установленном 32-битном тоже поймается. Предупреждаем и продолжаем — экраны и
         // так покажут ошибку, но текст здесь понятнее.
         CheckRequiredComponents();
+
+        // ЗАСТАВКА (просьба пользователя, 11.10.2026) – после проверки компонентов (её сообщение не прячется за заставкой).
+        // При обычном старте остаётся до первого входа, чтобы меню не мелькало перед карточкой «Войти».
+        _importMessage = Environment.GetEnvironmentVariable(ImportMessageVariable);
+        Environment.SetEnvironmentVariable(ImportMessageVariable, null);
+        var splash = string.IsNullOrEmpty(_importMessage) ? new Views.SplashWindow() : null;
+        _startupSplash = splash;
+        if (splash is not null) ShowStartupWindow(splash);
 
         await _host.StartAsync();
         _hostStarted = true;
@@ -322,7 +350,20 @@ public partial class App : Application
         try
         {
             var repo = _host.Services.GetRequiredService<IReferenceRepository>();
+            var freshDatabase = false;
+            if (Operators.SignInEnabled)
+            {
+                var resolvedPath = repo.ResolvedDbPath;
+                var options = _host.Services.GetRequiredService<IOptions<DatabaseOptions>>().Value;
+                freshDatabase = !System.IO.File.Exists(resolvedPath)
+                    || (AppInstance.IsProgramBase && DbGuard.IsPackagedSeed(resolvedPath, options.SeedSha256));
+            }
+
             repo.EnsureDatabaseFile();  // первый запуск: скопировать эталон в рабочую папку
+
+            // КОНТРОЛЬ ВНЕШНИХ ИЗМЕНЕНИЙ (решение пользователя, 24.10.2026) – ДО ВСЯКОЙ ЗАПИСИ программы в базу (ниже она заводит
+            // субъекта, «Я сам», валюту): сверка с отпечатком, записанным при прошлом закрытии.
+            _externalChange = Operators.SignInEnabled && DbGuard.CheckAtStartup(repo, freshDatabase);
 
             // АВТОЗАМЕНА СИНОНИМОВ — кэш читает таблицу «Синонимы» через репозиторий, лениво,
             // при первом вписанном значении (см. SynonymBook).
@@ -333,9 +374,15 @@ public partial class App : Application
             AL.Services.DownloadFolder.Individual = new AL.Services.IndividualFolders(repo);
             repo.EnsureSelfSubject();   // хотя бы один субъект — без него программе не с кем работать
 
+            // «Я САМ» – ОБЪЕКТ ПО УМОЛЧАНИЮ (субъектный формат, решение пользователя, 05.10.2026): не в эталоне
+            // (готовая версия требует пустой базы), а при запуске; есть – ничего не делается.
+            try { repo.EnsureSelfSubjectObject(); }
+            catch (Exception ex) { AL.Services.DebugLog.Write($"«Я сам» объектом не заведён: {ex.Message}"); }
+
             // ОСНОВНАЯ ВАЛЮТА — В СЛОВАРЕ «ВАЛЮТЫ» С ПЕРВОГО ЗАПУСКА (решение пользователя): у новой
             // базы параметр равен «Рубли», а словарь пуст, и до захода в «Параметры системы» валюты
             // не было ни в списках, ни в словаре справочника. Значение уже есть — записи нет.
+            AL.Services.UserSettings.Current.EnsureMainCurrency(); // пустая – «Рубли» (06.10.2026)
             repo.AddCurrencyToDictionary(AL.Services.UserSettings.Current.MainCurrency);
 
             // ТЕКУЩИЙ СУБЪЕКТ НА СТАРТЕ — ТОТ ЖЕ, ЧТО В ПРОШЛОМ СЕАНСЕ: работают обычно за
@@ -364,10 +411,45 @@ public partial class App : Application
 
             // Напоминание о расчётной валюте денежных объектов: запоминаем рубеж (что в базе
             // уже есть), чтобы напоминать только о ВНОВЬ созданных.
+            // Абстрактные названия – для значка «Фт» и запретов окон (решение пользователя, 04.10.2026).
+            AbstractNames.Init(repo);
+            // Единицы для показа величин в просмотрщиках (новый интерфейс величин, 05.10.2026).
+            AL.Data.UnitShow.Init(repo);
+            UnitSelection.Show = field => UnitSelection.Open(field, repo,
+                _host.Services.GetRequiredService<IShellHost>(), _host.Services.GetRequiredService<IDialogService>());
+            SubjectSelection.Show = field => SubjectSelection.Open(field, repo,
+                _host.Services.GetRequiredService<IShellHost>(), _host.Services.GetRequiredService<IDialogService>());
+            // Картинки объектов хранятся внутри программы; внешние базы имеют отдельные подпапки профилей.
+            ObjectPictures.Init(repo.ResolvedDbPath);
+
+            // Отчёты готовой версии (решение пользователя, 16.10.2026): из файла рядом с программой – каждый один раз.
+            DefaultReports.Apply(DefaultReports.ProgramFile);
+            // Картинки иконок готовой версии (решение пользователя, 23.10.2026): в pics – один раз; очистка базы их восстанавливает.
+            DefaultPictures.InstallOnce();
+
             MoneyObjectNotice.Init(repo,
                 _host.Services.GetRequiredService<IDialogService>(),
                 _host.Services.GetRequiredService<IShellHost>(),
-                _host.Services.GetRequiredService<ObjectsRefViewModel>());
+                _host.Services.GetRequiredService<SettingsViewModel>().PriceObjects); // валюта и цена – в «Цене и коэффициентах» (06.10.2026)
+
+            // Цена новых названий при «Принудительном расчёте трудовой стоимости» (01.10.2026): тот же приём.
+            NewNamePriceNotice.Init(repo,
+                _host.Services.GetRequiredService<IDialogService>(),
+                _host.Services.GetRequiredService<IShellHost>());
+            // С 09.10.2026 цена (у денежного – валюта) нового названия обязательна и пишется транзакцией действия: репозиторий
+            // спрашивает её перед фиксацией (IReferenceRepository.PriceRequestHandler).
+            repo.PriceRequestHandler = NewNamePriceNotice.Request;
+
+            // «Сохранить как шаблон» в окнах выполнения операций (решение пользователя, 22.10.2026).
+            TemplateSaving.Init(repo, _host.Services.GetRequiredService<IDialogService>());
+
+            // Извещения «чужим» (решение пользователя, 12.10.2026): блоки, бывшие в базе при запуске, извещений не дают.
+            AL.Services.Exchange.DealFlow.Init(repo, _host.Services.GetRequiredService<IDialogService>());
+
+            // Перенос связи с субъектом на одноимённый итоговый объект (решение пользователя, 10.10.2026) – вопрос в момент
+            // записи действия, перед фиксацией её транзакции (SubjectLink.TransferQuestion; «Да» – перенести).
+            var linkDialog = _host.Services.GetRequiredService<IDialogService>();
+            repo.SubjectLinkQuestion = question => linkDialog.Confirm(question);
         }
         catch
         {
@@ -399,9 +481,98 @@ public partial class App : Application
         };
         mainWindow.ContentRendered += rendered;
 
-        mainWindow.Show();
+        // ВХОД В СИСТЕМУ (24.10.2026) – первым делом при загрузке главного окна, ДО восстановления открытой страницы: иначе
+        // сперва мелькала её таблица (замечание пользователя).
+        Views.MainWindow.StartupGate = Operators.SignInEnabled || !string.IsNullOrEmpty(_importMessage)
+            ? ShowStartupGate : null;
+
+        // Главное окно – главное и для приложения. При первом входе показываем его только вместе с карточкой входа.
+        MainWindow = mainWindow;
+        // Входная карточка должна быть первым окном после заставки. Главное окно уже готово,
+        // но до появления карточки оно прозрачно — пользователь не увидит пустое меню.
+        if (splash is not null) await splash.FinishAsync(hide: false);
+        var hasStartupGate = Views.MainWindow.StartupGate is not null;
+        if (hasStartupGate)
+        {
+            mainWindow.Opacity = 0;
+        }
+
+        ShowStartupWindow(mainWindow, activate: !hasStartupGate);
+        if (!hasStartupGate)
+        {
+            splash?.Close();
+            _startupSplash = null;
+        }
 
         base.OnStartup(e);
+    }
+
+    /// <summary>Данные базы изменены вне программы (DbGuard): сообщение – перед окном входа.</summary>
+    private bool _externalChange;
+
+    /// <summary>
+    /// ПОСЛЕ ЗАПУСКА (регистрация, решения пользователя, 24.10.2026): сообщение о внешнем изменении базы, затем «Войти в Систему» –
+    /// меню заблокировано, пока оператор не вошёл; не вошёл («Покинуть Систему», закрытие окна) – программа закрывается (false).
+    /// </summary>
+    private bool ShowStartupGate()
+    {
+        var dialog = _host.Services.GetRequiredService<IDialogService>();
+        if (!string.IsNullOrEmpty(_importMessage))
+        {
+            var message = _importMessage;
+            _importMessage = null;
+            RevealStartupWindow();
+            dialog.ShowMessage(message);
+        }
+
+        if (!Operators.SignInEnabled) return true;
+
+        if (_externalChange)
+        {
+            RevealStartupWindow();
+            dialog.ShowMessage(DbGuard.Message);
+        }
+
+        var shell = _host.Services.GetRequiredService<IShellHost>();
+        var repo = _host.Services.GetRequiredService<IReferenceRepository>();
+        var panel = new LoginPanel(repo, dialog, shell);
+        panel.Loaded += (_, _) => RevealStartupWindow();
+        if (shell.ShowModal(panel) != true && panel.Result is null)
+        {
+            Shutdown();
+            return false;
+        }
+
+        return true;
+    }
+
+    private void RevealStartupWindow()
+    {
+        if (MainWindow is not null)
+        {
+            MainWindow.Opacity = 1;
+            RestoreStartupWindow(MainWindow);
+        }
+
+        _startupSplash?.Close();
+        _startupSplash = null;
+    }
+
+    // Windows может передать первому окну команду запуска «свёрнуто».
+    // Восстанавливаем состояние ПОСЛЕ Show, сохраняя выбранное пользователем развёрнутое окно.
+    internal static void ShowStartupWindow(Window window, bool activate = true)
+    {
+        var state = window.WindowState == WindowState.Minimized ? WindowState.Normal : window.WindowState;
+        window.Show();
+        window.WindowState = state;
+        if (activate) window.Activate();
+    }
+
+    private static void RestoreStartupWindow(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized)
+            window.WindowState = UserSettings.Current.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
+        window.Activate();
     }
 
     /// <summary>Поднять главное окно на передний план (по сигналу от второго запуска).</summary>
@@ -414,7 +585,7 @@ public partial class App : Application
 
         if (MainWindow.WindowState == WindowState.Minimized)
         {
-            MainWindow.WindowState = WindowState.Normal;
+            MainWindow.WindowState = UserSettings.Current.WindowMaximized ? WindowState.Maximized : WindowState.Normal;
         }
 
         MainWindow.Show();
@@ -449,10 +620,10 @@ public partial class App : Application
         // Предупреждение показывается при запуске, под колесиком ожидания, — на время вопроса снимаем.
         using var _ = UiBusy.Suspend();
         MessageBox.Show(
-            "На компьютере не хватает компонентов, необходимых для работы программы:\n"
-            + string.Join("\n", missing)
-            + "\nБез них программа не сможет открыть базу данных. Установите недостающее "
-            + "и запустите программу снова.",
+            SystemMessageText.SingleParagraph("На компьютере не хватает компонентов, необходимых для работы программы: "
+            + string.Join(" ", missing)
+            + " Без них программа не сможет открыть базу данных. Установите недостающее "
+            + "и запустите программу снова."),
             "AL – не хватает компонентов",
             MessageBoxButton.OK, MessageBoxImage.Warning);
     }
@@ -489,7 +660,7 @@ public partial class App : Application
     /// репозитория помнят прежнюю базу, и честнее начать сеанс заново, чем чистить их поштучно.
     /// Защёлку одного экземпляра отпускаем ДО запуска нового, иначе он счёл бы себя лишним.
     /// </summary>
-    public void Restart()
+    public void Restart(bool databaseCleared = false, string? importMessage = null)
     {
         _activateWait?.Unregister(null);
         _activateWait = null;
@@ -507,11 +678,18 @@ public partial class App : Application
         _singleInstanceMutex?.Dispose();
         _singleInstanceMutex = null;
 
+        // Состояние базы – до запуска нового экземпляра: он сверит его первым делом (DbGuard).
+        DbGuard.Close(databaseCleared);
+
         var start = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        start.Environment[RestartParentVariable] = Environment.ProcessId.ToString();
         foreach (var arg in Environment.GetCommandLineArgs()[1..])
         {
             start.ArgumentList.Add(arg);
         }
+
+        if (importMessage is not null)
+            start.Environment[ImportMessageVariable] = importMessage;
 
         System.Diagnostics.Process.Start(start);
         Shutdown();
@@ -529,6 +707,8 @@ public partial class App : Application
         {
             // Дежурное соединение с базой закрываем сразу: после await выход может не дождаться
             // _host.Dispose, а движок Access лучше отпускать явно.
+            // Отпечаток данных базы при закрытии (DbGuard, 24.10.2026) – пока соединение живо.
+            DbGuard.Close();
             (_host.Services.GetService<IReferenceRepository>() as IDisposable)?.Dispose();
 
             await _host.StopAsync();
