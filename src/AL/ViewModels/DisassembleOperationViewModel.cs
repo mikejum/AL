@@ -347,7 +347,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         var before = new SplitPartRowViewModel(_source.Name, editable: false, Measures.All, withFlags: true,
             // «Рв» — СТРОКОЙ ФОРМЫ. На этой стороне показывается только форма (объект один),
             // и без этого рабочее время не показалось бы нигде: столбец таблицы сюда не попадает.
-            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         before.SetFlags(_source.Composite, _source.Complex);
         before.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _source.ObjectId).Value;
         // «Пл» — разряд объекта: тот же расчёт, что во всех списках Системы.
@@ -611,7 +611,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             // окно, ни строка — величина осталась бы пустой навсегда, а пустое число читается
             // как НОЛЬ. Пустой столбец «Рв» в таблице этой стороны — та же беда, и правится
             // она расчётом доли труда, а не заведением ещё одной пустой строки.
-            currencyNames: CurrencyNames, withPlanned: true);
+            currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         row.SetFlags(composite, complex);
 
         // СЛУЖЕБНЫЕ ПОЛЯ «СТАНЕТ» (ошибка, найденная пользователем 14.09.2026): общая разметка с
@@ -678,7 +678,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
             Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _source.Planned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _source.EditDate, DateFormat, _source.Planned)
         });
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(5, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(5, FComment) });
 
         // УМОЛЧАНИЯ СВОЙСТВ — ИЗ СТРОК «Разобрать» (тест пользователя № 28, 14.09.2026): прежде
         // умолчание подставлялось только комментарию, а свойства операции и фаз приходили пустыми.
@@ -709,7 +709,7 @@ public sealed partial class DisassembleOperationViewModel : ObservableObject, IB
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields, 5);
+        Labour.AddTo(Fields, 5, _repo);
     }
 
     // ==================== Правка суммы ====================

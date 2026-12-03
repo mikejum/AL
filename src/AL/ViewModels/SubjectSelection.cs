@@ -15,7 +15,9 @@ public static class SubjectSelection
         var panel = new SubjectPickPanel(repo, shell, dialog);
         if (shell.ShowModal(panel) != true || panel.ChosenId == 0) return;
 
-        field.Suggestions = field.IsLinkChoice
+        field.Suggestions = field.Suggestions is SubjectChoiceSuggestions
+            ? new SubjectChoiceSuggestions(repo.GetSubjectNameMap().Values)
+            : field.IsLinkChoice
             ? new[] { Lang.T(SubjectLink.NoLink) }.Concat(repo.GetSubjectNameMap().Values
                 .Where(n => n.Length > 0).Distinct(StringComparer.CurrentCultureIgnoreCase)
                 .OrderBy(n => n, StringComparer.CurrentCulture)).ToList()

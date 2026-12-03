@@ -27,5 +27,9 @@ public sealed class BalanceReportStatusTests
             BalanceReportStatus.Of(P(null, to, BalanceReportSetupViewModel.DefaultPeriod, composite: true, quantity: ">0")));
         Assert.Equal("← 11-01-2023 12:37   Пл = \"фактический\"",
             BalanceReportStatus.Of(P(null, to, BalanceReportSetupViewModel.DefaultPeriod, planned: CurrentObjectsViewModel.PlannedActual)));
+        Assert.Equal("← 11-01-2023 12:37   Сс = \"связано\"",
+            BalanceReportStatus.Of(P(null, to, BalanceReportSetupViewModel.DefaultPeriod) with { FilterSubjectLink = true }));
+        Assert.Equal("← 11-01-2023 12:37   Сс = \"связано\"",
+            BalanceReportStatus.Of(P(null, to, BalanceReportSetupViewModel.DefaultPeriod) with { FilterSubjectLink = true }));
     }
 }

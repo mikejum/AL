@@ -1309,6 +1309,9 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
             // захватывает conn/tx/subj и имена таблиц.
             void MergeIfIdentical(int addedObjId, int objRef, DateTime editDate, Amounts added, double addedWork, bool isFuture)
             {
+                // Поступление сохраняет заданную дату, а фактические объекты соединяются
+                // текущим моментом регистрации. У плановых дата остаётся общим сроком.
+                var mergeDate = isFuture ? editDate : operationDate;
                 // ЗАРЕЗЕРВИРОВАННЫЙ НЕ АВТО-СОЕДИНЯЕТСЯ (решение пользователя, 12.09.2026) – но добавляемый объект только что
                 // записан этим же действием без ссылки резерва, он всегда свободен: читать поле незачем (ускорение,
                 // 07.10.2026). Резерв ему ставит авто-резервирование в конце действия, после соединения.
@@ -1363,7 +1366,7 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
                     $"ORDER BY [Дата создания] DESC, [ID] DESC", conn, tx))
                 {
                     cmd.Parameters.Add("?", OleDbType.Integer).Value = subj;
-                    cmd.Parameters.Add("?", OleDbType.DBTimeStamp).Value = editDate;
+                    cmd.Parameters.Add("?", OleDbType.DBTimeStamp).Value = mergeDate;
                     cmd.Parameters.Add("?", OleDbType.Integer).Value = objRef;
                     cmd.Parameters.Add("?", OleDbType.Integer).Value = addedObjId;
                     cmd.Parameters.Add("?", OleDbType.Boolean).Value = isFuture;
@@ -1430,7 +1433,7 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
                     ("Плановая", OleDbType.Boolean, isFuture),
                     ("Комментарий", OleDbType.LongVarWChar, OperationDefaults.ForService(20, "Авто-соединение", "[Объекты соединены]")));
 
-                SetDeparted(conn, tx, TblObjects, editDate, addedObjId, foundId);
+                SetDeparted(conn, tx, TblObjects, mergeDate, addedObjId, foundId);
 
                 var causePhaseId = InsertTx(conn, tx, TblPhase,
                     ("Операция", OleDbType.Integer, mergeOpId),
@@ -1444,7 +1447,7 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
                 var newObjId = InsertTx(conn, tx, TblObjects, ObjectFields(mergedAmounts,
                     ("Субъект", OleDbType.Integer, subj),
                     ("Объект", OleDbType.Integer, objRef),
-                    ("Дата создания", OleDbType.DBTimeStamp, editDate),
+                    ("Дата создания", OleDbType.DBTimeStamp, mergeDate),
                     // РАБОЧЕЕ ВРЕМЯ СУММИРУЕТСЯ, как и при обычной сборке (правило «д»):
                     // в кучу сложили два объекта — труд, вложенный в них, сложился тоже.
                     (WorkTimeRule.Column, OleDbType.Double, foundWork + addedWork),
@@ -7160,6 +7163,7 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
     private static int InsertCore(OleDbConnection conn, OleDbTransaction tx, string tableName,
         (string col, OleDbType type, object? val)[] fields, bool returnId)
     {
+        ValidateSubjectFieldValue(conn, tx, tableName, fields);
         // Единственная законная отрицательная запись — ПЛАНОВОЕ УДАЛЕНИЕ: плановый объект
         // с отрицательным показателем (знак свидетельствует о будущем расходе). Такой объект
         // всегда помечается «Плановый» = true. Только для него снимаем защиту от отрицательных;
@@ -7322,8 +7326,11 @@ public sealed partial class AccessReferenceRepository : IReferenceRepository, ID
         void Write(string table, string owner, int id, (int Number, string Case) sc, IEnumerable<(int Id, string Name, bool? Expense)> fields)
         {
             var filled = Filled(table, owner, id);
+            var links = SubjectFieldIds(conn, tx, table == "Значения фазы" ? "Поля фазы" : "Поля операции");
             foreach (var f in fields.Where(f => !filled.Contains(f.Id)))
             {
+                if (links.Contains(f.Id) && !AL.Services.UserSettings.HasDefault(
+                        AL.Services.OperationDefaults.ServicePropertyKey(sc.Number, sc.Case, f.Name))) continue;
                 var value = TextNorm.Normalize(AL.Services.OperationDefaults.ForServiceProperty(sc.Number, sc.Case, f.Name));
                 if (value.Length > 0)
                 {

@@ -671,7 +671,7 @@ public static class EditFlow
         grid.CellStyle = style;
         AppliedMark.AddOrUpdate(grid, style);
 
-        var rowStyle = new Style(typeof(DataGridRow), grid.RowStyle);
+        var rowStyle = new Style(typeof(DataGridRow), grid.RowStyle ?? grid.TryFindResource(typeof(DataGridRow)) as Style);
         var rowSelected = new Trigger { Property = DataGridRow.IsSelectedProperty, Value = true };
         rowSelected.Setters.Add(new Setter(Control.BackgroundProperty, selBrush));
         if (!highlight)

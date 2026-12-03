@@ -699,7 +699,32 @@ public partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Перейти в «Коэффициенты» (с 28.10.2026 – окно под «Настройка → 1. Свойства», своего пункта нет).</summary>
-    private void GoToPricePage() => GoToSettingsPage(_settings.PriceObjects);
+    private void GoToPricePage()
+    {
+        if (ReferenceEquals(Shell.OverlayContent, _settings.Objects))
+        {
+            // Справочник открыт поверх дерева. Сохраняем его в стопке, чтобы обе
+            // кнопки «Назад» возвращали именно в него, с прежним выделением и отбором.
+            var prices = _settings.PriceObjects;
+            var pageBack = prices.PageBack;
+            var showBack = prices.ShowBackButton;
+            try
+            {
+                prices.PageBack = null;
+                prices.ShowBackButton = true;
+                prices.Load();
+                Shell.ShowModal(prices, blocksMenu: false);
+            }
+            finally
+            {
+                prices.PageBack = pageBack;
+                prices.ShowBackButton = showBack;
+            }
+            return;
+        }
+
+        GoToSettingsPage(_settings.PriceObjects);
+    }
 
     /// <summary>Перейти на окно «Настройки» – пункт либо окно без своего пункта (MenuOwner).</summary>
     private void GoToSettingsPage(NavItemViewModel page)

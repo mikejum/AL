@@ -5,19 +5,13 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:views="clr-namespace:AL.Views"
+             views:ExecutionRequiredFields.Enabled="True"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ActualizeDeleteViewModel}"
              Background="{DynamicResource App.Background}">
     <UserControl.Resources>
         <!-- Модель окна для столбцов (они вне дерева элементов): показ О, Д, П – ShownMeasures. -->
         <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
-        <Style x:Key="GridHeaderPink" TargetType="DataGridColumnHeader">
-                <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="#C71585" />
-            <Setter Property="Padding" Value="8,6" />
-        </Style>
 
         <Style x:Key="FieldValueCell" TargetType="TextBlock">
             <Setter Property="Padding" Value="8,0,8,0" />
@@ -150,7 +144,7 @@
                               FontSize="14" RowHeaderWidth="0"
                               ColumnHeaderStyle="{StaticResource GridEditorHeader}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="120"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
@@ -246,7 +240,7 @@
                       FontSize="14" RowHeaderWidth="0"
                       ColumnHeaderStyle="{StaticResource GridEditorHeader}">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
+                    <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource ExecutionFieldCaption}}"
                                         IsReadOnly="True" Width="Auto" MinWidth="140"
                                         ElementStyle="{StaticResource FieldNameCell}" />
                     <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="140"

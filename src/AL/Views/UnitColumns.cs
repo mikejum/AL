@@ -37,6 +37,7 @@ public static class UnitColumns
         }
 
         grid.Loaded += (_, _) => Apply(grid);
+        grid.Columns.CollectionChanged += (_, _) => { if (grid.IsLoaded) Apply(grid); };
         if (grid.IsLoaded)
         {
             Apply(grid);
@@ -50,6 +51,11 @@ public static class UnitColumns
         foreach (var col in grid.Columns)
         {
             var header = Lang.Ru(col.Header as string) ?? col.Header as string ?? string.Empty;
+            if (grid.Items.OfType<IFieldRow>().FirstOrDefault()?.FieldForColumn(header)?.IsHidden == true)
+            {
+                col.Visibility = Visibility.Collapsed;
+                continue;
+            }
             if (header is NumberHeader or UnitHeader or "Ед. измерения")
             {
                 col.Visibility = on ? Visibility.Visible : Visibility.Collapsed;

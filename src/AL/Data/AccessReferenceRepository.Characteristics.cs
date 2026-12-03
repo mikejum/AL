@@ -277,6 +277,12 @@ public sealed partial class AccessReferenceRepository
             ? LoadRefValues(conn, "Справочник объектов", ObjectTraits.Columns)
             : new Dictionary<int, Dictionary<string, string>>();
         var subjRef = LoadRefValues(conn, "Справочник субъектов", subjRefCols);
+        IReadOnlyDictionary<int, string>? linkedSubjectNames = null;
+        string LinkedSubjectName(int id) => (linkedSubjectNames ??= GetSubjectNameMap()).GetValueOrDefault(id, string.Empty);
+        var subjectLinks = GetLinkColumnNames(SubjectSide.Table);
+        foreach (var values in subjRef.Values)
+            foreach (var name in subjectLinks.Where(values.ContainsKey))
+                values[name] = int.TryParse(values[name], out var id) ? LinkedSubjectName(id) : string.Empty;
 
         // «СТАТЬЯ БАЛАНСА» – ПОЛЕ «СТАТЬЯ» ОБЪЕКТА (решение пользователя, 16.10.2026; прежде вычислялась здесь): читается раз, лениво.
         Dictionary<int, int>? articles = null;
@@ -665,10 +671,10 @@ public sealed partial class AccessReferenceRepository
                 else
                 {
                     var fv = rowd.TryGetValue(plan.Char.Name, out var found) ? found : string.Empty;
-                    // ССЫЛКА НА СУБЪЕКТА В ЗАВИСИМОЙ ВЕТВИ (ключ субъекта в записи) – «Свободно»/«Связано» (решение пользователя, 14.10.2026).
+                    // Ссылка хранит ключ; в отчёте показываем имя связанного субъекта.
                     if (GetLinkColumnNames(link.TableName).Contains(plan.Char.Name))
                     {
-                        return int.TryParse(fv, out var linkedSubject) && linkedSubject != 0 ? SubjectLink.LinkedWord : SubjectLink.FreeWord;
+                        return int.TryParse(fv, out var linkedSubject) ? LinkedSubjectName(linkedSubject) : string.Empty;
                     }
 
                     return fv;
@@ -735,13 +741,13 @@ public sealed partial class AccessReferenceRepository
                 // у него есть связь по этому полю («Кабачок»), иначе пусто; связанный субъект и его свойства – «Отношения → Связанные
                 // (поле)». Связь лежит не в столбце справочника, а в «Связях с субъектами» – прежде уровень читал пустой столбец, и всё
                 // уходило в «(н/з)».
-                // С 14.10.2026 – «Свободно»/«Связано» (решение пользователя; SubjectLink.Values): раздел «Связанные» снят.
+                // Ссылочные поля отчёта содержат имена субъектов (02.12.2026).
                 if (c.Category == "Объект" && RootLinkFields().Contains(c.Name))
                 {
                     linkedOf ??= GetSubjectLinks(objectIds.ToList());
                     row[c.Name] = linkedOf.TryGetValue(objectId, out var lm) && lm.TryGetValue(c.Name, out var ls) && ls != 0
-                        ? SubjectLink.LinkedWord
-                        : SubjectLink.FreeWord;
+                        ? LinkedSubjectName(ls)
+                        : string.Empty;
                     continue;
                 }
 

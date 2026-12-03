@@ -59,15 +59,7 @@ public sealed partial class ObjectsRefViewModel : ReferenceTableViewModel
 
     partial void OnFilterArticleChanged(int? value) => ApplyFilter();
 
-    partial void OnFilterObjectTypeChanged(int? value)
-    {
-        if (PriceView && value != Measures.ExceptSubjectCode)
-        {
-            FilterObjectType = Measures.ExceptSubjectCode;
-            return;
-        }
-        ApplyFilter();
-    }
+    partial void OnFilterObjectTypeChanged(int? value) => ApplyFilter();
 
     partial void OnFilterCompositeChanged(bool? value) => ApplyFilter();
 
@@ -89,7 +81,8 @@ public sealed partial class ObjectsRefViewModel : ReferenceTableViewModel
 
     /// <summary>Отборы доступны (всегда: пользователь их и выбирает – рамка у заданного жёлтая).</summary>
     public bool TraitFiltersEnabled => true;
-    public bool ObjectTypeFilterEnabled => !PriceView;
+    public bool ObjectTypeFilterEnabled => true;
+    public bool ShowArticleFilter => !PriceView;
 
     public override bool ShowTraitTools => true;
 
@@ -121,7 +114,7 @@ public sealed partial class ObjectsRefViewModel : ReferenceTableViewModel
                 parts.Add($"[{TraitComplex}] = {(x ? 1 : 0)}");
             }
 
-            if (FilterArticle is { } article)
+            if (ShowArticleFilter && FilterArticle is { } article)
             {
                 parts.Add(article == ObjectArticle.LabourOrConsumptionSubjects
                     ? $"[{TraitArticle}] IN ({ObjectArticle.LabourSubjects}, {ObjectArticle.ConsumptionSubjects})"

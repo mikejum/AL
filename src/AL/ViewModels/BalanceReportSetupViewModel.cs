@@ -1773,7 +1773,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
 
     /// <summary>
     /// Пункты отбора «Пл» — ТЕ ЖЕ, ЧТО В СПИСКАХ ОБЪЕКТОВ (решение пользователя): «Все»,
-    /// «Фактический», «Плановый», «Обязательство», «Пл. необязательство». Прежде здесь стояла
+    /// «Фактический», «Плановый», «Обязательство», «Необязательство». Прежде здесь стояла
     /// двоичная тройка значков (да/нет/все), и один и тот же отбор на разных экранах выглядел
     /// и работал по-разному.
     /// </summary>
@@ -1787,7 +1787,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             new(CurrentObjectsViewModel.PlannedActual, "Фактический"),
             new(CurrentObjectsViewModel.PlannedAny, "Плановый"),
             new(CurrentObjectsViewModel.PlannedObligation, "Обязательство"),
-            new(CurrentObjectsViewModel.PlannedNotObligation, "Пл. необязательство"),
+            new(CurrentObjectsViewModel.PlannedNotObligation, "Необязательство"),
             // ПРОСРОЧЕННОЕ и НЕ ПРОСРОЧЕННОЕ (решение пользователя, 16.09.2026): «Не просроченное»
             // заменило прежнюю галочку «Считать без просроченных» — отбор один и тот же, а место
             // ему на панели отборов, рядом с остальными.
@@ -1843,6 +1843,14 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
 
     [ObservableProperty]
     private string? _filterQuantity;
+    [ObservableProperty] private bool? _filterSubjectLink;
+    public IReadOnlyList<CurrentObjectsViewModel.SubjectLinkFilterChoice> SubjectLinkFilterChoices { get; } = new[]
+    {
+        new CurrentObjectsViewModel.SubjectLinkFilterChoice(null, "Все"),
+        new CurrentObjectsViewModel.SubjectLinkFilterChoice(false, "Не связано"),
+        new CurrentObjectsViewModel.SubjectLinkFilterChoice(true, "Связано")
+    };
+    partial void OnFilterSubjectLinkChanged(bool? value) => SettingsChanged();
 
     /// <summary>Считать БЕЗ просроченных плановых объектов (плановая дата раньше текущего момента).
     /// Имеет смысл, когда в отчёт попадают плановые объекты (мир «оба» или «плановые»).</summary>
@@ -2135,6 +2143,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             FilterPlanned = null;
             FilterReserve = null;
             FilterQuantity = null;
+            FilterSubjectLink = null;
         }
         finally
         {
@@ -4214,6 +4223,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             FilterObjectType: FilterObjectType,
             FilterReserve: FilterReserve,
             FilterQuantity: FilterQuantity,
+            FilterSubjectLink: FilterSubjectLink,
             ExcludeOverdue: ExcludeOverdue,
             PlannedByArrival: PlannedByArrival,
             UseRegistrationMoment: UseRegistrationMoment,
@@ -4467,6 +4477,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             FilterObjectType = FilterObjectType,
             FilterReserveCode = FilterReserve,
             FilterQuantity = FilterQuantity,
+            FilterSubjectLink = FilterSubjectLink,
             ExcludeOverdue = ExcludeOverdue,
             PlannedByArrival = PlannedByArrival,
             UseRegistrationMoment = UseRegistrationMoment,
@@ -4676,6 +4687,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             FilterObjectType = null;
             FilterReserve = null;
             FilterQuantity = null;
+            FilterSubjectLink = null;
             // Нижние чекбоксы по умолчанию: HideEmpty, HideZeroRows – ДА; ExcludeOverdue – НЕТ.
             ExcludeOverdue = false;
             // Плановые — ПО МОМЕНТУ РЕГИСТРАЦИИ (умолчание, как было до 10.09.2026).
@@ -4796,6 +4808,7 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
             FilterObjectType = report.FilterObjectType;
             FilterReserve = report.FilterReserveCode;
             FilterQuantity = report.FilterQuantity;
+            FilterSubjectLink = report.FilterSubjectLink;
             ExcludeOverdue = report.ExcludeOverdue;
             PlannedByArrival = report.PlannedByArrival;
             UseRegistrationMoment = report.UseRegistrationMoment;

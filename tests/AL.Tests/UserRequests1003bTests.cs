@@ -88,7 +88,7 @@ public sealed class UserRequests1003bTests : IDisposable
     {
         var vm = new CurrentObjectsViewModel(_db.Repo, State(), new Dialog(), new Shell());
         var item = vm.PlannedChoices.Single(c => c.Value == CurrentObjectsViewModel.PlannedNotObligation);
-        Assert.Equal("Пл. необязательство", item.Text);
+        Assert.Equal("Необязательство", item.Text);
         Assert.DoesNotContain(vm.PlannedChoices, c => c.Text == "Не обязательство");
     }
 }

@@ -571,8 +571,8 @@ public sealed partial class MergeOperationViewModel : ObservableObject, IWorkTim
         // ПВ И ОВ ВМЕСТО ТРУДА (решение пользователя, 16.10.2026: Труд – расчётный).
         _laborFields = new[]
         {
-            new FieldEntry { Name = AL.Data.Labor.ConsumedShort, Value = string.Empty, IsReadOnly = true },
-            new FieldEntry { Name = AL.Data.Labor.SpentShort, Value = string.Empty, IsReadOnly = true },
+            new FieldEntry { Name = AL.Data.Labor.ConsumedShort, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.ConsumedShort), Value = string.Empty, IsReadOnly = true },
+            new FieldEntry { Name = AL.Data.Labor.SpentShort, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.SpentShort), Value = string.Empty, IsReadOnly = true },
         };
 
         if (AL.Services.UserSettings.Current.ShowWorkTime)
@@ -614,7 +614,7 @@ public sealed partial class MergeOperationViewModel : ObservableObject, IWorkTim
         // них свои.
         var opNumber = _mix ? 6 : 2;
 
-        OperationFields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(opNumber, FComment) });
+        OperationFields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(opNumber, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             OperationFields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(opNumber, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
@@ -635,7 +635,7 @@ public sealed partial class MergeOperationViewModel : ObservableObject, IWorkTim
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ нижней таблицы, за свойствами фаз: это не
         // характеристика фазы или операции, а число самой операции (группы и номера
         // справочного поля у него нет, поэтому в сбор значений оно не попадёт).
-        Labour.AddTo(OperationFields, opNumber);
+        Labour.AddTo(OperationFields, opNumber, _repo);
 
         // Правка вписанного времени тут же меняет «Рв» результата на «Станет»: окно обязано
         // показывать то же число, что запишет база.
@@ -658,7 +658,7 @@ public sealed partial class MergeOperationViewModel : ObservableObject, IWorkTim
                     // Столбец таблицы прячется настройкой сам, а строка формы — нет, и при
                     // выключенном показе в форме стояла бы пустая строка (та же ошибка, что была
                     // с «Контрагентом»).
-                    workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+                    workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
                 row.ValidNumber = _inputFeedback.Reset;
                 row.SetFlags(info.Composite, info.Complex);
                 row.CounterpartyField.Value = info.CounterpartyId == 0 ? string.Empty

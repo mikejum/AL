@@ -7,10 +7,9 @@ using Xunit;
 namespace AL.Tests;
 
 /// <summary>
-/// «ВАЛЮТА» — ПРЯМО НАД «ЦЕНОЙ» В ГЛАВНОЙ ВЕТВИ (решение пользователя, 05.10.2026; прежде – первой под
-/// «Названием», столбцом допсправочника «Названия», решение 15.09.2026). «Валюта» – служебный столбец самого
-/// «Справочника объектов»: в дереве она стоит сразу за «Названием», над «Ценой», и туда же возвращается
-/// после сохранения структуры; под «Названием» её больше нет, там – только пользовательские поля.
+/// «Валюта» остаётся в главной ветви после места хранения. С 02.12.2026 служебная
+/// «Цена» находится под «Названием», перед пользовательскими свойствами.
+/// Порядок столбцов таблицы справочника при этом не меняется.
 /// </summary>
 public sealed class CurrencyFieldOrderTests : IDisposable
 {
@@ -70,20 +69,24 @@ public sealed class CurrencyFieldOrderTests : IDisposable
         => tree.Roots.Single().Children.Select(c => c.Name).ToList();
 
     [Fact]
-    public void В_дереве_Валюта_в_главной_ветви_прямо_над_Ценой()
+    public void В_дереве_Валюта_в_главной_ветви_а_Цена_под_Названием()
     {
-        // С 11.10.2026 сразу под «Названием» – «Место хранения» (решение пользователя); «Валюта» – по-прежнему прямо над «Ценой».
-        var names = RootNames(Tree()).ToList();
+        // С 02.12.2026 цена под названием; валюта остаётся в корне после места хранения.
+        var tree = Tree();
+        var names = RootNames(tree).ToList();
         Assert.Equal("Название", names[0]);
         Assert.Equal("Место хранения", names[1]);
-        Assert.Equal(PriceCatalog.Price, names[names.IndexOf("Валюта") + 1]);
+        Assert.Equal("Валюта", names[2]);
+        Assert.DoesNotContain(PriceCatalog.Price, names);
+        Assert.Equal(PriceCatalog.Price, NameNode(tree).Children[0].Name);
     }
 
     [Fact]
     public void Под_Названием_Валюты_нет()
     {
         var names = NameNode(Tree()).Children.Select(c => c.Name).ToList();
-        Assert.Equal(new[] { NewProperty }, names);
+        Assert.Equal(new[] { PriceCatalog.Price, NewProperty }, names);
+        Assert.DoesNotContain("Валюта", names);
     }
 
     [Fact]

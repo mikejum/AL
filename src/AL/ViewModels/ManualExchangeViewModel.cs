@@ -505,7 +505,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         _transfer = _oneWay;
         _labourHost?.Remove(Labour.Field);
         _labourHost = _oneWay ? GiveOpFields : ReceiveOpFields;
-        Labour.AddTo(_labourHost, _oneWay ? 11 : 12);
+        Labour.AddTo(_labourHost, _oneWay ? 11 : 12, _repo);
         ObjectTabIndex = 1;
         // Не перепривязывать таблицы объектов и их столбцы при смене варианта кнопки.
         OnPropertyChanged(nameof(ShowReceiveSide));
@@ -1127,7 +1127,7 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
             : null;
         if (_labourHost is not null)
         {
-            Labour.AddTo(_labourHost, action);
+            Labour.AddTo(_labourHost, action, _repo);
         }
     }
 
@@ -1206,13 +1206,13 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
         // открытом окне, и остальные наборы полей остались бы без строки «Рв».
         foreach (var record in _giveRecords)
         {
-            WorkRow.Toggle(record, show,
+            WorkRow.Toggle(_repo, record, show,
                 _receive ? string.Empty : AL.Data.WorkTimeRule.Unknown);
         }
 
         foreach (var record in _takeRecords)
         {
-            WorkRow.Toggle(record, show, AL.Data.WorkTimeRule.Unknown);
+            WorkRow.Toggle(_repo, record, show, AL.Data.WorkTimeRule.Unknown);
         }
     }
 
@@ -1221,14 +1221,14 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// «Рв» = 0 — ДЛЯ ПОЛУЧЕНИЯ. Труд с вещью не переходит (правило «в»), так что величина
     /// известна и равна нулю; знак вопроса означал бы «неизвестно», а это неправда.
     /// </summary>
-    private static void AddZeroWorkField(ObservableCollection<FieldEntry> target)
+    private void AddZeroWorkField(ObservableCollection<FieldEntry> target)
     {
         if (!UserSettings.Current.ShowWorkTime)
         {
             return;
         }
 
-        WorkRow.Add(target, string.Empty);   // Пв и Ов вместо Труда (18.10.2026)
+        WorkRow.Add(_repo, target, string.Empty);   // Пв и Ов вместо Труда (18.10.2026)
     }
 
     /// <summary>
@@ -1345,21 +1345,21 @@ public sealed partial class ManualExchangeViewModel : ObservableObject, IWorkTim
     /// <summary>
     /// «Рв» — СПРАВОЧНО и со знаком вопроса, при включённом показе (см. RefreshWorkTime).
     /// </summary>
-    private static void AddWorkField(ObservableCollection<FieldEntry> target)
+    private void AddWorkField(ObservableCollection<FieldEntry> target)
     {
         if (!UserSettings.Current.ShowWorkTime)
         {
             return;
         }
 
-        WorkRow.Add(target, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
+        WorkRow.Add(_repo, target, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
     }
 
-    private static void AddOpFields(ObservableCollection<FieldEntry> target, string now, int opNumber)
+    private void AddOpFields(ObservableCollection<FieldEntry> target, string now, int opNumber)
     {
         target.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now, IsReadOnly = true }));
         target.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = now });
-        target.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(opNumber, FComment) });
+        target.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(opNumber, FComment) });
     }
 
     /// <summary>Свойства операции и своей фазы – строками нижней таблицы стороны (20.10.2026).</summary>

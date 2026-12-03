@@ -437,7 +437,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             // Рабочее время раскладываемого объекта — для столбца «Рв» (только просмотр).
             // Только при включённом показе (см. прочие окна): иначе в форме стояла бы пустая
             // строка «Рабочее время».
-            workTime: _source.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+            workTime: _source.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         row.SetFlags(_source.Composite, _source.Complex);
         row.ValidNumber = _inputFeedback.Reset;
         row.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _sourceId).Value;
@@ -467,7 +467,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             Name = FOpTime, IsDate = true, AllowsFutureMoment = () => _sourcePlanned,
             Value = OperationTimeRule.DefaultText(AppClock.Now, _latestArrival, DateFormat, _sourcePlanned)
         });
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(8, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(8, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(8, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
@@ -486,7 +486,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields, 8);
+        Labour.AddTo(Fields, 8, _repo);
     }
 
     /// <summary>
@@ -526,7 +526,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
             _restored = new SplitPartRowViewModel(restName, editable: true, new[] { _measure }, withFlags: true,
                 nameSuggestions: nameSuggestions,
                 // «Рв» — СПРАВОЧНО и со знаком вопроса (см. ниже, ShowUnknownWork).
-                withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false, currencyNames: CurrencyNames, withPlanned: true);
+                withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             // ПРИЗНАКИ — ТЕ, ЧТО БУДУТ ЗАПИСАНЫ. Остаток из нескольких веществ сплавляется, а
             // сплав — сложный ЭЛЕМЕНТАРНЫЙ объект (так его и пишет репозиторий); остаток из
             // одного вещества — само вещество, у него признаков нет. Прежде окно показывало
@@ -559,7 +559,7 @@ public sealed partial class DecomposeOperationViewModel : ObservableObject, IWor
                 nameSuggestions: nameSuggestions,
                 // «Рв» — СПРАВОЧНО и со знаком вопроса (см. ниже, ShowUnknownWork).
                 withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false,
-                currencyNames: CurrencyNames, withPlanned: true);
+                currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             row.SetFlags(false, false);
             // «Пл» — разряд объекта: тот же расчёт, что во всех списках Системы.
             row.PlannedStatus = ComplectRow.PlannedCode(_source.Planned, _source.Obligation, _source.Deadline ?? DateTime.MaxValue);

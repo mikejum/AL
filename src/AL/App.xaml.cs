@@ -483,7 +483,7 @@ public partial class App : Application
 
         // ВХОД В СИСТЕМУ (24.10.2026) – первым делом при загрузке главного окна, ДО восстановления открытой страницы: иначе
         // сперва мелькала её таблица (замечание пользователя).
-        Views.MainWindow.StartupGate = Operators.SignInEnabled || !string.IsNullOrEmpty(_importMessage)
+        Views.MainWindow.StartupGate = Operators.SignInEnabled || !string.IsNullOrEmpty(_importMessage) || !AppClock.UseSystemTime
             ? ShowStartupGate : null;
 
         // Главное окно – главное и для приложения. При первом входе показываем его только вместе с карточкой входа.
@@ -523,6 +523,12 @@ public partial class App : Application
             _importMessage = null;
             RevealStartupWindow();
             dialog.ShowMessage(message);
+        }
+
+        if (!AppClock.UseSystemTime)
+        {
+            RevealStartupWindow();
+            dialog.ShowMessage("В Параметрах системы установлен произвольный текущий момент. Рекомендуется заменить его на системный.");
         }
 
         if (!Operators.SignInEnabled) return true;

@@ -6,6 +6,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:views="clr-namespace:AL.Views"
+             views:ExecutionRequiredFields.Enabled="True"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ManualExchangeViewModel}"
              Background="{DynamicResource App.Background}">
@@ -138,7 +139,7 @@
                               views:EditFlow.Primary="True"
                               ItemsSource="{Binding ShownGiveFields}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="140"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
@@ -172,7 +173,7 @@
                               views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                               ItemsSource="{Binding ShownReceiveFields}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="140"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
@@ -304,7 +305,7 @@
                               views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                               ItemsSource="{Binding FirstOpFields}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="140"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"
@@ -319,7 +320,7 @@
                               views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                               ItemsSource="{Binding ReceiveOpFields}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="140"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="160"

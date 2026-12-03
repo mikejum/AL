@@ -31,6 +31,25 @@ public interface IWorkTimeAware
 /// </summary>
 public static class WorkRow
 {
+    public static void Toggle(AL.Data.IReferenceRepository repository, System.Collections.Generic.IList<FieldEntry> fields, bool show, string value)
+        => Toggle(repository, fields, show, value, value);
+
+    public static void Toggle(AL.Data.IReferenceRepository repository, System.Collections.Generic.IList<FieldEntry> fields, bool show, string consumed, string spent)
+    {
+        Toggle(fields, show, consumed, spent);
+        ApplyVisibility(fields, repository);
+    }
+
+    public static void Add(AL.Data.IReferenceRepository repository, System.Collections.Generic.IList<FieldEntry> fields, string value)
+        => Toggle(repository, fields, true, value);
+
+    public static void ApplyVisibility(IEnumerable<FieldEntry> fields, AL.Data.IReferenceRepository repository)
+    {
+        foreach (var field in fields)
+            if (field.Name is AL.Data.Labor.ConsumedShort or AL.Data.Labor.SpentShort)
+                field.IsHidden = repository.IsFieldHidden(AL.Data.SubjectLink.ObjectsTable, field.Name);
+    }
+
     /// <summary>
     /// Показать строки последними либо убрать их. С 18.10.2026 – ДВЕ СТРОКИ «Пв» И «Ов» вместо «Труда» (Труд – расчётный, решение
     /// пользователя, 16.10.2026; прежде здесь оставался «Труд» – замечено пользователем в «Получить»). Значения задаёт зовущий: у окон,

@@ -271,6 +271,7 @@ public sealed class OperationUnitEditTests
                         mode.IsForm = false;
                         UiThread.DoEvents();
                         Assert.True(grid.IsVisible);
+                        AssertRequiredHeaders(grid, grid.Items[from]);
                         var units = grid.Items.Cast<IFieldRow>().Select(row =>
                             row.FieldForColumn("Ед.") ?? row.FieldForColumn("Единица измерения")).ToArray();
                         Assert.Equal(operation == "Выполнить работу" ? 4 : 3, units.Length);
@@ -288,6 +289,7 @@ public sealed class OperationUnitEditTests
                     {
                         Assert.False(mode.IsForm);
                         Assert.True(grid.IsVisible);
+                        AssertRequiredHeaders(grid, grid.Items[0]);
                         mode.IsForm = true;
                         UiThread.DoEvents();
                     });
@@ -414,6 +416,21 @@ public sealed class OperationUnitEditTests
         }
     }
 
+    private static void AssertRequiredHeaders(DataGrid grid, object row)
+    {
+        foreach (var names in new[] { new[] { "Число" }, new[] { "Ед. измерения", "Единица измерения", "Ед." } })
+        {
+            var column = Assert.Single(grid.Columns, c => names.Contains(Lang.Ru(c.Header as string)));
+            grid.ScrollIntoView(row, column);
+            grid.UpdateLayout();
+            UiThread.DoEvents();
+            var header = Assert.Single(UiThread.Find<DataGridColumnHeader>(grid), h => h.Column == column);
+            var caption = Assert.IsType<string>(column.Header);
+            Assert.Contains(caption + " *", UiThread.Find<TextBlock>(header).Select(t => t.Text));
+            Assert.DoesNotContain("*", caption);
+        }
+    }
+
     private static void Check(UserControl view, object row, FieldEntry number, FieldEntry unit, string gridName,
         int original, bool byCount, bool readOnly)
     {
@@ -440,6 +457,8 @@ public sealed class OperationUnitEditTests
             UiThread.DoEvents();
             Assert.False(form.IsVisible);
             Assert.True(grid.IsVisible);
+
+            AssertRequiredHeaders(grid, row);
 
             var column = Assert.Single(grid.Columns.OfType<DataGridTextColumn>(),
                 column => ((Binding?)column.Binding)?.Path.Path == "UnitNumberField.DisplayValue");

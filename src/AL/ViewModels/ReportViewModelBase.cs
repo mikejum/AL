@@ -413,16 +413,32 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
                 var b = fresh.Rows[i];
                 if (shownRows.TryGetValue(b[id], out var a))
                 {
-                    for (var c = 0; c < columns; c++)
+                    var editing = false;
+                    try
                     {
-                        if (!Equals(a[c], b[c]))
+                        for (var c = 0; c < columns; c++)
                         {
-                            a[c] = b[c];
-                            if (touched.Count == 0 || !ReferenceEquals(touched[^1], a))
+                            if (!Equals(a[c], b[c]))
                             {
-                                touched.Add(a);
+                                if (!editing)
+                                {
+                                    a.BeginEdit();
+                                    editing = true;
+                                }
+                                a[c] = b[c];
                             }
                         }
+                        // Одно уведомление и пересчёт фильтра на строку, а не на каждое поле.
+                        if (editing)
+                        {
+                            a.EndEdit();
+                            touched.Add(a);
+                        }
+                    }
+                    catch
+                    {
+                        if (editing) a.CancelEdit();
+                        throw;
                     }
                 }
                 else
@@ -713,15 +729,9 @@ public abstract partial class ReportViewModelBase : NavItemViewModel, IExportabl
             return -1;
         }
 
-        for (var i = 0; i < View.Count; i++)
-        {
-            if (View[i].Row == SelectedRow.Row)
-            {
-                return i;
-            }
-        }
-
-        return -1;
+        // DataView находит строку в своём индексе с учётом фильтра и сортировки.
+        // Счётчик и четыре команды навигации вызывают этот метод при каждом выборе.
+        return ((System.Collections.IList)View).IndexOf(SelectedRow);
     }
 
     /// <summary>

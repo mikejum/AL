@@ -240,6 +240,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         {
             var place = AL.Data.ObjectStorage.Norm(_repo.GetObjectPlaces(new[] { objectId }).TryGetValue(objectId, out var p) ? p : null);
             row.SetPlace(_repo.StorageColumn, place.Length > 0 ? place : _repo.MainStorageName);
+            row.PlaceField!.IsHidden = _repo.IsFieldHidden(ObjectStorage.Table, _repo.StorageColumn);
             CatalogPropertyColumns = new[] { _repo.StorageColumn };
         }
         catch
@@ -477,6 +478,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         }
 
         _planRow.Reserved = groundReserved;
+        WorkRow.ApplyVisibility(new[] { _planRow.ConsumedField, _planRow.SpentField }, _repo);
         SetPlace(_planRow, _planId);
         _planRow.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _planId).Value;
 
@@ -493,6 +495,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
             // Фактическая строка — ЭТО И ЕСТЬ РЕЗЕРВ, когда основание отложено: актуализация
             // сперва ищет свой резерв и только потом подходящего тёзку (п. 15 ТЗ).
             _factRow.Reserved = groundReserved;
+            WorkRow.ApplyVisibility(new[] { _factRow.ConsumedField, _factRow.SpentField }, _repo);
             SetPlace(_factRow, _factId);
             _factRow.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _factId).Value;
             BeforeRows.Add(_factRow);
@@ -521,7 +524,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
         // Запасной текст — заводской «10 · Комментарий», тот же, которым подставляется запись
         // операции, если окно комментария не дало: иначе поле показывало бы пусто, а в журнал
         // уходило бы «[Актуализировали]» — и пользователь видел бы в журнале не то, что вводил.
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.ForComment(10) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.ForComment(10) });
 
         foreach (var of in _repo.GetOperationFields())
         {
@@ -547,7 +550,7 @@ public sealed partial class ActualizeDeleteViewModel : ObservableObject
 
         // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на списываемый фактический
         // объект, затем он выбывает.
-        Labour.AddTo(Fields, 10);
+        Labour.AddTo(Fields, 10, _repo);
     }
 
     private void OnPlanFieldChanged(object? sender, PropertyChangedEventArgs e)

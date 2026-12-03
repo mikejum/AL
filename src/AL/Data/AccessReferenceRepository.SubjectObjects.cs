@@ -134,6 +134,7 @@ public sealed partial class AccessReferenceRepository
                 adapter.UpdateCommand.Transaction = tx;
                 adapter.DeleteCommand.Transaction = tx;
                 adapter.Update(data);
+                RenameSubjectFieldsInRows(conn, tx, data);
             }
 
             foreach (var name in added)

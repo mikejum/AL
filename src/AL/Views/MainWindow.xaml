@@ -8,7 +8,7 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
         Title="" Height="560" Width="880"
-        Icon="pack://application:,,,/AL.ico"
+        Icon="pack://application:,,,/AL;component/AL.ico"
         MinHeight="400" MinWidth="640"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource App.Background}"
@@ -121,11 +121,11 @@
     </Window.Resources>
 
     <!-- Двухпанельный layout: слева дерево меню, справа контент. -->
-    <Grid>
+    <views:MenuWorkspaceGrid x:Name="ShellLayout">
         <Grid.ColumnDefinitions>
             <ColumnDefinition x:Name="MenuColumn" Width="230" MinWidth="170" />
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" MinWidth="320" />
+            <ColumnDefinition x:Name="MenuSplitterColumn" Width="7" />
+            <ColumnDefinition x:Name="WorkspaceColumn" Width="*" MinWidth="320" />
         </Grid.ColumnDefinitions>
 
         <!-- ЛЕВАЯ ПАНЕЛЬ: дерево меню. Пока показано встроенное окно, панель остаётся
@@ -273,12 +273,12 @@
              выглядела опрятно, но ухватиться за неё мышью почти невозможно: попадать надо было
              ровно в неё. Поэтому линию рисует Border (два пикселя, не мешает попаданию мыши —
              IsHitTestVisible=False), а тянет прозрачный GridSplitter поверх неё, шириной в семь
-             пикселей. Столбец у разделителя Auto, так что его ширину задаёт самый широкий из
-             двух — то есть зона захвата. -->
+             пикселей. Столбец разделителя имеет ту же фиксированную ширину. -->
         <Border Grid.Column="1" Width="2" HorizontalAlignment="Center"
                 Background="{DynamicResource App.Divider}" IsHitTestVisible="False" />
-        <GridSplitter Grid.Column="1" Width="7"
+        <GridSplitter x:Name="MenuSplitter" Grid.Column="1" Width="7"
                       HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                       Background="Transparent" ShowsPreview="False" />
 
         <!-- ПРАВАЯ ПАНЕЛЬ: содержимое выбранного пункта + встроенное окно поверх -->
@@ -370,5 +370,5 @@
                                     IsHitTestVisible="{Binding Shell.IsModalPresentationReady}" />
             </Border>
         </Grid>
-    </Grid>
+    </views:MenuWorkspaceGrid>
 </Window>

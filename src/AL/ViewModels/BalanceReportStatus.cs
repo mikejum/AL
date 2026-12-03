@@ -57,6 +57,9 @@ public static class BalanceReportStatus
             parts.Add(quantity.Value == "0..1" ? "0 ≤ " + Lang.T("К") + " ≤ 1" : Lang.T("К") + " " + quantity.Text);
         }
 
+        if (p.FilterSubjectLink is { } linked)
+            Add("Сс", linked ? "Связано" : "Не связано");
+
         return string.Join(Gap, parts.Where(s => s.Length > 0));
     }
 

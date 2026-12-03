@@ -446,12 +446,14 @@ public partial class CurrentObjectsView : UserControl, IPageShownAgain, IPageHid
     private static void Mirror(System.Collections.IList source, System.Collections.IList target)
     {
         var want = source.OfType<DataRowView>().ToList();
-        foreach (var row in want.Where(r => !target.Contains(r)).ToList())
+        var wanted = want.ToHashSet();
+        var existing = target.OfType<DataRowView>().ToHashSet();
+        foreach (var row in want.Where(r => !existing.Contains(r)))
         {
             target.Add(row);
         }
 
-        foreach (var row in target.OfType<DataRowView>().Where(r => !want.Contains(r)).ToList())
+        foreach (var row in existing.Where(r => !wanted.Contains(r)))
         {
             target.Remove(row);
         }
@@ -3206,7 +3208,7 @@ public partial class CurrentObjectsView : UserControl, IPageShownAgain, IPageHid
         // выделенного диапазона, а не та, до которой дошли: выделяя мышью или Shift+↓ десяток
         // строк, пользователь на каждом шаге уезжал обратно к началу диапазона и не видел,
         // что выделяет.
-        if (Grid.SelectedItem is not null && Grid.SelectedItems.Count <= 1)
+        if (Grid.IsVisible && Grid.SelectedItem is not null && Grid.SelectedItems.Count <= 1)
         {
             Grid.ScrollIntoView(Grid.SelectedItem);
         }
@@ -3487,6 +3489,11 @@ public partial class CurrentObjectsView : UserControl, IPageShownAgain, IPageHid
 
     private void OnAutoGeneratingColumn(object? sender, DataGridAutoGeneratingColumnEventArgs e)
     {
+        if (DataContext is CurrentObjectsViewModel vm && vm.IsLaborFieldHidden(e.PropertyName))
+        {
+            e.Cancel = true;
+            return;
+        }
         // Служебные столбцы в таблице не показываем: ID (нужен для актуализации),
         // «ПлановыйСтатус» (используется только для цвета значка «Плановый») —
         // столбец прежнего механизма сделок (с 07.09.2026 его нет), в старых базах он остался.

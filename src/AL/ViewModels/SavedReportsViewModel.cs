@@ -359,6 +359,7 @@ public sealed partial class SavedReportsViewModel : NavItemViewModel
             FilterObjectType: report.FilterObjectType,
             FilterReserve: report.FilterReserveCode,
             FilterQuantity: report.FilterQuantity,
+            FilterSubjectLink: report.FilterSubjectLink,
             ExcludeOverdue: report.ExcludeOverdue,
             // Тем же пропуском терялось и «плановые — по моменту операции».
             PlannedByArrival: report.PlannedByArrival,
@@ -443,6 +444,8 @@ public sealed partial class SavedReportsViewModel : NavItemViewModel
         _setup.ReportRenamed(oldName, name);
         UserSettings.Current.Save();
         Reload();
+        // Новое имя может перестать подходить строке поиска; переименованная строка должна остаться видимой.
+        if (!Reports.Contains(report) && !string.IsNullOrWhiteSpace(SearchText)) SearchText = string.Empty;
         Selected = Reports.FirstOrDefault(r => ReferenceEquals(r, report));
         return true;
     }

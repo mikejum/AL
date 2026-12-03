@@ -189,10 +189,10 @@ public sealed partial class MergePartRowViewModel : IFieldRow, IMeasureRow, INot
         bool showWork = true,
         bool lockNumbers = false,
         IReadOnlyCollection<string>? currencyNames = null,
-        bool withPlanned = false)
+        bool withPlanned = false, IReferenceRepository? repository = null)
         : this(objectId, name, Amounts.Of(origQty, origMass, origSum), onChanged, onInvalid, allowNameEdit,
             allowPartFromSingle, workTime, withCounterparty, workByMeasure, showWork, lockNumbers, currencyNames,
-            withPlanned)
+            withPlanned, repository)
     {
     }
 
@@ -204,8 +204,10 @@ public sealed partial class MergePartRowViewModel : IFieldRow, IMeasureRow, INot
         bool showWork = true,
         bool lockNumbers = false,
         IReadOnlyCollection<string>? currencyNames = null,
-        bool withPlanned = false)
+        bool withPlanned = false, IReferenceRepository? repository = null)
     {
+        ConsumedField.IsHidden = repository?.IsFieldHidden(SubjectLink.ObjectsTable, Labor.ConsumedShort) == true;
+        SpentField.IsHidden = repository?.IsFieldHidden(SubjectLink.ObjectsTable, Labor.SpentShort) == true;
         _currencyNames = currencyNames;
         ObjectId = objectId;
         Name = name;

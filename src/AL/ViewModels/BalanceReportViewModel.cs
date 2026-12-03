@@ -215,7 +215,8 @@ public sealed record BalanceReportParams(
     AL.Data.MeasureUnit? ConsumedUnit = null,
     /// <summary>Пресет периода настройки («Текущий год», «По умолчанию»…; null либо «Произвольный» – даты) – для строки состояния
     /// отчёта (19.10.2026).</summary>
-    string? PeriodPreset = null)
+    string? PeriodPreset = null,
+    bool? FilterSubjectLink = null)
 {
     /// <summary>Показывается ли поле измерителя.</summary>
     public bool Uses(AL.Data.Measure m) => m.Code switch
@@ -453,7 +454,8 @@ public sealed partial class BalanceReportViewModel : ObservableObject, IExportab
                 p.PlannedByArrival ? AppClock.Now : (DateTime?)null,
                 wear: p.UseWear || (p.UseCost && p.UseCostWear),
                 // Числа пользовательских измерителей у объектов (09.10.2026) – столбцами «__um0», «__um1»…
-                userMeasureKeys: _userMeasures.Select(k => repo.UserMeasureKeyOf(k)).ToList());
+                userMeasureKeys: _userMeasures.Select(k => repo.UserMeasureKeyOf(k)).ToList(),
+                subjectLink: p.FilterSubjectLink);
 
         ReportBuild.Check();
         Rebuild();

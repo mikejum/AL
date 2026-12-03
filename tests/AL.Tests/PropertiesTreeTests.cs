@@ -311,7 +311,8 @@ public sealed class PropertiesTreeTests : IDisposable
             Assert.DoesNotContain(objects, c => c.Name == "Контрагент");
             var cp = objects.Single(c => c.NavCaption == "Контрагенты");
             Assert.DoesNotContain(objects, c => c.Name == AL.Data.Operators.Field);
-            Assert.Equal(AL.Data.ObjectUsage.Field, objects[objects.IndexOf(cp) - 1].Name);
+            Assert.Equal(new[] { AL.Data.ObjectUsage.Field, AL.Data.Labor.SpentShort, AL.Data.Labor.ConsumedShort },
+                objects.Skip(objects.IndexOf(cp) - 3).Take(3).Select(c => c.Name).ToArray());
             Assert.Equal("Имя", cp.Name);
             Assert.Equal(new[] { AL.Data.SubjectSide.OwnTitle, AL.Data.SubjectSide.OtherTitle, AL.Data.SubjectSide.WorkerTitle },
                 cp.Children.Take(3).Select(c => c.Name).ToArray());

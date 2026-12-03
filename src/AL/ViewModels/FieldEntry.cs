@@ -13,6 +13,9 @@ public sealed class FieldEntry : INotifyPropertyChanged
     private string _value = string.Empty;
     private bool _isReadOnly;
 
+    // Скрытая строка сохраняет значение: оно по-прежнему участвует в записи операции.
+    public bool IsHidden { get; set; }
+
     private string _name = string.Empty;
     public string Name
     {
@@ -335,6 +338,11 @@ public sealed class FieldEntry : INotifyPropertyChanged
         {
             if (ReferenceEquals(_suggestions, value)) return;
             _suggestions = value;
+            if (value is AL.Data.SubjectChoiceSuggestions)
+            {
+                IconKind = LinkChoiceKind;
+                if (!value.Contains(Value, StringComparer.CurrentCultureIgnoreCase)) Value = string.Empty;
+            }
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasQuickInput));
         }

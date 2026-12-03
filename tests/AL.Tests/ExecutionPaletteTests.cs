@@ -118,7 +118,7 @@ public sealed class ExecutionPaletteTests
                     {
                         CheckGrid(grid, side(tab));
                         // Столбцы перестраиваются при смене полей/режима отображения.
-                        var probe = new DataGridTextColumn { Header = "Проверка цвета" };
+                        var probe = new DataGridTextColumn { Header = "Число" };
                         grid.Columns.Add(probe);
                         Pump();
                         CheckGrid(grid, side(tab));
@@ -164,6 +164,13 @@ public sealed class ExecutionPaletteTests
         {
             if (!table && column != grid.Columns[0]) continue;
             var header = new DataGridColumnHeader { Style = column.HeaderStyle ?? grid.ColumnHeaderStyle };
+            ExecutionRequiredFields.SetEnabled(header, ExecutionRequiredFields.GetEnabled(grid));
+            if (table && ExecutionRequiredFields.GetEnabled(grid))
+            {
+                // Здесь проверяем сохранность шаблона при окраске и перестроении.
+                // Его текст в настоящих заголовках проверяет OperationUnitEditTests.
+                Assert.Same(grid.FindResource("ExecutionRequiredHeader"), header.ContentTemplate);
+            }
             Assert.Equal(color, header.Background?.ToString());
             if (!table)
             {

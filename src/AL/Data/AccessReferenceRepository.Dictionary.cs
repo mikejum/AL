@@ -124,6 +124,15 @@ public sealed partial class AccessReferenceRepository
 
         try
         {
+            var linkOwner = cat switch
+            {
+                "Операция" => "Поля операции",
+                CharacteristicKey.PhaseIncomeCategory or CharacteristicKey.PhaseExpenseCategory => "Поля фазы",
+                "Субъект" or "Контрагент" => SubjectSide.Table,
+                _ => null
+            };
+            if (linkOwner is not null && GetLinkColumnNames(linkOwner).Contains(field))
+                return GetLinkSubjectNames(linkOwner, field, cat == CharacteristicKey.PhaseExpenseCategory ? true : cat == CharacteristicKey.PhaseIncomeCategory ? false : null);
             // СВОЙСТВА ОПЕРАЦИИ И ФАЗ — СЛОВАРЬ ПОЛЯ (а нет его — то, что уже введено в
             // операциях: тот же источник, что у быстрого ввода и панели «Словарь»).
             if (string.Equals(cat, "Операция", StringComparison.Ordinal))
@@ -168,6 +177,7 @@ public sealed partial class AccessReferenceRepository
             if (string.Equals(cat, "Субъект", StringComparison.Ordinal)
                 || CharacteristicKey.IsPartyCategory(cat))
             {
+                if (GetLinkColumnNames(SubjectSide.Table).Contains(field)) return GetLinkSubjectNames(SubjectSide.Table, field);
                 return GetDistinctColumnValues("Справочник субъектов", field);
             }
 
@@ -201,10 +211,10 @@ public sealed partial class AccessReferenceRepository
                     return ObjectReserve.Values;
                 }
 
-                // ССЫЛОЧНОЕ ПОЛЕ – «Свободно»/«Связано» (решение пользователя, 14.10.2026; SubjectLink.Values).
+                // Словарь ссылочного поля отчёта — только задействованные субъекты.
                 if (GetObjectLinkFields().Contains(field, StringComparer.OrdinalIgnoreCase))
                 {
-                    return SubjectLink.Values;
+                    return GetLinkSubjectNames(SubjectLink.ObjectsTable, field);
                 }
 
                 // «Пл» — фактический/плановый (решение пользователя, 19.09.2026).

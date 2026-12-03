@@ -21,6 +21,21 @@ public sealed partial class SystemParametersViewModel : NavItemViewModel
         AppState = appState;
         _repo = repo;
         _dialog = dialog;
+        if (UserSettings.Current.ForceCostCalculation)
+        {
+            _repo.SetFieldHidden(OperationAction.OwnerTable, LabourField.FieldName, false);
+            _repo.SetFieldHidden(PriceCatalog.OwnerTable, PriceCatalog.Price, false);
+        }
+        AppState.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(Services.AppState.UseSystemTime) && !AppState.UseSystemTime)
+                _dialog.ShowMessage("Устанавливать произвольный текущий момент не рекомендуется. Это может привести к конфликтам дат в Системе.");
+            if (e.PropertyName == nameof(Services.AppState.ForceCostCalculation) && UserSettings.Current.ForceCostCalculation)
+            {
+                _repo.SetFieldHidden(OperationAction.OwnerTable, LabourField.FieldName, false);
+                _repo.SetFieldHidden(PriceCatalog.OwnerTable, PriceCatalog.Price, false);
+            }
+        };
         _restartAfterImport = restartAfterImport ?? (message =>
         {
             if (System.Windows.Application.Current is App app)

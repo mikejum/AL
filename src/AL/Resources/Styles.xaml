@@ -4,6 +4,17 @@
                     xmlns:vm="clr-namespace:AL.ViewModels"
                     xmlns:views="clr-namespace:AL.Views">
     <views:ActionDictionaryCaptionConverter x:Key="ActionDictionaryCaption" />
+    <views:ExecutionFieldCaptionConverter x:Key="ExecutionFieldCaption" />
+    <DataTemplate x:Key="ExecutionRequiredHeader">
+        <TextBlock Text="{Binding Converter={StaticResource ExecutionFieldCaption}, ConverterParameter=header}" />
+    </DataTemplate>
+    <Style x:Key="ExecutionRequiredHeaderStyle" TargetType="DataGridColumnHeader">
+        <Style.Triggers>
+            <Trigger Property="views:ExecutionRequiredFields.Enabled" Value="True">
+                <Setter Property="ContentTemplate" Value="{StaticResource ExecutionRequiredHeader}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
     <DataTemplate x:Key="ReportDictionaryValue">
         <TextBlock>
             <TextBlock.Text>
@@ -24,6 +35,12 @@
         → само окно». Порядок подключения в App.xaml важен: Theme, затем этот словарь (он берёт из
         Theme кисти), затем Templates.
     -->
+            <ControlTemplate x:Key="VerticalSplitterGrip" TargetType="Thumb">
+                <Border Background="Transparent">
+                    <Rectangle Width="3" Height="60" RadiusX="1.5" RadiusY="1.5"
+                               Fill="#9A9A9A" VerticalAlignment="Bottom" Margin="0,0,0,8" />
+                </Border>
+            </ControlTemplate>
             <BooleanToVisibilityConverter x:Key="BoolToVis" />
             <SolidColorBrush x:Key="SelectedSubjectFill" Color="#FFF4CE" />
 
@@ -325,7 +342,7 @@
                  оставлено как ссылка, чтобы не править разметку всех окон. -->
             <!-- Заголовок таблицы-ФОРМЫ: чёрный, в отличие от малинового GridHeader.
                  Было объявлено одиннадцатью копиями по окнам — сведено в одну. -->
-            <Style x:Key="GridEditorHeader" TargetType="DataGridColumnHeader">
+            <Style x:Key="GridEditorHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource ExecutionRequiredHeaderStyle}">
                 <!-- Подсказка к «Фт», «Сч», «Вщ», «Пл», «Рз» (см. неявный стиль шапки выше). -->
                 <Setter Property="ToolTip" Value="{Binding Content, RelativeSource={RelativeSource Self}, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
                 <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
@@ -955,7 +972,7 @@
                 </StackPanel>
             </DataTemplate>
 
-            <Style x:Key="GridHeader" TargetType="DataGridColumnHeader">
+            <Style x:Key="GridHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource ExecutionRequiredHeaderStyle}">
                 <!-- Подсказка к «Фт», «Сч», «Вщ», «Пл», «Рз»; стили со СВОЕЙ подсказкой (Tip…) её перекрывают. -->
                 <Setter Property="ToolTip" Value="{Binding Content, RelativeSource={RelativeSource Self}, Converter={StaticResource TraitTip}, ConverterParameter=long}" />
                 <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->

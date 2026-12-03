@@ -504,7 +504,10 @@
             </Border>
 
             <!-- Разделитель левой и правой панелей (как в «Остатках и оборотах»): тянется мышью в столбце стрелок. -->
-            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
+            <GridSplitter x:Name="TreePanelSplitter" Grid.Column="1"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Template="{StaticResource VerticalSplitterGrip}" Cursor="SizeWE"
+                          ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
                           Background="Transparent" ShowsPreview="False" DragCompleted="OnFindSplitterDone" />
             <!-- ОБЩИЕ КНОПКИ (решение пользователя, 17.10.2026: по своей тройке у каждого подокна кнопки наезжали друг на друга): куда добавляется
                  и откуда убирается – текущее подокно справа (последнее, где щёлкнули; его шапка подсвечена). «или» – только у условий, «выше/ниже» –

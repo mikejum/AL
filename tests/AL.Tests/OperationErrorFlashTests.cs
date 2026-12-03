@@ -67,11 +67,11 @@ public sealed class OperationErrorFlashTests
                 var cell = UiThread.Find<DataGridCell>(grid).First();
                 typeof(FieldFocusBehavior).GetMethod("FlashLater", BindingFlags.Static | BindingFlags.NonPublic)!
                     .Invoke(null, new object[] { grid, field, column, true });
-                Pump(180);
+                FlushFlash();
                 var brush = Assert.IsType<SolidColorBrush>(cell.Background);
                 Assert.True(brush.HasAnimatedProperties);
-                Assert.True(brush.Color.R > brush.Color.G); // Красная, а не зелёная вспышка.
-                Pump(650);
+                WaitFor(() => brush.Color.R > brush.Color.G); // Красная, а не зелёная вспышка.
+                WaitFor(() => cell.ReadLocalValue(Control.BackgroundProperty) == DependencyProperty.UnsetValue, 800);
                 Assert.Equal(DependencyProperty.UnsetValue, cell.ReadLocalValue(Control.BackgroundProperty));
             }
             finally { window.Close(); }
@@ -84,6 +84,18 @@ public sealed class OperationErrorFlashTests
         timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
         timer.Start();
         Dispatcher.PushFrame(frame);
+    }
+
+    // FlashLater стоит на SystemIdle, ниже приоритета таймера Pump. Сначала выполняем
+    // отложенную подсветку, затем ждём её состояния, а не случайной отметки в 180 мс.
+    private static void FlushFlash()
+        => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.SystemIdle, new Action(() => { }));
+
+    private static void WaitFor(Func<bool> condition, int timeout = 3000)
+    {
+        var elapsed = System.Diagnostics.Stopwatch.StartNew();
+        while (!condition() && elapsed.ElapsedMilliseconds < timeout) Pump(10);
+        Assert.True(condition(), $"Не наступило ожидаемое состояние подсветки за {timeout} мс.");
     }
 
     [Fact]
@@ -131,22 +143,22 @@ public sealed class OperationErrorFlashTests
                 // Дождаться открытия редактора и прокрутки: они могут пересоздать контейнер строки.
                 Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.SystemIdle, new Action(() => { }));
                 var row = (DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(price);
-                Assert.Contains(UiThread.Find<TextBlock>(row), t => t.Text == "Цена");
+                Assert.Contains(UiThread.Find<TextBlock>(row), t => t.Text == "Цена *");
                 Assert.NotEmpty(UiThread.Find<ComboBox>(row));
                 var value = grid.Columns.Last(c => !c.IsReadOnly);
                 typeof(FieldFocusBehavior).GetMethod("FlashLater", BindingFlags.Static | BindingFlags.NonPublic)!
                     .Invoke(null, new object[] { grid, price, value, true });
-                Pump(180);
+                FlushFlash();
                 var layer = AdornerLayer.GetAdornerLayer(row)!;
                 var flash = Assert.Single(layer.GetAdorners(row) ?? Array.Empty<Adorner>(),
                     a => a.GetType().Name == "FlashAdorner");
                 Assert.Same(row, flash.AdornedElement);
-                Assert.True(flash.Opacity > 0);
+                WaitFor(() => flash.Opacity > 0);
                 var fill = Assert.IsType<SolidColorBrush>(flash.GetType()
                     .GetField("_fill", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(flash));
                 Assert.True(fill.Color.A > 0 && fill.Color.R > fill.Color.G);
                 Assert.True(row.ActualWidth > value.ActualWidth);
-                Pump(650);
+                WaitFor(() => !(layer.GetAdorners(row) ?? Array.Empty<Adorner>()).Contains(flash), 800);
                 Assert.DoesNotContain(layer.GetAdorners(row) ?? Array.Empty<Adorner>(),
                     a => a.GetType().Name == "FlashAdorner");
             }
@@ -179,15 +191,15 @@ public sealed class OperationErrorFlashTests
                 Assert.Contains(UiThread.Find<TextBlock>(row), t => t.Text == "Молоток");
                 typeof(FieldFocusBehavior).GetMethod("FlashLater", BindingFlags.Static | BindingFlags.NonPublic)!
                     .Invoke(null, new object[] { grid, field, value, true });
-                Pump(180);
+                FlushFlash();
                 var layer = AdornerLayer.GetAdornerLayer(row)!;
-                var flash = Assert.Single(layer.GetAdorners(row)!.Where(a => a.GetType().Name == "FlashAdorner"));
+                var flash = Assert.Single(layer.GetAdorners(row) ?? Array.Empty<Adorner>(), a => a.GetType().Name == "FlashAdorner");
                 Assert.Same(row, flash.AdornedElement);
-                Assert.True(flash.Opacity > 0);
+                WaitFor(() => flash.Opacity > 0);
                 var fill = Assert.IsType<SolidColorBrush>(flash.GetType().GetField("_fill", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(flash));
                 Assert.True(fill.Color.A > 0 && fill.Color.R > fill.Color.G);
                 Assert.True(row.ActualWidth > value.ActualWidth); // заливка охватывает и название орудия
-                Pump(650);
+                WaitFor(() => !(layer.GetAdorners(row) ?? Array.Empty<Adorner>()).Contains(flash), 800);
                 Assert.DoesNotContain(layer.GetAdorners(row) ?? Array.Empty<Adorner>(), a => a.GetType().Name == "FlashAdorner");
             }
             finally { window.Close(); }

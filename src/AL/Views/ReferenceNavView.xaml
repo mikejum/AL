@@ -117,7 +117,7 @@
             <!-- Три группы значков: [ветка/правка/удаление] · [глаз] · [вверх/вниз].
                  Промежуток между группами 18px (в полтора раза больше прежних 12). -->
             <Button Style="{StaticResource IconButton}" Command="{Binding HideFieldCommand}"
-                    IsEnabled="{Binding CanEditSelectedField}"
+                    IsEnabled="{Binding CanHideSelectedField}"
                     ToolTip="{views:Loc 'Скрыть/показать поле (скрытое не показывается нигде, кроме справочника)'}" Margin="18,0,0,0">
                 <Viewbox Width="26" Height="26"><Canvas Width="24" Height="24">
                     <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
@@ -278,7 +278,7 @@
                      App.Foreground светлый, на светлом фоне примечания текста не было видно (замечание пользователя). -->
                 <Border Grid.Row="2" Background="#F5F5F5" BorderBrush="#C0C0C0" BorderThickness="0,1,0,0" Padding="8,4">
                     <TextBlock x:Name="TreeLegend" FontSize="13" Foreground="#333333" TextWrapping="Wrap"
-                               Text="{views:Loc * – числовое поле; ** – поле ссылок на субъект}" />
+                               Text="{views:Loc * – числовое поле; ** – поле ссылок на субъекта}" />
                 </Border>
             </Grid>
         </Border>

@@ -131,7 +131,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
         // нового не создаёт).
         BeforeFields.Clear();
         AfterFields.Clear();
-        BeforeFields.Add(new FieldEntry { Name = FComment, Value = data.Comment, IsReadOnly = true });
+        BeforeFields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = data.Comment, IsReadOnly = true });
 
         foreach (var of in _repo.GetOperationFields())
         {
@@ -174,7 +174,7 @@ public sealed partial class UndoOperationViewModel : ObservableObject
         CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = now.ToString(DateFmt), IsDate = true, AllowsFutureMoment = () => false });
         CorrectionFields.Add(new FieldEntry
         {
-            Name = FComment,
+            Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"),
             // «Отменить» — пользовательская операция: умолчание комментария берём из
             // пользовательских умолчаний (17 · Комментарий), запасной текст — заводской, тот же,
             // что ставит очистка. Прежде строка в умолчаниях была, но её никто не читал.

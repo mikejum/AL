@@ -120,7 +120,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
 
     public void RefreshWorkTime()
     {
-        WorkRow.Toggle(ObjectFields, UserSettings.Current.ShowWorkTime, AL.Data.WorkTimeRule.Unknown);
+        WorkRow.Toggle(_repo, ObjectFields, UserSettings.Current.ShowWorkTime, AL.Data.WorkTimeRule.Unknown);
         Labour.SetVisible(UserSettings.Current.ShowWorkTime);
     }
 
@@ -174,7 +174,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         // труда, окну неизвестно. Пустая ячейка означала бы НОЛЬ — неправду.
         if (UserSettings.Current.ShowWorkTime)
         {
-            WorkRow.Add(ObjectFields, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
+            WorkRow.Add(_repo, ObjectFields, AL.Data.WorkTimeRule.Unknown);   // Пв и Ов вместо Труда (18.10.2026)
         }
 
         // Число показываем ОТРИЦАТЕЛЬНЫМ (красным), когда время операции больше времени
@@ -220,7 +220,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
         var opField = new FieldEntry { Name = FOpTime, IsDate = true, Value = now };
         opField.PropertyChanged += OnSignSourceChanged;
         Fields.Add(opField);
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(14, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(14, FComment) });
 
         foreach (var of in _repo.GetOperationFields())
         {
@@ -255,7 +255,7 @@ public sealed partial class ManualDepartureViewModel : ObservableObject, IWorkTi
             OnPropertyChanged(nameof(HasGiveSwitch));
         };
         Fields.Add(_recipient);
-        Labour.AddTo(Fields, 14);
+        Labour.AddTo(Fields, 14, _repo);
     }
 
     private void OnSignSourceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

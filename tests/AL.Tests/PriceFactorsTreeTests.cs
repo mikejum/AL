@@ -9,7 +9,7 @@ namespace AL.Tests;
 /// <summary>
 /// ТЕСТ 162 (решения пользователя, 06.10.2026): «ЦЕНА И КОЭФФИЦИЕНТЫ» – служебные поля, связанные с измерителями, отдельным
 /// деревом (кнопка «Дерево» в «Единицах измерения»).
-/// а) «Свойства объектов»: в дереве нет «Валюты», «Цены», коэффициентов и «Фт…Рз»; «Контрагент» и «Тип» – сразу за «Названием»;
+/// а) «Свойства объектов»: валюта и коэффициенты не показаны; с 02.12.2026 цена — служебная ветвь под названием;
 ///    в таблице нет «Валюты», «Цены», коэффициентов;
 /// б), ж), з) – проверки дерева «Цен и коэффициентов» – удалены вместе с деревом (решение пользователя, 07.10.2026);
 /// в) таблица «Цены и коэффициенты»: ни добавить, ни удалить; «Название» заперто; столбцы – название и служебные поля;
@@ -76,11 +76,13 @@ public sealed class PriceFactorsTreeTests : IDisposable
         return vm;
     }
 
-    [Fact]
-    public void Панель_цен_не_перекрывает_фильтры_строкой_поиска()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Панель_справочника_показывает_доступные_фильтры_без_перекрытия(bool price)
         => UiThread.Run(() =>
         {
-            var vm = Catalog(price: true);
+            var vm = Catalog(price);
             var view = new AL.Views.ReferenceTableView { DataContext = vm };
             var window = new System.Windows.Window { Content = view, Width = 1200, Height = 700,
                 Left = -20000, Top = -20000, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual,
@@ -97,6 +99,16 @@ public sealed class PriceFactorsTreeTests : IDisposable
                         System.Windows.Data.BindingOperations.GetBinding(b, System.Windows.Controls.TextBox.TextProperty)?.Path?.Path == "SearchText");
                     var filter = UiThread.Find<System.Windows.Controls.ComboBox>(view).Single(b =>
                         ReferenceEquals(b.ItemsSource, vm.ObjectTypeChoices));
+                    Assert.True(filter.IsEnabled);
+                    filter.SelectedValue = Measures.SubjectCode;
+                    Assert.Equal(Measures.SubjectCode, vm.FilterObjectType);
+                    filter.SelectedValue = null;
+                    Assert.Null(vm.FilterObjectType);
+                    var article = UiThread.Find<System.Windows.Controls.ComboBox>(view).Single(b =>
+                        ReferenceEquals(b.ItemsSource, vm.ArticleChoices));
+                    Assert.Equal(!price, article.IsVisible);
+                    var articleLabel = UiThread.Find<System.Windows.Controls.TextBlock>(view).Single(b => b.Text == "Сб:");
+                    Assert.Equal(!price, articleLabel.IsVisible);
                     Assert.True(search.ActualWidth > 100);
                     Assert.True(filter.TranslatePoint(new System.Windows.Point(filter.ActualWidth, 0), view).X
                         <= search.TranslatePoint(new System.Windows.Point(0, 0), view).X);
@@ -106,27 +118,43 @@ public sealed class PriceFactorsTreeTests : IDisposable
         });
 
     [Fact]
-    public void Цены_исключают_субъектов_и_сохраняют_обязательный_фильтр_при_сбросе()
+    public void Цены_позволяют_менять_Фт_и_возвращают_начальный_фильтр_при_сбросе()
         => UiThread.Run(() =>
         {
             var vm = new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions),
                 _db.Repo, _dialog, new MainHost.ShellStub()).CreatePriceView();
+            var subject = Convert.ToInt32(_db.Repo.InsertReturningId(Objects,
+                new Dictionary<string, object?> { ["Название"] = "Субъект для фильтра цен" }));
+            _db.Repo.SetObjectTraitsIfUnknown(subject, new ObjectTraitValues(ObjectTraits.SubjectFormat, 1, 1));
+            vm.Load();
+            bool HasSubject() => vm.View!.Cast<System.Data.DataRowView>().Any(r => Convert.ToInt32(r["ID"]) == subject);
             Assert.True(vm.ShowTraitTools);
-            Assert.False(vm.ObjectTypeFilterEnabled);
+            Assert.True(vm.ObjectTypeFilterEnabled);
             Assert.Equal(Measures.ExceptSubjectCode, vm.FilterObjectType);
+            Assert.False(HasSubject());
             vm.FilterObjectType = Measures.SubjectCode;
-            Assert.Equal(Measures.ExceptSubjectCode, vm.FilterObjectType);
+            Assert.Equal(Measures.SubjectCode, vm.FilterObjectType);
+            Assert.True(HasSubject());
+            Assert.All(vm.View!.Cast<System.Data.DataRowView>(), r => Assert.Equal(Measures.SubjectCode, Convert.ToInt32(r[ObjectsRefViewModel.TraitType])));
+            vm.FilterObjectType = null;
+            Assert.Null(vm.FilterObjectType);
+            Assert.True(HasSubject());
             vm.ResetFiltersCommand.Execute(null);
             Assert.Equal(Measures.ExceptSubjectCode, vm.FilterObjectType);
+            Assert.False(HasSubject());
         });
 
     [Fact]
     public void а_Свойства_объектов_без_служебных_полей()
     {
-        var names = RootNames(Tree(ObjectFieldsScope.Regular));
+        var tree = Tree(ObjectFieldsScope.Regular);
+        var names = RootNames(tree);
         // «Статья баланса» (ObjectUsage) – служебная ветвь сразу под «Разделом баланса» (решение пользователя, 10.10.2026).
         // «Место хранения» – ветка сразу под «Названием» (решение пользователя, 11.10.2026). Ветви «Контрагент» нет (19.10.2026): вместо неё в общем дереве – раздел «Контрагенты» под «Статьёй баланса».
-        Assert.Equal(new[] { "Название", ObjectStorage.DefaultColumn, ObjectKind.Field, ObjectUsage.Field, UserField }, names);
+        Assert.Equal(new[] { "Название", ObjectStorage.DefaultColumn, ObjectKind.Field, ObjectUsage.Field,
+            Labor.SpentShort, Labor.ConsumedShort, UserField }, names);
+        Assert.Contains(tree.Roots.Single().Children.Single(n => n.Name == "Название").Children,
+            n => n.Name == PriceCatalog.Price);
 
         var table = Catalog(price: false);
         var columns = table.ValueColumns();

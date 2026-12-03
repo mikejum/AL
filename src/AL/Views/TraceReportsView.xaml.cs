@@ -152,7 +152,8 @@ public partial class TraceReportsView : UserControl
             okText: "Сохранить",
             helpTopic: vm.HelpTopic);
 
-        vm.Shell.ShowModal(panel);
+        if (vm.Shell.ShowModal(panel) == true)
+            GridSelectionSync.FocusSelected(Grid);
     }
 
     // ==================== ПОРЯДОК ПЕРЕТАСКИВАНИЕМ (решение пользователя, 22.10.2026) ====================

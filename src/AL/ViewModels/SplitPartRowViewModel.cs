@@ -65,9 +65,9 @@ public sealed partial class SplitPartRowViewModel : IFieldRow, IMeasureRow, Syst
         bool withFlags = false, IReadOnlyList<string>? nameSuggestions = null,
         bool withWork = false, bool workEditable = false, bool withCounterparty = true,
         bool withPlanned = false,
-        IReadOnlyCollection<string>? currencyNames = null)
+        IReadOnlyCollection<string>? currencyNames = null, IReferenceRepository? repository = null)
         : this(name, editable, HasOf(hasQty, hasMass, hasSum), withFlags, nameSuggestions, withWork, workEditable,
-            withCounterparty, withPlanned, currencyNames)
+            withCounterparty, withPlanned, currencyNames, repository)
     {
     }
 
@@ -91,8 +91,10 @@ public sealed partial class SplitPartRowViewModel : IFieldRow, IMeasureRow, Syst
         bool withFlags = false, IReadOnlyList<string>? nameSuggestions = null,
         bool withWork = false, bool workEditable = false, bool withCounterparty = true,
         bool withPlanned = false,
-        IReadOnlyCollection<string>? currencyNames = null)
+        IReadOnlyCollection<string>? currencyNames = null, IReferenceRepository? repository = null)
     {
+        ConsumedField.IsHidden = repository?.IsFieldHidden(SubjectLink.ObjectsTable, Labor.ConsumedShort) == true;
+        SpentField.IsHidden = repository?.IsFieldHidden(SubjectLink.ObjectsTable, Labor.SpentShort) == true;
         _currencyNames = currencyNames;
         // Редактируемое «Название» — с выпадающим списком существующих имён (общий механизм
         // быстрого ввода, как у полей фаз/операций): в режиме «Форма» появляется список +

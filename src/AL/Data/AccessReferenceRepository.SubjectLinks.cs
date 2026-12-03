@@ -31,11 +31,13 @@ public sealed partial class AccessReferenceRepository
     /// <inheritdoc />
     public bool CanHaveLinkColumn(string? table)
         => table is not null
-           && (string.Equals(table, SubjectLink.ObjectsTable, StringComparison.OrdinalIgnoreCase)
-               || (DatabaseSchema.IsExtraReferenceTable(table) && IsObjectsBranchTable(table)));
+           && (IsLinkRoot(table) || (DatabaseSchema.IsExtraReferenceTable(table) && IsLinkBranchTable(table)));
 
-    /// <summary>Допсправочник принадлежит разделу «Объекты» (цепочка владельцев доходит до «Справочника объектов»).</summary>
-    private bool IsObjectsBranchTable(string table)
+    private static bool IsLinkRoot(string table) => table is SubjectLink.ObjectsTable or SubjectSide.Table
+        or "Поля фазы" or "Поля операции";
+
+    /// <summary>Допсправочник принадлежит одному из разделов свойств.</summary>
+    private bool IsLinkBranchTable(string table)
     {
         List<ExtraReference> links;
         try
@@ -56,7 +58,7 @@ public sealed partial class AccessReferenceRepository
                 return false;
             }
 
-            if (string.Equals(link.OwnerTable, SubjectLink.ObjectsTable, StringComparison.OrdinalIgnoreCase))
+            if (IsLinkRoot(link.OwnerTable))
             {
                 return true;
             }
@@ -68,11 +70,21 @@ public sealed partial class AccessReferenceRepository
     }
 
     /// <inheritdoc />
-    public void AddLinkColumn(string table, string column)
+    public void AddLinkColumn(string table, string column, bool? phaseSide = null)
     {
         if (!CanHaveLinkColumn(table))
         {
-            throw new InvalidOperationException("Ссылочное поле заводится только в разделе «Объекты».");
+            throw new InvalidOperationException("Эта таблица не поддерживает ссылки на субъектов.");
+        }
+
+        if (table is "Поля фазы" or "Поля операции")
+        {
+            if (!GetColumnNames(table).Contains(SubjectLink.TypeColumn))
+                ExecuteDdl($"ALTER TABLE {Q(table)} ADD COLUMN {Q(SubjectLink.TypeColumn)} YESNO");
+            var values = new Dictionary<string, object?> { ["Название поля"] = column, ["Порядок"] = 0, [SubjectLink.TypeColumn] = true };
+            if (table == "Поля фазы") values["Расходы"] = phaseSide ?? false;
+            InsertReturningId(table, values);
+            return;
         }
 
         ExecuteDdl($"ALTER TABLE {Q(table)} ADD COLUMN {Q(column)} {SubjectLink.DdlType}");
@@ -86,6 +98,16 @@ public sealed partial class AccessReferenceRepository
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (!CanHaveLinkColumn(table))
         {
+            return set;
+        }
+
+        if (table is "Поля фазы" or "Поля операции")
+        {
+            if (!GetColumnNames(table).Contains(SubjectLink.TypeColumn)) return set;
+            using var connection = OpenConnection();
+            using var command = new OleDbCommand($"SELECT [Название поля] FROM {Q(table)} WHERE {Q(SubjectLink.TypeColumn)} = True", connection);
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) set.Add(reader.GetString(0));
             return set;
         }
 
@@ -492,6 +514,16 @@ public sealed partial class AccessReferenceRepository
     private int CountSubjectLinkMentions(OleDbConnection conn, int subjectId)
     {
         var total = 0;
+        using var subjectCommand = new OleDbCommand($"SELECT [Имя] FROM {Q(SubjectSide.Table)} WHERE [ID] = {subjectId}", conn);
+        var subjectName = Convert.ToString(subjectCommand.ExecuteScalar());
+        foreach (var (meta, values) in new[] { ("Поля фазы", "Значения фазы"), ("Поля операции", "Значения операции") })
+        {
+            var ids = SubjectFieldIds(conn, null, meta);
+            if (ids.Count == 0) continue;
+            using var cmd = new OleDbCommand($"SELECT COUNT(*) FROM {Q(values)} WHERE [Поле] IN ({string.Join(",", ids)}) AND [Значение] = ?", conn);
+            cmd.Parameters.AddWithValue("@subject", subjectName ?? "");
+            total += Convert.ToInt32(cmd.ExecuteScalar());
+        }
         try
         {
             using var cmd = new OleDbCommand(
@@ -513,7 +545,7 @@ public sealed partial class AccessReferenceRepository
             return total;
         }
 
-        foreach (var table in links.Select(l => l.TableName).Where(CanHaveLinkColumn))
+        foreach (var table in links.Select(l => l.TableName).Append(SubjectSide.Table).Where(CanHaveLinkColumn))
         {
             foreach (var column in GetLinkColumnNames(table))
             {

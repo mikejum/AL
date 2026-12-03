@@ -447,7 +447,7 @@ public sealed partial class OperationBreakdownViewModel : ObservableObject
             var crow = table.NewRow();
             crow["Поле"] = "Комментарий";
             crow["Значение"] = comment;
-            table.Rows.Add(crow);
+            if (!_repo.IsFieldHidden("Поля операции", "Комментарий")) table.Rows.Add(crow);
 
             // Значения свойств операции (fieldId → значение).
             var byField = new Dictionary<int, string>();

@@ -49,6 +49,74 @@ public sealed class HistoryWindowsTests : IDisposable
 
     private sealed class NetworkWindow : IReturnableWindow { }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Цены_обе_кнопки_возвращают_в_окно_открытия(bool fromCatalog, bool headerBack)
+        => UiThread.Run(() =>
+        {
+            var shell = new ShellHost();
+            using var sp = Services(shell);
+            var main = sp.GetRequiredService<MainViewModel>();
+            var settings = sp.GetRequiredService<SettingsViewModel>();
+            main.Navigate(settings.Properties);
+
+            void Back()
+            {
+                if (headerBack) main.GoBack();
+                else settings.PriceObjects.BackCommand.Execute(null);
+            }
+
+            if (fromCatalog)
+            {
+                Later(() =>
+                {
+                    try
+                    {
+                        Assert.Same(settings.Objects, shell.OverlayContent);
+                        var catalog = settings.Objects;
+                        catalog.SearchText = "Образец";
+                        var selected = Assert.Single(catalog.View!.Cast<System.Data.DataRowView>());
+                        catalog.SelectedRow = selected;
+                        Later(() =>
+                        {
+                            try
+                            {
+                                Assert.Same(settings.PriceObjects, shell.OverlayContent);
+                                Assert.Equal(2, shell.Overlays.Count);
+                                Assert.True(settings.PriceObjects.ShowsEmbeddedHeader);
+                            }
+                            finally { Back(); }
+                        });
+                        catalog.OpenFactors!.Invoke();
+                        Assert.Same(catalog, shell.OverlayContent);
+                        Assert.Equal("Образец", catalog.SearchText);
+                        Assert.Same(selected, catalog.SelectedRow);
+                    }
+                    finally { shell.CloseAllModals(); }
+                });
+                settings.ObjectsNav.Selected = settings.ObjectsNav.Roots.Single();
+                settings.ObjectsNav.OpenCommand.Execute(null);
+                Assert.Same(settings.Properties, main.SelectedContent);
+                Assert.False(shell.IsModalActive);
+            }
+
+            // В том числе после входа через справочник прямой путь из дерева
+            // должен сохранить обычную историю страницы и обе кнопки возврата.
+            var name = settings.ObjectsNav.Roots.Single().Children.Single(n => n.Name == "Название");
+            var price = name.Children.Single(n => n.Name == PriceCatalog.Price);
+            Assert.Equal("Цены и коэффициенты", price.NavCaption);
+            settings.ObjectsNav.Selected = price;
+            settings.ObjectsNav.OpenCommand.Execute(null);
+            Assert.Same(settings.PriceObjects, main.SelectedContent);
+            Assert.False(shell.IsModalActive);
+            Assert.NotNull(settings.PriceObjects.PageBack);
+            Back();
+            Assert.Same(settings.Properties, main.SelectedContent);
+        });
+
     [Fact]
     public void Возврат_восстанавливает_Сеть_до_первой_отрисовки_таблицы()
         => UiThread.Run(() =>

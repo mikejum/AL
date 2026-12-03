@@ -496,9 +496,12 @@ public sealed partial class TemplateReplayTests : IDisposable
         Assert.Equal(4, Total("Скамья"));
     }
 
-    [Fact]
-    public void е_Добавить_окно_с_названиями_и_числами()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void е_Добавить_окно_с_названиями_и_числами(bool tableMode)
     {
+        UserSettings.Current.NumberUnitMode = true;
         Template("Мука", () =>
         {
             var m = Moment(3);
@@ -512,13 +515,25 @@ public sealed partial class TemplateReplayTests : IDisposable
             Repeat(host, "Мука", content =>
             {
                 panel = content as AL.Views.TabbedAddPanel;
+                Assert.NotNull(panel);
+                ((AL.Views.ViewModeBox)panel.FindName("ModeToggle")).IsForm = !tableMode;
+                var window = new System.Windows.Window { Content = panel, Width = 1000, Height = 700,
+                    Left = -10000, Top = -10000, ShowInTaskbar = false };
+                try
+                {
+                    window.Show(); UiThread.DoEvents();
+                    var grid = (System.Windows.Controls.DataGrid)panel.FindName(tableMode ? "RecordTable" : "RecordGrid");
+                    if (tableMode) Assert.Equal("Число", Lang.Ru(grid.CurrentCell.Column.Header as string));
+                    else Assert.True(Assert.IsType<FieldEntry>(grid.CurrentCell.Item).IsUnitNumber);
+                }
+                finally { window.Close(); }
                 return false;
             });
 
             Assert.NotNull(panel);
             var fields = Assert.Single(panel!.Records).Fields;
             Assert.Equal("Мешок", fields.Single(f => f.Name == "Название").Value);
-            Assert.Equal("4", fields.Single(f => f.Name == Measures.Qty.Field).Value);
+            Assert.Equal("4", fields.Single(f => f.IsUnitNumber).Value);
         });
     }
 

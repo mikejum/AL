@@ -685,7 +685,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
         new(PlannedActual, "Фактический"),
         new(PlannedAny, "Плановый"),
         new(PlannedObligation, "Обязательство"),
-        new(PlannedNotObligation, "Пл. необязательство"),
+        new(PlannedNotObligation, "Необязательство"),
         new(PlannedOverdue, "Просроченное"),
         new(PlannedNotOverdue, "Не просроченное"),
         new(PlannedPositive, "Положительный"),
@@ -2415,6 +2415,7 @@ public partial class CurrentObjectsViewModel : ReportViewModelBase
 
     protected override FieldEntry? MapFormField(DataColumn col, DataRow dr)
     {
+        if (IsLaborFieldHidden(col.ColumnName)) return null;
         var v = dr[col.ColumnName];
 
         // НОВЫЙ ИНТЕРФЕЙС ВЕЛИЧИН (решение пользователя, 05.10.2026): в форме, как в таблице, – «Число» и «Ед.» (в единице,

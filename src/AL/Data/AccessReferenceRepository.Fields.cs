@@ -454,6 +454,9 @@ public sealed partial class AccessReferenceRepository
 
     public void SetFieldHidden(string table, string field, bool hidden)
     {
+        if (((table == OperationAction.OwnerTable && field == AL.ViewModels.LabourField.FieldName)
+             || (table == PriceCatalog.OwnerTable && field == PriceCatalog.Price))
+            && AL.Services.UserSettings.Current.ForceCostCalculation) hidden = false;
         var t = (table ?? string.Empty).Trim();
         var f = (field ?? string.Empty).Trim();
         if (f.Length == 0)
@@ -706,6 +709,8 @@ public sealed partial class AccessReferenceRepository
     public IReadOnlyList<string> GetFieldSuggestions(string field, bool? phaseSide)
     {
         var name = (field ?? string.Empty).Trim();
+        if (GetLinkColumnNames(phaseSide is null ? "Поля операции" : "Поля фазы").Contains(name))
+            return new SubjectChoiceSuggestions(GetSubjectNameMap().Values);
         if (name.Length == 0)
         {
             return System.Array.Empty<string>();

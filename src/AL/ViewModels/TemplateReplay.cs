@@ -287,7 +287,7 @@ public static class TemplateReplay
             }
         }
 
-        if (place is not null && row.CatalogProps.FirstOrDefault(f => isPlaceField(f.Name)) is { IsReadOnly: false } placeField)
+        if (place is not null && row.CatalogProps.FirstOrDefault(f => isPlaceField(f.Name)) is { IsReadOnly: false, IsHidden: false } placeField)
         {
             placeField.Value = place;
         }
@@ -327,7 +327,7 @@ public static class TemplateReplay
             if (string.Equals(f.Name, "Комментарий", StringComparison.OrdinalIgnoreCase) && !f.IsReadOnly)
             {
                 // У добавленной стороны обмена нет комментария в одностороннем шаблоне.
-                if (copyComment) f.Value = op.Comment ?? string.Empty;
+                if (copyComment && !f.IsHidden) f.Value = op.Comment ?? string.Empty;
             }
             else if (string.Equals(f.Name, opTimeName, StringComparison.OrdinalIgnoreCase) && op.FutureOffset is { } offset)
             {
@@ -353,6 +353,7 @@ public static class TemplateReplay
     /// <summary>Часы – в поле с единицами времени: в основной единице (час), если она есть.</summary>
     public static void SetHours(FieldEntry field, double hours)
     {
+        if (field.IsHidden) return;
         if (field.TimeUnits?.FirstOrDefault(u => u.Ratio == 1d) is { } baseUnit)
         {
             field.TimeUnit = baseUnit;

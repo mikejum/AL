@@ -124,8 +124,14 @@ public sealed class LabourField
     private string? _openingDefault;
 
     /// <summary>Поставить строку ПОСЛЕДНЕЙ в нижнюю таблицу окна.</summary>
-    public void AddTo(IList<FieldEntry> fields, int operationNumber)
+    public void AddTo(IList<FieldEntry> fields, int operationNumber, IReferenceRepository? repository = null)
     {
+        if (repository is not null)
+        {
+            if (UserSettings.Current.ForceCostCalculation)
+                repository.SetFieldHidden(OperationAction.OwnerTable, FieldName, false);
+            Field.IsHidden = repository.IsFieldHidden(OperationAction.OwnerTable, FieldName);
+        }
         if (_defaultOperation != operationNumber)
         {
             // При смене режима соединения сохраняем число, которое пользователь уже вписал.

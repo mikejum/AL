@@ -166,7 +166,7 @@ public sealed class CurrencyColumnTests : IDisposable
     }
 
     [Fact]
-    public void Дерево_Валюта_в_главной_ветви_прямо_над_Ценой()
+    public void Дерево_Валюта_в_главной_ветви_Цена_под_Названием()
     {
         var tree = new ReferenceNavViewModel(_db.Repo, new Dialog(), new Shell(), Objects, Objects, () => null!);
         tree.Load();
@@ -174,11 +174,13 @@ public sealed class CurrencyColumnTests : IDisposable
         var names = tree.Roots.Single().Children.Select(c => c.Name).ToList();
         var currency = names.IndexOf("Валюта");
         Assert.True(currency > 0, "«Валюты» нет в главной ветви");
-        Assert.Equal(PriceCatalog.Price, names[currency + 1]);
+        Assert.Equal("Место хранения", names[currency - 1]);
+        Assert.DoesNotContain(PriceCatalog.Price, names);
 
         // Под «Названием» её нет.
         var key = tree.Roots.Single().Children.First(c => c.Name == "Название");
         Assert.DoesNotContain(key.Children, c => c.Name == "Валюта");
+        Assert.Equal(PriceCatalog.Price, key.Children[0].Name);
     }
 
     [Fact]

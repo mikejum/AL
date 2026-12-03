@@ -137,6 +137,7 @@ public partial class SavedReportsView : UserControl
             // Берём тему у самой страницы, а не строкой: переименуют главу — окно не отстанет.
             helpTopic: vm.HelpTopic);
 
-        vm.Shell.ShowModal(panel);
+        if (vm.Shell.ShowModal(panel) == true)
+            GridSelectionSync.FocusSelected(Grid);
     }
 }

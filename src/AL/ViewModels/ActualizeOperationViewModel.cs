@@ -342,7 +342,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             var part = new MergePartRowViewModel(
                 src.ObjectId, src.Name, src.Amounts,
                 onChanged: () => SyncFactNumbers(item),
-                onInvalid: (field, revert, message) => ShowInvalid(item, field, revert, message), currencyNames: CurrencyNames);
+                onInvalid: (field, revert, message) => ShowInvalid(item, field, revert, message), currencyNames: CurrencyNames, repository: _repo);
 
             // Составной плановый объект при изъятии части не режется (решение пользователя,
             // 11.09.2026): часть — только по количеству, иначе это авто-разрезание, теряющее структуру.
@@ -385,7 +385,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на создаваемые фактические
         // объекты, поровну.
         var incomeBottom = BuildBottomFields(first.Src, isIncome: true);
-        Labour.AddTo(incomeBottom, 10);
+        Labour.AddTo(incomeBottom, 10, _repo);
         _incomeSide = new ActualizeSideViewModel(
             "Станет", isEditable: true, first.FactFields, incomeBottom);
 
@@ -417,8 +417,8 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             // «ПО ПЛАНУ» — вложенный труд планового объекта, «ПО ФАКТУ» — знак вопроса
             // (сколько его окажется, решает сама запись операции; см. BuildObjectFields).
             var labor = _repo.GetLabors(new[] { item.Src.ObjectId }).GetValueOrDefault(item.Src.ObjectId);   // Пв и Ов вместо Труда (18.10.2026)
-            WorkRow.Toggle(item.PlanFields, show, AL.Data.WorkTimeRule.EditText(labor.Consumed), AL.Data.WorkTimeRule.EditText(labor.Spent));
-            WorkRow.Toggle(item.FactFields, show, AL.Data.WorkTimeRule.Unknown);
+            WorkRow.Toggle(_repo, item.PlanFields, show, AL.Data.WorkTimeRule.EditText(labor.Consumed), AL.Data.WorkTimeRule.EditText(labor.Spent));
+            WorkRow.Toggle(_repo, item.FactFields, show, AL.Data.WorkTimeRule.Unknown);
         }
 
         // ПОКАЗАННЫЕ СПИСКИ ПЕРЕПРИСВАИВАЕМ КОПИЯМИ: сами списки обычные, о добавленной
@@ -451,6 +451,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             return new FieldEntry
             {
                 Name = _repo.StorageColumn, Value = place.Length > 0 ? place : _repo.MainStorageName, IsReadOnly = true, IsObjectLevel = true,
+                IsHidden = _repo.IsFieldHidden(ObjectStorage.Table, _repo.StorageColumn),
             };
         }
         catch
@@ -541,12 +542,14 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
             list.Add(new FieldEntry
             {
                 Name = AL.Data.Labor.ConsumedShort,
+                IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.ConsumedShort),
                 Value = labor is { } lc ? AL.Data.WorkTimeRule.EditText(lc.Consumed) : AL.Data.WorkTimeRule.Unknown,
                 IsReadOnly = true
             });
             list.Add(new FieldEntry
             {
                 Name = AL.Data.Labor.SpentShort,
+                IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.SpentShort),
                 Value = labor is { } ls ? AL.Data.WorkTimeRule.EditText(ls.Spent) : AL.Data.WorkTimeRule.Unknown,
                 IsReadOnly = true
             });
@@ -584,7 +587,7 @@ public sealed partial class ActualizeOperationViewModel : ObservableObject, IWor
         // окна объектов. Поле редактируемо: стёр — уйдёт пустой комментарий.
         list.Add(new FieldEntry
         {
-            Name = FComment,
+            Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"),
             Value = isIncome
                 ? OperationDefaults.ForComment(10)
                 : src.Comment

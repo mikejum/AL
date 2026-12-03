@@ -1,4 +1,4 @@
-﻿<UserControl x:Class="AL.Views.ModifyOperationView"
+<UserControl x:Class="AL.Views.ModifyOperationView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:AL.ViewModels"
@@ -6,6 +6,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:views="clr-namespace:AL.Views"
+             views:ExecutionRequiredFields.Enabled="True"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:ModifyOperationViewModel}"
              Loaded="OnModifyLoaded"
@@ -15,13 +16,6 @@
              (RelativeSource FindAncestor) из них не разрешается. Через него столбец
              «Рв» узнаёт, показывать ли себя. -->
         <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
-        <Style x:Key="GridHeaderPink" TargetType="DataGridColumnHeader">
-                <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="#C71585" />
-            <Setter Property="Padding" Value="8,6" />
-        </Style>
         <Style x:Key="FieldValueCell" TargetType="TextBlock">
             <Setter Property="Padding" Value="8,0,8,0" />
         </Style>
@@ -289,7 +283,7 @@
                               FontSize="14" RowHeaderWidth="0"
                               ColumnHeaderStyle="{StaticResource GridEditorHeader}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="120"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
@@ -465,7 +459,7 @@
                               views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                               PreparingCellForEdit="OnPreparingCellForEdit">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                            <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                                 IsReadOnly="True" Width="Auto" MinWidth="120"
                                                 ElementStyle="{StaticResource FieldNameCell}" />
                             <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
@@ -502,7 +496,7 @@
                           views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                           PreparingCellForEdit="OnPreparingCellForEdit">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource ExecutionFieldCaption}}"
                                             IsReadOnly="True" Width="Auto" MinWidth="120"
                                             ElementStyle="{StaticResource FieldNameCell}" />
                         <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"

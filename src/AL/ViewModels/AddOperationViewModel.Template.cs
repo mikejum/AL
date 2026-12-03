@@ -101,7 +101,7 @@ public sealed partial class AddOperationViewModel
                 }
             }
 
-            if (fields.FirstOrDefault(f => Links.IsPlaceField(f.Name)) is { IsReadOnly: false } place)
+            if (fields.FirstOrDefault(f => Links.IsPlaceField(f.Name)) is { IsReadOnly: false, IsHidden: false } place)
             {
                 place.Value = string.IsNullOrEmpty(item.Place) ? _repo.MainStorageName : item.Place;
             }
@@ -112,7 +112,7 @@ public sealed partial class AddOperationViewModel
         {
             if (f.Name == OpComment)
             {
-                f.Value = op.Comment ?? string.Empty;
+                if (!f.IsHidden || _correction is not null) f.Value = op.Comment ?? string.Empty;
             }
             else if (f.Name == FTimeOp && _correction is { } correction)
             {

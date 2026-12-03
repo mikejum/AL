@@ -17,6 +17,7 @@ public sealed partial class AccessReferenceRepository
 {
     private sealed class TxMemory
     {
+        public readonly Dictionary<string, HashSet<int>> SubjectFields = new();
         /// <summary>Блок последней записанной операции; первое значение каждой изменённой ссылки в его транзакции.</summary>
         public int ReserveBlock;
         public readonly Dictionary<int, Dictionary<int, int>> ReserveBefore = new();

@@ -144,7 +144,7 @@ public sealed partial class CorrectOperationViewModel : ObservableObject
         CorrectionFields.Add(new FieldEntry { Name = "Момент операции", Value = correctionNow.ToString(DateFmt), IsDate = true, AllowsFutureMoment = () => false });
         CorrectionFields.Add(new FieldEntry
         {
-            Name = FComment,
+            Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"),
             // «Исправить» — пользовательская операция: умолчание комментария берём из
             // пользовательских умолчаний (16 · Комментарий), запасной текст — заводской, тот же,
             // что ставит очистка.

@@ -519,7 +519,7 @@ public sealed partial class ModifyOperationViewModel : ObservableObject, IBefore
                 // «Изменить» делит труд ПО ИЗМЕРИТЕЛЮ (количество → масса → номинал), а не по
                 // сумме показателей: так считает ModifyObjects, и так же должна считать строка.
                 workByMeasure: true, lockNumbers: AL.Services.AbstractNames.IsSubject(info.Name),
-                currencyNames: CurrencyNames, withPlanned: true);
+                currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             before.SetFlags(info.Composite, info.Complex);
             before.SourceLabor = info.Labor;   // Пв и Ов вместо Труда (16.10.2026)
             before.ForbidCutIfComposite();   // «Было»: составной при изъятии части не режется («Станет» не запираем)
@@ -562,7 +562,7 @@ public sealed partial class ModifyOperationViewModel : ObservableObject, IBefore
                 // отдельной строкой уже после создания, и слежение за измерителем (денежный
                 // объект труда не принимает) могло бы его снять.
                 withWork: ShowWorkTime, workEditable: ShowWorkTime && !_negativeSource && !_move,
-                withCounterparty: true, currencyNames: CurrencyNames, withPlanned: true);
+                withCounterparty: true, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             after.SetFlags(info.Composite, info.Complex);
 
             // СВОЙСТВА НАЗВАНИЯ С ВЫПАДАЮЩИМ СЛОВАРЁМ (решение пользователя, 11.09.2026): у нового
@@ -833,7 +833,7 @@ public sealed partial class ModifyOperationViewModel : ObservableObject, IBefore
         opField.PropertyChanged += OnDateFieldChanged;
         Fields.Add(regField);
         Fields.Add(opField);
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(DefaultsKey, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(DefaultsKey, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(DefaultsKey, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
@@ -854,7 +854,7 @@ public sealed partial class ModifyOperationViewModel : ObservableObject, IBefore
         // в сбор значений фаз и операции оно не попадёт).
         //
         // У минус-плана строку показывает RefreshNegativePlanMode только при актуализации.
-        Labour.AddTo(Fields, DefaultsKey);
+        Labour.AddTo(Fields, DefaultsKey, _repo);
     }
 
     /// <summary>

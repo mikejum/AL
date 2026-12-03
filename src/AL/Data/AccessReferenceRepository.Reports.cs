@@ -39,7 +39,7 @@ public sealed partial class AccessReferenceRepository
         DateTime? plannedNotAfter = null,
         bool wear = false,
         // ПОЛЬЗОВАТЕЛЬСКИЕ ИЗМЕРИТЕЛИ (09.10.2026): ключи полей по номеру – столбцы «__um0»… с числом у объекта (пусто – неизвестно).
-        IReadOnlyList<string?>? userMeasureKeys = null)
+        IReadOnlyList<string?>? userMeasureKeys = null, bool? subjectLink = null)
     {
         var table = new DataTable();
         table.Columns.Add("__date", typeof(DateTime));
@@ -639,6 +639,13 @@ public sealed partial class AccessReferenceRepository
                     reserveKeys[pId] = ObjectReserve.KeyOf(r["Rsv"]);
                 }
             }
+        }
+
+        if (subjectLink is bool linked)
+        {
+            var links = GetSubjectLinks(prihod.Keys.ToList());
+            foreach (var id in prihod.Keys.Where(id => (links.TryGetValue(id, out var fields) && fields.Count > 0) != linked).ToList())
+                prihod.Remove(id);
         }
 
         if (prihod.Count == 0)

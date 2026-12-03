@@ -335,7 +335,8 @@ public sealed partial class TraceReportsViewModel : NavItemViewModel
         }
 
         Reload();
-        Selected = report;
+        if (!Reports.Any(r => r.Name == report.Name) && !string.IsNullOrWhiteSpace(SearchText)) SearchText = string.Empty;
+        Selected = Reports.FirstOrDefault(r => r.Name == report.Name);
         return true;
     }
 }

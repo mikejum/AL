@@ -5,6 +5,7 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:views="clr-namespace:AL.Views"
+             views:ExecutionRequiredFields.Enabled="True"
              mc:Ignorable="d"
              d:DataContext="{d:DesignInstance Type=vm:DeleteOperationViewModel}"
              Loaded="OnDeleteLoaded"
@@ -14,13 +15,6 @@
         <views:BindingProxy x:Key="VmProxy" Data="{Binding}" />
 
         <!-- Заголовки таблицы (это «поля») — жирный малиновый, как в отчётах. -->
-        <Style x:Key="GridHeaderPink" TargetType="DataGridColumnHeader">
-                <!-- ЗАГОЛОВКИ СТОЛБЦОВ – ПО ЦЕНТРУ (стандарт проекта, 10.09.2026). -->
-                <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Foreground" Value="#C71585" />
-            <Setter Property="Padding" Value="8,6" />
-        </Style>
 
         <!-- Левый столбец «Поле»: жирный малиновый; на выделенной активной строке — белый. -->
 
@@ -174,7 +168,7 @@
                           views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                           PreparingCellForEdit="OnPreparingCellForEdit">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource LocField}}"
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding Name, Converter={StaticResource ExecutionFieldCaption}}"
                                             IsReadOnly="True" Width="Auto" MinWidth="120"
                                             ElementStyle="{StaticResource FieldNameCell}" />
                         <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"
@@ -294,7 +288,7 @@
                           views:EditFlow.Enabled="True" views:EditFlow.OkButton="{Binding ElementName=OkButton}"
                           PreparingCellForEdit="OnPreparingCellForEdit">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource LocField}}"
+                        <DataGridTextColumn Header="{views:Loc Поле}" Binding="{Binding ., Converter={StaticResource ExecutionFieldCaption}}"
                                             IsReadOnly="True" Width="Auto" MinWidth="120"
                                             ElementStyle="{StaticResource FieldNameCell}" />
                         <DataGridTemplateColumn Header="{views:Loc Значение}" Width="*" MinWidth="120"

@@ -232,7 +232,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
             editableMeasures: Measures.All, withFlags: true,
             // «Рв» — СТРОКОЙ ФОРМЫ. Здесь показывается только форма (объект один), и без этого
             // рабочее время не показалось бы нигде: столбца таблицы у этого окна больше нет.
-            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         before.SetFlags(_source.Composite, _source.Complex);
         before.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, _sourceId).Value;
         // «Пл» — разряд объекта: тот же расчёт, что во всех списках Системы.
@@ -314,7 +314,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
             editableMeasures: Measures.All.Where(m => !m.IsMoney).Append(Measures.Sum).ToList(), withFlags: true,
             nameSuggestions: _repo.GetObjectCatalogNames(),
             // «Рв» — строкой формы (см. выше): таблицы у этого окна нет.
-            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, withPlanned: true);
+            withWork: AL.Services.UserSettings.Current.ShowWorkTime, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         // Результат — ЭЛЕМЕНТАРНЫЙ (Составной=нет). «Расплавить» — всегда Сложный=да;
         // «Сплавить»-единицы — Сложный как у исходного (сложный→сложный, простой→простой).
         row.SetFlags(false, _meltUnits ? _source.Complex : true);
@@ -392,7 +392,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
             Value = OperationTimeRule.DefaultText(AppClock.Now, _latestArrival, DateFormat, _sourcePlanned)
         });
         var defaultsOp = _meltUnits ? 6 : 7;
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(defaultsOp, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(defaultsOp, FComment) });
 
         // УМОЛЧАНИЯ СВОЙСТВ — ИЗ СТРОК ОПЕРАЦИИ (тест пользователя № 28, 14.09.2026): прежде
         // умолчание подставлялось только комментарию, а свойства операции и фаз приходили пустыми.
@@ -423,7 +423,7 @@ public sealed partial class RemeltOperationViewModel : ObservableObject, IBefore
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это число самой операции,
         // а не характеристика (ни группы, ни номера справочного поля у него нет, поэтому
         // в сбор значений фаз и операции оно не попадёт).
-        Labour.AddTo(Fields, defaultsOp);
+        Labour.AddTo(Fields, defaultsOp, _repo);
     }
 
     // ==================== Правка суммы ====================

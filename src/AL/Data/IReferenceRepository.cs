@@ -90,14 +90,16 @@ public interface IReferenceRepository : IStagedCatalog
     /// <summary>Числовые (DOUBLE) столбцы таблицы допсправочника; у прочих таблиц – пусто.</summary>
     System.Collections.Generic.IReadOnlySet<string> GetNumericColumnNames(string table);
 
-    /// <summary>Ссылочное поле (связь с субъектом) может жить в таблице: «Справочник объектов» либо допсправочник раздела «Объекты» (SubjectLink).</summary>
+    /// <summary>Поддерживает ли раздел свойств или его зависимый справочник ссылки на субъектов.</summary>
     bool CanHaveLinkColumn(string? table);
 
-    /// <summary>Завести ссылочное поле – столбец LONG (ключ субъекта); только в разделе «Объекты».</summary>
-    void AddLinkColumn(string table, string column);
+    /// <summary>Завести ссылочное поле: LONG у справочников, типизированная строка у полей фаз/операций.</summary>
+    void AddLinkColumn(string table, string column, bool? phaseSide = null);
 
-    /// <summary>Ссылочные поля таблицы (признак – тип столбца LONG, служебные исключены).</summary>
+    /// <summary>Ссылочные поля таблицы: LONG без служебных столбцов либо признак типа в реестре полей.</summary>
     System.Collections.Generic.IReadOnlySet<string> GetLinkColumnNames(string table);
+    /// <summary>Имена субъектов, фактически задействованных в ссылочном поле.</summary>
+    IReadOnlyList<string> GetLinkSubjectNames(string table, string field, bool? phaseSide = null);
 
     /// <summary>Ссылочные поля верхнего уровня (столбцы «Справочника объектов»), в порядке дерева: значения – у объектов.</summary>
     IReadOnlyList<string> GetObjectLinkFields();
@@ -230,7 +232,7 @@ public interface IReferenceRepository : IStagedCatalog
         // объектов, зарезервированных необязательством (см. WearRule).
         bool wear = false,
         // Ключи пользовательских измерителей по номеру – столбцы «__um0»… с числом у объекта (09.10.2026).
-        IReadOnlyList<string?>? userMeasureKeys = null);
+        IReadOnlyList<string?>? userMeasureKeys = null, bool? subjectLink = null);
 
     /// <summary>Получить список имён столбцов таблицы.</summary>
     IReadOnlyList<string> GetColumnNames(string tableName);

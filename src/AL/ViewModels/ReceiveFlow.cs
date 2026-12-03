@@ -198,8 +198,8 @@ public sealed class ReceiveFlow
             if (Price(item.Name) is not decimal price) return;
             total += item.Magnitude * price;
         }
-        row.SumField.Value = Math.Round(total / rate, 4, MidpointRounding.AwayFromZero)
-            .ToString(System.Globalization.CultureInfo.CurrentCulture);
+        row.SumField.Value = Math.Round(total / rate, 2, MidpointRounding.AwayFromZero)
+            .ToString("F2", System.Globalization.CultureInfo.CurrentCulture);
     }
 }
 

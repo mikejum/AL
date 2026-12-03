@@ -226,9 +226,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         foreach (DataRow row in data.Rows)
         {
             var name = row[ColName]?.ToString()?.Trim() ?? string.Empty;
-            // Встроенное «Комментарий» скрыть нельзя — оно всегда видимо.
             var isHidden = name.Length > 0
-                           && !string.Equals(name, BuiltinComment, StringComparison.OrdinalIgnoreCase)
                            && hidden.Contains(name);
             row[ColHidden] = isHidden;
             row[ColOpenEye] = !isHidden;
@@ -554,8 +552,7 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
     }
 
     /// <summary>
-    /// Переключить видимость выбранного свойства (скрыть/показать). Встроенное
-    /// «Комментарий» скрыть нельзя.
+    /// Переключить видимость выбранного свойства, включая встроенный «Комментарий».
     /// </summary>
     public void ToggleVisibility()
     {
@@ -563,12 +560,6 @@ public sealed partial class OperationFieldsViewModel : NavItemViewModel, IExport
         if (row is null)
         {
             _dialog.ShowMessage("Выберите свойство.");
-            return;
-        }
-
-        if (IsBuiltin(row))
-        {
-            _dialog.ShowMessage("«Комментарий» – встроенное свойство, его нельзя скрыть.");
             return;
         }
 

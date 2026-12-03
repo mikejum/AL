@@ -72,7 +72,11 @@ public static class FieldTable
 
         if (SameColumns(grid, sample))
         {
-            for (var i = 0; i < sample.Count; i++) BindActionCaption(grid.Columns[i], sample[i]);
+            for (var i = 0; i < sample.Count; i++)
+            {
+                BindActionCaption(grid.Columns[i], sample[i]);
+                grid.Columns[i].Visibility = sample[i].IsHidden ? Visibility.Collapsed : Visibility.Visible;
+            }
             return;
         }
 
@@ -105,6 +109,7 @@ public static class FieldTable
 
             var column = new DataGridTemplateColumn
             {
+                Visibility = field.IsHidden ? Visibility.Collapsed : Visibility.Visible,
                 // ЗАГОЛОВОК — ПЕРЕВЕДЁННОЕ ИМЯ ПОЛЯ, как в шапке формы. Обратно в русское
                 // общий механизм ввода переводит сам (EditFlow.FieldOf → Lang.Ru), и по нему
                 // же строка находит своё поле (FieldTableRow.FieldForColumn).

@@ -156,9 +156,11 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
         Action<bool>? exchangeChanged = null,
         string? valueColumnHeader = null,
         OperationBreakdownViewModel? readOnlyObjects = null,
-        IReadOnlyList<FieldEntry>? extraFields = null)
+        IReadOnlyList<FieldEntry>? extraFields = null,
+        bool focusNumber = false)
     {
         InitializeComponent();
+        _focusNumber = focusNumber;
         _exchangeChanged = exchangeChanged;
         _recordFormFocus = new FormFieldFocus(RecordGrid);
 
@@ -392,7 +394,7 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
         // ТАБЛИЦА: курсор в правку, как и в форме. ОТЛОЖЕННО — только что показанная таблица
         // к этому мигу ещё не размечена, и ставить в неё курсор некуда.
         Dispatcher.BeginInvoke(
-            new Action(() => EditFlow.FocusFirstValue(this)),
+            new Action(() => { if (_focusNumber) FocusCurrent(); else EditFlow.FocusFirstValue(this); }),
             DispatcherPriority.Background);
     }
 
@@ -503,7 +505,8 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
         };
         var space = new Size(double.PositiveInfinity, double.PositiveInfinity);
         var width = column.MinWidth;
-        foreach (var text in fields.Select(field => Lang.Field(TraitTooltipConverter.ShortOf(field.Name)))
+        foreach (var text in fields.Select(field => Lang.Field(TraitTooltipConverter.ShortOf(field.Name))
+                         + (ExecutionRequiredFields.IsRequired(field.Name, UserSettings.Current.ForceCostCalculation) ? " *" : string.Empty))
                      .Prepend(column.Header?.ToString() ?? string.Empty))
         {
             label.Text = text;
@@ -559,6 +562,12 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
         if (RecordTable.Visibility == Visibility.Visible)
         {
             RecordTable.SelectedIndex = Math.Clamp(_index, 0, Math.Max(0, _records.Count - 1));
+            if (_focusNumber)
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var column = RecordTable.Columns.FirstOrDefault(c => Lang.Ru(c.Header as string) == "Число");
+                    if (column is not null) EditFlow.FocusCell(RecordTable, RecordTable.SelectedItem, column);
+                }), DispatcherPriority.Background);
             return;
         }
 
@@ -566,7 +575,10 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
         // измеритель (или null). Сам курсор ставит FocusRecordValueCell (с фокусом на таблице).
         // Поле курсора, заданное СНАРУЖИ, старше: окно могли открыть ради одного определённого
         // поля (валюта нового денежного объекта, его цена) — на него и встаём.
-        FocusRecordValueCell(_focusField ?? ApplyNumericType(_records[_index], focus: false));
+        var numeric = ApplyNumericType(_records[_index], focus: false);
+        FocusRecordValueCell(_focusField ?? (_focusNumber
+            ? _records[_index].Fields.FirstOrDefault(f => f.IsUnitNumber && !f.IsReadOnly && !f.IsHidden) ?? numeric
+            : numeric));
     }
 
     /// <summary>
@@ -575,6 +587,7 @@ public partial class TabbedAddPanel : UserControl, AL.ViewModels.IWorkTimeAware,
     /// и его цены. Пусто — курсор по общему правилу (первое доступное поле).
     /// </summary>
     private readonly FieldEntry? _focusField;
+    private readonly bool _focusNumber;
 
     /// <summary>Поле — пользовательская свойство объекта (столбец справочника,
     /// кроме названия, значков «Сч»/«Вщ» и числовых полей).</summary>

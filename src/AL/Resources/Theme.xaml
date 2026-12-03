@@ -4,6 +4,14 @@
 
     <views:ExecutionSideConverter x:Key="ExecutionSide" />
 
+    <Style TargetType="DataGridRow">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
     <!-- Базовая палитра приложения. Меняется под будущий брендинг AL. -->
     <SolidColorBrush x:Key="App.Background"    Color="#0F1117" />
     <SolidColorBrush x:Key="App.Surface"       Color="#1A1D27" />

@@ -199,14 +199,16 @@ public partial class MeasureUnitsPanel : UserControl
         CurrencyTabs.Items.Clear();
         foreach (var c in currencies)
         {
-            CurrencyTabs.Items.Add(new TabItem
+            var tab = new TabItem
             {
                 Header = Low(c),
                 Tag = c,
                 // ОСНОВНАЯ ВАЛЮТА – МАЛИНОВЫМ, как основной ярлык мест хранения (решение пользователя, 11.10.2026; прежде – зелёная
                 // обводка); заголовок остаётся строкой.
                 HeaderTemplate = Same(c, main) ? MainCurrencyHeader.Value : null
-            });
+            };
+            AttachCurrencyMenu(tab, c);
+            CurrencyTabs.Items.Add(tab);
         }
 
         CurrencyTabs.SelectedItem = CurrencyTabs.Items.OfType<TabItem>().FirstOrDefault(t => Same(t.Tag as string, keep))
@@ -256,13 +258,39 @@ public partial class MeasureUnitsPanel : UserControl
 
     private static bool IsMainCurrency(string currency) => Same(currency, (UserSettings.Current.MainCurrency ?? string.Empty).Trim());
 
+    private bool CanDeleteCurrency(string currency)
+    {
+        if (currency.Length == 0 || IsMainCurrency(currency)) return false;
+        try { return _repo.GetCurrencyNames(currency).WithObjects.Count == 0; }
+        catch { return false; } // Если ограничения прочитать не удалось, удаление не предлагаем.
+    }
+
+    private void AttachCurrencyMenu(TabItem tab, string currency)
+    {
+        var menu = new ContextMenu();
+        if (TryFindResource("PlainContextMenu") is Style menuStyle) menu.Style = menuStyle;
+        var delete = new MenuItem { Header = Lang.T("Удалить"), IsEnabled = false };
+        if (TryFindResource("PlainMenuItem") is Style itemStyle) delete.Style = itemStyle;
+        menu.Items.Add(delete);
+        menu.Opened += (_, _) =>
+        {
+            // Правый щелчок относится к своему ярлыку, даже если раньше выбрана другая валюта.
+            CurrencyTabs.SelectedItem = tab;
+            _currencyTabFocused = true;
+            RefreshIcons();
+            delete.IsEnabled = DeleteButton.IsEnabled;
+        };
+        delete.Click += (_, _) => DeleteCurrency(currency);
+        tab.ContextMenu = menu;
+    }
+
     private void RefreshIcons()
     {
         PickButton.IsEnabled = UnitsGrid.SelectedItem is UnitRow { IsAvailable: true };
         if (CurrencyTabActive)
         {
             var main = IsMainCurrency(CurrentCurrency);
-            DeleteButton.IsEnabled = !main;
+            DeleteButton.IsEnabled = CanDeleteCurrency(CurrentCurrency);
             DeleteButton.ToolTip = Lang.T(main ? "Основную валюту удалить нельзя" : "Удалить валюту");
             EditButton.IsEnabled = UnitsGrid.SelectedItem is UnitRow;
             return;
@@ -345,6 +373,58 @@ public partial class MeasureUnitsPanel : UserControl
         _shell.ShowModal(panel);
         _keepCurrency = addedCurrency;
         Reload(added);
+    }
+
+    private void OnAddCurrency(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (!CurrentMeasure.IsMoney) return;
+        int? added = null;
+        string? addedCurrency = null;
+        List<FieldEntry> Fields() => new() { new() { Name = CurrencyField, IsRequired = true } };
+        var panel = new TabbedAddPanel(_shell, _dialog, "Добавить валюту",
+            new List<ObjectTab> { new(Fields(), null, "Запись № 1") }, Fields, CurrencyField, operationFields: null,
+            commit: (data, _) =>
+            {
+                var field = data[0].Fields.Single();
+                var currency = TextNorm.Normalize(field.Value);
+                try
+                {
+                    _units = _repo.GetMeasureUnits();
+                    if (Currencies().Any(c => Same(c, currency)))
+                    {
+                        field.Invalid = true;
+                        _dialog.ShowMessage(Lang.F("Валюта «{0}» уже есть.", currency));
+                        return false;
+                    }
+
+                    var fields = new List<FieldEntry>
+                    {
+                        new() { Name = CurrencyField, Value = currency },
+                        new() { Name = NameField, Value = currency },
+                        new() { Name = RatioField, Value = "1" }
+                    };
+                    var saved = AddMoneyUnit(fields, out added, out addedCurrency);
+                    if (!saved) field.Invalid = true;
+                    return saved;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    field.Invalid = true;
+                    _dialog.ShowMessage(ex.Message);
+                    return false;
+                }
+            },
+            singleRecord: true, fieldColumnHeader: "Свойства", valueColumnHeader: "Значение", okText: "Сохранить",
+            helpTopic: "Единицы измерения", confirmDiscard: true);
+        _shell.ShowModal(panel);
+        _keepCurrency = addedCurrency;
+        Reload(added);
+        if (addedCurrency is not null && _rememberTab)
+        {
+            UserSettings.Current.MeasureUnitsCurrencyTab = addedCurrency;
+            UserSettings.Current.Save();
+        }
     }
 
     /// <summary>
@@ -551,9 +631,10 @@ public partial class MeasureUnitsPanel : UserControl
     /// УДАЛИТЬ ВАЛЮТУ ЯРЛЫКА (решение пользователя, 07.10.2026): только неосновную и только если с ней в базе не записано ни
     /// одного объекта. Названия без объектов теряют валюту, единицы уходят вместе с ней.
     /// </summary>
-    public void DeleteCurrency()
+    public void DeleteCurrency() => DeleteCurrency(CurrentCurrency);
+
+    private void DeleteCurrency(string currency)
     {
-        var currency = CurrentCurrency;
         if (currency.Length == 0)
         {
             return;

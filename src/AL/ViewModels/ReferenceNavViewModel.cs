@@ -570,7 +570,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // заводится второй кнопкой дерева и только в зависимой ветви; под ним ветви не бывает, словаря
         // нет (см. NumericField).
         public bool IsNumeric;
-        // ССЫЛОЧНОЕ ПОЛЕ – СВЯЗЬ С СУБЪЕКТОМ (решение пользователя, 10.10.2026): столбец LONG, только в разделе «Объекты»;
+        // ССЫЛОЧНОЕ ПОЛЕ – СВЯЗЬ С СУБЪЕКТОМ: отдельный тип поля справочника, фазы или операции;
         // под ним ветви не бывает (см. SubjectLink).
         public bool IsLink;
         // «МЕСТО ХРАНЕНИЯ» (задание пользователя, 11.10.2026; см. ObjectStorage): столбец таблицы «Объекты» сразу под «Названием».
@@ -586,6 +586,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         _selectedEdit = value is not null && _map.TryGetValue(value, out var e) ? e : null;
         OnPropertyChanged(nameof(CanNavigateSelected));
         OnPropertyChanged(nameof(CanEditSelectedField));
+        OnPropertyChanged(nameof(CanHideSelectedField));
         OnPropertyChanged(nameof(CanRenameSelectedField));
         OnPropertyChanged(nameof(CanDeleteSelectedField));
         OnPropertyChanged(nameof(CanAddBranch));
@@ -701,7 +702,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
         // «Комментарий» операции — свободный текст: словаря у него нет. Не выводим список и
         // гасим поиск (NodeHasDictionary=false), чтобы это было наглядно.
-        if (string.Equals(node.Name, "Комментарий", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(node.Name, "Комментарий", StringComparison.OrdinalIgnoreCase)
+            || (_map.TryGetValue(node, out var workEdit) && IsWorkNode(workEdit)))
         {
             NodeHasDictionary = false;
             return;
@@ -712,6 +714,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         // свойство; синонимов у него тоже нет (см. LoadSynonyms).
         if (_map.TryGetValue(node, out var kindEdit) && kindEdit.IsObjectKind)
         {
+            if (IsLaborNode(kindEdit)) { NodeHasDictionary = false; return; }
             // У «Операторов» в отчётах первым – «[пусто]»: объекты, записанные до входа (служебные при запуске), оператора не имеют.
             if (ForReport && AL.Data.Operators.IsField(node.Name))
             {
@@ -765,11 +768,13 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             return;
         }
 
-        // ССЫЛОЧНОЕ ПОЛЕ – СЛУЖЕБНЫЙ СЛОВАРЬ «Свободно»/«Связано» (решение пользователя, 14.10.2026; прежде словаря не было):
-        // «Свободно» – без связи, «Связано» – со связью; не правится (словарь ни столбцом, ни списком поля).
+        // В отчётах — имена задействованных субъектов; в свойствах — служебные статусы связи.
+        // Оба словаря только для чтения.
         if (edit is { IsLink: true })
         {
-            foreach (var v in AL.Data.SubjectLink.Values)
+            foreach (var v in ForReport
+                         ? _repo.GetLinkSubjectNames(OwnerTableOf(node) ?? _ownerTable, edit.Name, PhaseSide)
+                         : AL.Data.SubjectLink.Values)
             {
                 NodeValues.Add(v);
             }
@@ -1445,15 +1450,16 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public bool CanAddNumericBranch => NumericBranchesAllowed && ActivePanel == NavPanel.Tree && CanAddBranch && _selectedEdit is { IsRoot: false };
 
     private bool NumericBranchesAllowed => !string.Equals(_ownerTable, "Поля фазы", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(_ownerTable, "Справочник субъектов", StringComparison.OrdinalIgnoreCase)
         && !string.Equals(_ownerTable, OperationAction.OwnerTable, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Курсор в дереве: кнопка «+» раскрывает список видов поля (текстовое, числовое, ссылка), 10.10.2026.</summary>
     public bool IsTreePanel => ActivePanel == NavPanel.Tree;
 
     /// <summary>
-    /// «Ссылка на субъект» (10.10.2026) – только у дерева раздела «Объекты» (решение пользователя): в корне и в зависимых ветвях.
+    /// Создание ссылок в разделе субъектов недоступно; пункт меню остаётся видимым.
     /// </summary>
-    public bool CanAddLinkBranch => ActivePanel == NavPanel.Tree && CanAddBranch && IsObjectsSection;
+    public bool CanAddLinkBranch => !IsSubjectsTable(_ownerTable) && ActivePanel == NavPanel.Tree && CanAddBranch && _repo.CanHaveLinkColumn(_ownerTable);
 
     /// <summary>Дерево раздела «Объекты» (корень – «Справочник объектов»).</summary>
     public bool IsObjectsSection
@@ -1875,6 +1881,11 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
 
     public void Load()
     {
+        if (!ForReport && _ownerTable == OperationAction.OwnerTable && UserSettings.Current.ForceCostCalculation)
+            _repo.SetFieldHidden(OperationAction.OwnerTable, LabourField.FieldName, false);
+        if (!ForReport && IsObjectsSection && UserSettings.Current.ForceCostCalculation)
+            _repo.SetFieldHidden(PriceCatalog.OwnerTable, PriceCatalog.Price, false);
+        OnPropertyChanged(nameof(CanHideSelectedField));
         // Запоминаем выбранный узел по ПУТИ ИМЁН, чтобы вернуть выбор на прежнее место после
         // перечитки (переход в таблицу, сохранение, переименование не должны сбрасывать в корень).
         var keepPath = PathOf(_selectedEdit);
@@ -2177,7 +2188,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             }
 
 
+            if (!ForReport && isObjects && !IsServiceScope)
+                keyNode.Children.Insert(0, new EditNode { Name = PriceCatalog.Price, IsPrice = true, Parent = keyNode });
             parent.Children.Add(keyNode);
+
+            if (!ForReport && ownerTable == OperationAction.OwnerTable && mandatory == "Комментарий")
+                parent.Children.Add(new EditNode { Name = LabourField.FieldName, IsAction = true, Parent = parent });
 
         }
 
@@ -2212,13 +2228,14 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             ? _repo.GetNumericColumnNames(ownerTable)
             : (IReadOnlySet<string>)new HashSet<string>();
 
-        // Ссылочные поля (связь с субъектом, 10.10.2026) – только в разделе «Объекты»; признак – тип столбца LONG.
+        // Ссылочные поля определяются типом LONG в справочниках и метаданными у фаз/операций.
         var linkColumns = _repo.CanHaveLinkColumn(ownerTable)
             ? _repo.GetLinkColumnNames(ownerTable)
             : (IReadOnlySet<string>)new HashSet<string>();
 
         foreach (var name in OrderedPropertiesOf(ownerTable))
         {
+            if (!ForReport && isObjects && !IsServiceScope && name == PriceCatalog.Price) continue;
             if (keyColumn is not null && string.Equals(name, keyColumn, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -2354,6 +2371,10 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             {
                 Name = AL.Data.ObjectUsage.Field, IsObjectKind = true, Parent = parent
             });
+
+            if (!ForReport)
+                foreach (var name in new[] { Labor.SpentShort, Labor.ConsumedShort })
+                    parent.Children.Add(new EditNode { Name = name, IsObjectKind = true, Parent = parent });
 
             // «ОПЕРАТОРЫ» – ПОД «СТАТЬЁЙ БАЛАНСА» (регистрация, решение пользователя, 24.10.2026): служебная ветвь, правке не
             // подлежит; словарь – зарегистрированные логины, значение – оператор, записавший объект.
@@ -2550,7 +2571,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     }
 
     /// <summary>Строка дерева для ветви модели (без подчинённых).</summary>
-    private static ObjectHistoryNode DisplayOf(EditNode ec, ISet<string> hidden)
+    private ObjectHistoryNode DisplayOf(EditNode ec, ISet<string> hidden)
     {
         var kind = ec.Linked ? 2 : 1;
         var target = ec.SubTable is not null
@@ -2558,18 +2579,20 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             : null;
 
         var dn = MakeNode(ec.Name, kind, target, ec.LinkId > 0 ? ec.LinkId.ToString() : string.Empty, ec.IsNumeric, ec.IsLink);
+        if (IsActionPriceNode(ec))
+        {
+            dn.NavCaptionOverride = "Цены и коэффициенты";
+        }
         if (ec.IsStorage)
         {
             dn.NavCaptionOverride = ObjectStorage.FieldCaption(ec.Name);
         }
 
-        // ⚠️ СЛУЖЕБНЫЕ ПОЛЯ СПРАВОЧНИКА ОБЪЕКТОВ («Цена» и коэффициенты перевода) ПОКАЗЫВАЮТСЯ
-        // СКРЫТЫМИ (решение пользователя): в операциях их нет и не будет, и открытый глаз
-        // обещал бы их там увидеть. Снять скрытие тоже нельзя — кнопка «Скрыть» на них
-        // отказывает (см. TryField), и глаз этому соответствует.
-        dn.NavHidden = (ec.IsPrice || ec.IsCurrency || ec.IsAction || ec.IsObjectKind
+        // Служебные поля цен/коэффициентов сохраняют прежний вид. Исключение — новая
+        // ветвь цены под названием в настройке: её глаз управляет ценой в окнах выполнения.
+        dn.NavHidden = ((ec.IsPrice && !IsActionPriceNode(ec)) || ec.IsCurrency || (ec.IsAction && !IsWorkNode(ec)) || (ec.IsObjectKind && !IsLaborNode(ec))
                         || ec.IsObjectTrait)
-            || (!ec.IsDealParty && hidden.Contains(ec.Name));
+            || (!ec.IsDealParty && !(ForReport && ec.IsStorage) && hidden.Contains(ec.Name));
         dn.NavShowOpenEye = !dn.NavHidden;          // открытый глаз — у видимых полей
         return dn;
     }
@@ -2601,7 +2624,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     [RelayCommand]
     private void AddLinkBranch()
     {
-        if (!IsObjectsSection)
+        if (IsSubjectsTable(_ownerTable)) return;
+        if (!_repo.CanHaveLinkColumn(_ownerTable))
         {
             _dialog.ShowMessage(LinkSectionMessage);
             return;
@@ -2610,8 +2634,8 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
         AddBranchCore(numeric: false, link: true);
     }
 
-    /// <summary>Отказ: ссылочное поле вне раздела «Объекты».</summary>
-    public const string LinkSectionMessage = "Ссылка на субъект заводится только в разделе «Объекты».";
+    /// <summary>Отказ: таблица не поддерживает ссылочные поля.</summary>
+    public const string LinkSectionMessage = "Ссылка на субъекта доступна в разделах «Объекты», «Фазы» и «Операции».";
 
     /// <summary>
     /// ДОБАВИТЬ ЧИСЛОВОЕ ПОЛЕ (решение пользователя, 05.10.2026; вторая кнопка – «плюс в круге»):
@@ -2624,7 +2648,7 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     {
         if (!NumericBranchesAllowed)
         {
-            _dialog.ShowMessage("Числовые ветви для фаз и операций не создаются.");
+            _dialog.ShowMessage("Числовые ветви для субъектов, фаз и операций не создаются.");
             return;
         }
         var node = _selectedEdit;
@@ -3205,10 +3229,10 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     /// столбец — у справочников и доп.справочников.</summary>
     private void CreateField(string ownerTable, string name, bool numeric = false, bool link = false)
     {
-        // ССЫЛОЧНОЕ ПОЛЕ (10.10.2026) – столбец LONG (ключ субъекта) справочника объектов либо его допсправочника.
+        // Ссылочное поле: тип и хранение определяются репозиторием для таблицы владельца.
         if (link)
         {
-            _repo.AddLinkColumn(ownerTable, name);
+            _repo.AddLinkColumn(ownerTable, name, PhaseSide);
             return;
         }
 
@@ -3590,7 +3614,15 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     [RelayCommand]
     private void HideField()
     {
-        if (!TryField(out var node, out var owner))
+        if (_selectedEdit is { } selected && (IsWorkNode(selected) || IsActionPriceNode(selected)) && UserSettings.Current.ForceCostCalculation) return;
+        var node = _selectedEdit;
+        string owner;
+        if (CanHideServiceField && node is not null)
+        {
+            if (Dirty) { _dialog.ShowMessage("Сначала сохраните изменения структуры (кнопка «Сохранить»), затем правьте поле."); return; }
+            owner = node.IsStorage ? ObjectStorage.Table : _ownerTable;
+        }
+        else if (!TryField(out node, out owner))
         {
             return;
         }
@@ -3823,6 +3855,21 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     public bool CanEditSelectedField =>
         !TopOfCombined && (_selectedEdit is null || (!_selectedEdit.IsRoot && !SelectedFieldLocked));
 
+    private static bool IsLaborNode(EditNode node)
+        => node.IsObjectKind && node.Name is Labor.SpentShort or Labor.ConsumedShort;
+
+    private static bool IsWorkNode(EditNode node) => node.IsAction && node.Name == LabourField.FieldName;
+
+    private bool IsActionPriceNode(EditNode node)
+        => !ForReport && IsObjectsSection && !IsServiceScope && node.IsPrice && node.Name == PriceCatalog.Price;
+
+    private bool CanHideServiceField => !ReadOnlyTree && !ForReport && _selectedEdit is { } node
+        && (IsLaborNode(node) || node.IsStorage || (IsWorkNode(node) && !UserSettings.Current.ForceCostCalculation)
+            || (IsActionPriceNode(node) && !UserSettings.Current.ForceCostCalculation)
+            || (node.IsKey && node.Name == "Комментарий"));
+
+    public bool CanHideSelectedField => CanEditSelectedField || CanHideServiceField;
+
     /// <summary>Выбран корень «Свойства» общего дерева (у раздела выбора нет): все значки притушены (07.10.2026).</summary>
     private bool TopOfCombined => Combined is not null && Selected is null;
 
@@ -3889,6 +3936,12 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
     [RelayCommand]
     private void Open()
     {
+        if (_selectedEdit is { } priceNode && IsActionPriceNode(priceNode))
+        {
+            if (Dirty) PromptSaveIfDirty();
+            if (Owner is ObjectsRefViewModel objects) objects.OpenFactors?.Invoke();
+            return;
+        }
         if (Selected is not { } node)
         {
             _dialog.ShowMessage("Выберите ветвь.");

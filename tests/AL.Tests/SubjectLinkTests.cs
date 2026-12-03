@@ -146,7 +146,7 @@ public sealed class SubjectLinkTests : IDisposable
     // ================= а) дерево =================
 
     [Fact]
-    public void а_Ссылка_в_дереве_только_в_разделе_Объекты()
+    public void а_Ссылка_в_дереве_объектов_и_субъектов()
         => UiThread.Run(() =>
         {
             var dialog = new Dialog();
@@ -189,7 +189,7 @@ public sealed class SubjectLinkTests : IDisposable
             Assert.Contains("Поставщик", _db.Repo.GetLinkColumnNames(sub));
             Assert.DoesNotContain("Поставщик", _db.Repo.GetObjectLinkFields());   // в действиях – только верхний уровень
 
-            // Раздел «Субъекты» – отказ.
+            // С 02.12.2026 создание ссылки запрещено; механизм чтения прежних ссылок сохранён.
             var subjects = new ReferenceNavViewModel(_db.Repo, dialog, new Shell(), "Справочник субъектов", "Справочник субъектов", () => null!)
             {
                 OpensAsPage = true
@@ -198,8 +198,14 @@ public sealed class SubjectLinkTests : IDisposable
             subjects.Selected = subjects.Roots[0];
             Assert.False(subjects.CanAddLinkBranch);
             subjects.AddLinkBranchCommand.Execute(null);
-            Assert.Contains(ReferenceNavViewModel.LinkSectionMessage, dialog.Messages);
-            Assert.Throws<InvalidOperationException>(() => _db.Repo.AddLinkColumn("Справочник субъектов", "Связь"));
+            Assert.False(subjects.IsEditingName);
+            Assert.False(subjects.HasPendingChanges);
+            Assert.DoesNotContain("Связь", _db.Repo.GetLinkColumnNames("Справочник субъектов"));
+            _db.Repo.AddLinkColumn("Справочник субъектов", "Связь");
+            subjects.Load();
+            Assert.True(Find(subjects.Roots, "Связь")!.NavLink);
+            subjects.Selected = Find(subjects.Roots, "Имя");
+            Assert.False(subjects.CanAddNumericBranch);
         });
 
     // ================= б) зависимая ветвь – ключ в записи, имя на экране =================
@@ -467,11 +473,24 @@ public sealed class SubjectLinkTests : IDisposable
             .GroupBy(r => r[CharacteristicKey.ColumnKey("Объект", "Название")]?.ToString()?.Trim())
             .ToDictionary(g => g.Key!, g => g.Select(r => (r[objectKey]?.ToString(), r[subjectKey]?.ToString())).Distinct().Single());
 
-        // С 14.10.2026 в «Объектах» – «Связано»/«Свободно» (решение пользователя; раздел «Связанные» в «Отношениях» – связанный субъект; его
-        // категорию репозиторий по-прежнему понимает).
-        Assert.Equal(("Связано", "Жена"), map["Кабачок"]);
-        Assert.Equal(("Связано", "Петров"), map["Стул"]);            // связь с «чужим» – так же
-        Assert.Equal(("Свободно", string.Empty), map["Табурет"]);
+        // С 02.12.2026 ссылочные поля отчёта содержат имена субъектов; без связи — пустое значение.
+        Assert.Equal(("Жена", "Жена"), map["Кабачок"]);
+        Assert.Equal(("Петров", "Петров"), map["Стул"]);
+        Assert.Equal((string.Empty, string.Empty), map["Табурет"]);
+        _db.AddSubject("Не использован", 1);
+        Assert.Equal(new[] { "Жена", "Петров" }, _db.Repo.GetLinkSubjectNames(Objects, Owner));
+        UiThread.Run(() =>
+        {
+            var tree = new ReferenceNavViewModel(_db.Repo, new Dialog(), new Shell(), Objects, Objects, () => null!) { ForReport = true };
+            tree.Load(); tree.Selected = Find(tree.Roots, Owner);
+            Assert.Equal(new[] { "Жена", "Петров" }, tree.NodeValues);
+        });
+        foreach (var linkedOnly in new[] { false, true })
+        {
+            var filtered = _db.Repo.GetBalanceData(new[] { _db.Me }, DateTime.Now.AddDays(1), new[] { byName }, planned: null, subjectLink: linkedOnly);
+            var names = filtered.Rows.Cast<System.Data.DataRow>().Select(r => r[CharacteristicKey.ColumnKey("Объект", "Название")]?.ToString()).Distinct().OrderBy(n => n).ToArray();
+            Assert.Equal(linkedOnly ? new[] { "Кабачок", "Стул" } : new[] { "Табурет" }, names);
+        }
     }
 
     [Fact]

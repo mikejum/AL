@@ -16,7 +16,8 @@ public sealed class ImportRestartTests(ITestOutputHelper output)
     [Theory]
     [InlineData(ProcessWindowStyle.Normal)]
     [InlineData(ProcessWindowStyle.Minimized)]
-    public async Task Запуск_показывает_заставку_и_главное_окно_даже_с_командой_свернуть(ProcessWindowStyle style)
+    [InlineData(ProcessWindowStyle.Hidden, true)]
+    public async Task Запуск_показывает_заставку_и_главное_окно_даже_с_командой_свернуть(ProcessWindowStyle style, bool customClock = false)
     {
         using var db = new TestBase();
         var dir = Directory.CreateDirectory(Path.Combine(UserSettings.SettingsDirectory, "startup-" + Guid.NewGuid().ToString("N"))).FullName;
@@ -26,6 +27,7 @@ public sealed class ImportRestartTests(ITestOutputHelper output)
             UseShellExecute = true, WindowStyle = style
         };
         foreach (var arg in new[] { "--base", working, "--probe-dir", dir, "--startup-only" }) start.ArgumentList.Add(arg);
+        if (customClock) start.ArgumentList.Add("--custom-clock");
         using var process = Process.Start(start)!;
         try
         {
@@ -38,6 +40,11 @@ public sealed class ImportRestartTests(ITestOutputHelper output)
             Assert.DoesNotContain(events, e => e.name is "error" or "timeout");
             Assert.Contains(events, e => e.name == "splash-state" && e.value == "Normal");
             Assert.Contains(events, e => e.name == "startup-state" && e.value != "Minimized");
+            if (customClock)
+                Assert.Equal("В Параметрах системы установлен произвольный текущий момент. Рекомендуется заменить его на системный.",
+                    Assert.Single(events, e => e.name == "startup-message").value);
+            else
+                Assert.DoesNotContain(events, e => e.name == "startup-message");
         }
         finally
         {

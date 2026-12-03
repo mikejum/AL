@@ -798,6 +798,61 @@ public sealed class AddReceiveFlowTests : IDisposable
             finally { settings.MainCurrency = currency; settings.ForceCostCalculation = force; }
         });
 
+    [Theory]
+    [InlineData("25.1234", "50.25")]
+    [InlineData("25.1224", "50.24")]
+    [InlineData("25", "50.00")]
+    public void Обмен_после_получения_предлагает_денежную_сумму_с_двумя_знаками(string price, string expected)
+        => UiThread.Run(() =>
+        {
+            var settings = AL.Services.UserSettings.Current;
+            var currency = settings.MainCurrency;
+            var force = settings.ForceCostCalculation;
+            try
+            {
+                settings.MainCurrency = "Рубли";
+                settings.ForceCostCalculation = false;
+                var cash = _db.Repo.InsertReturningId("Справочник объектов", new Dictionary<string, object?>
+                { ["Название"] = "Кошелёк", ["Валюта"] = "Рубли", ["Цена"] = 1m });
+                _db.Repo.AddObjectsWithMerge(_db.Me, null, M,
+                    new[] { new ObjectAddData(cash, M, 0, null, 1000m) }, NoValues, NoValues);
+                var other = _db.AddSubject("Пётр");
+                using var host = new MainHost(_db);
+                var state = new MainHost.StateStub { CurrentSubjectId = _db.Me };
+                var transfer = Chooser(host).ExecutionActions.OfType<TransferObjectsViewModel>().Single();
+                transfer.AdoptSubject(other, "Пётр");
+                transfer.Load();
+                var selected = transfer.View!.Cast<System.Data.DataRowView>().Single(r => (string)r["Название"] == "Кошелёк");
+                var suggested = false;
+                host.Shell.Answer = content =>
+                {
+                    switch (content)
+                    {
+                        case ManualExchangeViewModel receive:
+                            receive.GiveFields.Single(f => f.Name == "Название").Value = "Товар";
+                            receive.GiveFields.Single(f => f.Name == "Количество").Value = "2";
+                            receive.GiveFields.Single(f => f.Name == "Цена").Value = decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture).ToString(System.Globalization.CultureInfo.CurrentCulture);
+                            receive.Next = ReceiveNext.Exchange;
+                            return receive.TryCommit();
+                        case ExchangeGivePickViewModel pick:
+                            return pick.RunSelectionAction(new[] { selected });
+                        case ExchangeOperationViewModel exchange:
+                            var money = Assert.Single(exchange.BeforeRows);
+                            Assert.Equal(expected.Replace(".", System.Globalization.CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator), money.SumField.Value);
+                            suggested = true;
+                            return exchange.TryCommit();
+                        default: return false;
+                    }
+                };
+                Assert.True(new ReceiveFlow(_db.Repo, state, host.Dialog, host.Shell)
+                    .Run(other, "Пётр", Array.Empty<string>()), string.Join(" | ", host.Dialog.Messages));
+                Assert.True(suggested);
+                Assert.Equal(1000m - decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), One("Кошелёк").Amounts.Sum);
+                Assert.Equal(decimal.Parse(price, System.Globalization.CultureInfo.InvariantCulture), _db.Repo.GetCatalogPrices()["Товар"]);
+            }
+            finally { settings.MainCurrency = currency; settings.ForceCostCalculation = force; }
+        });
+
     [Fact]
     public void Получение_проверяет_цену_в_форме_и_подставляет_последнюю()
         => UiThread.Run(() =>

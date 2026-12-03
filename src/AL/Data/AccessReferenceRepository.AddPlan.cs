@@ -62,7 +62,7 @@ public sealed partial class AccessReferenceRepository
                     + $"AND {NonNegativeMeasuresSql()} AND {ObjectReserve.FreeWhere()} "
                     + "ORDER BY [Дата создания] DESC, [ID] DESC", conn, tx);
                 cmd.Parameters.Add("?", OleDbType.Integer).Value = subject;
-                cmd.Parameters.Add("?", OleDbType.DBTimeStamp).Value = date;
+                cmd.Parameters.Add("?", OleDbType.DBTimeStamp).Value = future ? date : operationDate;
                 cmd.Parameters.Add("?", OleDbType.Boolean).Value = future;
                 cmd.Parameters.Add("?", OleDbType.VarWChar).Value = place;
 

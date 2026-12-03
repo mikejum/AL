@@ -521,8 +521,10 @@
                                       SelectedValue="{Binding FilterComplex, Mode=TwoWay}" />
                         </Border>
                         <TextBlock Text="{views:Loc Сб:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                                   Visibility="{Binding ShowArticleFilter, Converter={StaticResource BoolToVis}}"
                                    ToolTip="{views:Loc Статья баланса}" Foreground="{DynamicResource App.Foreground}" />
-                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center">
+                        <Border BorderThickness="4" CornerRadius="4" Padding="0" VerticalAlignment="Center"
+                                Visibility="{Binding ShowArticleFilter, Converter={StaticResource BoolToVis}}">
                             <Border.BorderBrush>
                                 <MultiBinding Converter="{StaticResource FilterMark}">
                                     <Binding Path="FilterArticle" />

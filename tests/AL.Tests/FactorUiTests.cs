@@ -375,14 +375,18 @@ public sealed class FactorUiTests : IDisposable
             };
             vm.Load();
 
-            var nodes = Flatten(vm.Roots[0]).ToList();
-            var price = nodes.FindIndex(n => n.Name == PriceCatalog.Price);
-            Assert.True(price >= 0);
+            var nodes = vm.Roots[0].Children.ToList();
+            var name = nodes.Single(n => n.Name == "Название");
+            Assert.Equal(PriceCatalog.Price, name.Children[0].Name);
+            Assert.DoesNotContain(nodes, n => n.Name == PriceCatalog.Price);
+            var currency = nodes.FindIndex(n => n.Name == "Валюта");
+            Assert.True(currency >= 0);
 
-            // Сразу за «Ценой», в порядке перечня; прежних «К→М»/«М→К» и К-коэффициентов (у пар, 13.10.2026) нет.
-            Assert.Equal(All, nodes.Skip(price + 1).Take(All.Length).Select(n => n.Name).ToArray());
+            // Коэффициенты остаются в корне после валюты; цена с 02.12.2026 под названием.
+            var factors = nodes.Skip(currency + 1).Take(All.Length).ToArray();
+            Assert.Equal(All, factors.Select(n => n.Name).ToArray());
 
-            foreach (var (node, factor) in nodes.Skip(price + 1).Take(All.Length).Zip(Factors.All))
+            foreach (var (node, factor) in factors.Zip(Factors.All))
             {
                 Assert.Empty(node.Children);
                 Assert.True(node.NavHidden, node.Name);          // в операциях не показывается – глаз закрыт

@@ -933,7 +933,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
             target.Add(opTimeField);
             // ЗАВОДСКОЙ ТЕКСТ, ЕСЛИ УМОЛЧАНИЕ НЕ ЗАДАВАЛИ (то же правило, что на экране «Умолчания»):
             // иначе комментарий новой операции приходил пустым.
-            target.Add(new FieldEntry { Name = FComment, Value = commentText ?? OperationDefaults.ForComment(forOp) });
+            target.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = commentText ?? OperationDefaults.ForComment(forOp) });
 
             foreach (var of in _repo.GetOperationFields())
             {
@@ -1027,7 +1027,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
         // «Работа выполнена» – ПОСЛЕДНЕЙ строкой, за свойствами операции и фазы (решение пользователя, 07.10.2026; прежде
         // стояла перед ними).
         _labourHost = GivesOnly ? Fields : CounterpartyFields;
-        Labour.AddTo(_labourHost, ownDefaults);
+        Labour.AddTo(_labourHost, ownDefaults, _repo);
 
         // Базовые (подставленные) значения времени операции — для распознавания «пользователь
         // не правил» при выравнивании регистрации (см. ReadSide).
@@ -1116,7 +1116,7 @@ public partial class ExchangeOperationViewModel : ObservableObject, IWorkTimeAwa
                 // выключенном показе в форме стояла бы пустая строка (та же ошибка, что была
                 // с «Контрагентом»).
                 workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime,
-                lockNumbers: lockNumbers, currencyNames: CurrencyNames, withPlanned: true);
+                lockNumbers: lockNumbers, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             row.ValidNumber = _inputFeedback.Reset;
                 row.SetFlags(info.Composite, info.Complex);
             row.CounterpartyField.Value = info.CounterpartyId == 0 ? string.Empty

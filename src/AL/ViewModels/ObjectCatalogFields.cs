@@ -100,7 +100,8 @@ public sealed class ObjectCatalogFields
         // Поле самого объекта (IsObjectLevel): панель «Добавить» не стирает и не запирает его по названию (11.10.2026).
         var field = new FieldEntry
         {
-            Name = PlaceColumn!, FieldGroup = Group, Suggestions = PlaceChoices(), Value = DefaultPlace(), IsObjectLevel = true
+            Name = PlaceColumn!, FieldGroup = Group, Suggestions = PlaceChoices(), Value = DefaultPlace(), IsObjectLevel = true,
+            IsHidden = _repo.IsFieldHidden(ObjectStorage.Table, PlaceColumn!)
         };
         _placeFields.Add(field);
         field.PropertyChanged += (_, e) =>
@@ -468,6 +469,7 @@ public sealed class ObjectCatalogFields
         return PropertyColumns().Select(c => new FieldEntry
         {
             Name = c,
+            IsHidden = IsPlaceField(c) && _repo.IsFieldHidden(ObjectStorage.Table, c),
             FieldGroup = Group,
             // Ссылка – связь самого объекта (10.10.2026); прочие свойства – по названию.
             IconKind = IsLinkField(c) ? FieldEntry.LinkChoiceKind : null,
@@ -493,7 +495,8 @@ public sealed class ObjectCatalogFields
         try
         {
             var place = _repo.GetObjectPlaces(new[] { objectId }).TryGetValue(objectId, out var p) ? p : null;
-            return new FieldEntry { Name = PlaceColumn, FieldGroup = Group, Value = PlaceCaption(place), IsReadOnly = true, IsObjectLevel = true };
+            return new FieldEntry { Name = PlaceColumn, FieldGroup = Group, Value = PlaceCaption(place), IsReadOnly = true, IsObjectLevel = true,
+                IsHidden = _repo.IsFieldHidden(ObjectStorage.Table, PlaceColumn) };
         }
         catch
         {

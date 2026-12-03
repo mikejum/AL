@@ -94,17 +94,21 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
         // свойства фаз по приходу. Внутри пользовательских свойств порядок — из
         // справочника (там он задан кнопками «выше/ниже»).
         // «Комментарий» — свободный текст, словаря/быстрого ввода у него нет.
-        list.Add(new FieldEntry { Name = OpComment, Value = OperationDefaults.For(1, "Комментарий") });
+        list.Add(new FieldEntry { Name = OpComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(1, "Комментарий") });
 
         // Словари значений полей операций/фаз — по одному запросу на группу (быстрый ввод:
         // подстановка при наборе + выбор из списка). Комментарий сюда не входит.
         var opDict = _repo.GetOperationValueDictionaries();
         var phDict = _repo.GetPhaseValueDictionaries(isExpense: false);
+        var opLinks = _repo.GetLinkColumnNames("Поля операции");
+        var phaseLinks = _repo.GetLinkColumnNames("Поля фазы");
 
         // Быстрый ввод берёт значения из САМОСТОЯТЕЛЬНОГО словаря поля (если он заведён и
         // отредактирован), иначе — из значений, уже введённых в операциях (батч выше).
-        IReadOnlyList<string> DictOf(string name, IReadOnlyDictionary<string, IReadOnlyList<string>> used)
-            => _repo.FindFieldDictionary(name) is not null
+        IReadOnlyList<string> DictOf(string name, IReadOnlyDictionary<string, IReadOnlyList<string>> used, bool phase)
+            => (phase ? phaseLinks : opLinks).Contains(name)
+                ? _repo.GetFieldSuggestions(name, phase ? false : null)
+                : _repo.FindFieldDictionary(name) is not null
                 ? _repo.GetFieldDictionaryValues(name)
                 : used.TryGetValue(name, out var v) ? v : System.Array.Empty<string>();
 
@@ -116,7 +120,7 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
                 Name = of.Name,
                 SourceFieldId = of.Id,
                 Value = OperationDefaults.For(1, of.Name),
-                Suggestions = DictOf(of.Name, opDict),
+                Suggestions = DictOf(of.Name, opDict, phase: false),
             });
         }
 
@@ -131,7 +135,7 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
                 SourceFieldId = pf.Id,
                 FieldGroup = "phaseIncome",
                 Value = OperationDefaults.For(1, pf.Name),
-                Suggestions = DictOf(pf.Name, phDict),
+                Suggestions = DictOf(pf.Name, phDict, phase: true),
             });
         }
 
@@ -148,7 +152,7 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
         // без другого незачем, а прятать оба при выключенном показе труда — ровно то, что
         // галочка и означает.
         Labour = new LabourField();
-        Labour.AddTo(list, 1);
+        Labour.AddTo(list, 1, _repo);
 
         return list;
     }
@@ -369,8 +373,8 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
         // видел то самое число, которое запишется.
         if (UserSettings.Current.ShowWorkTime)
         {
-            list.Add(new FieldEntry { Name = FWork, Value = string.Empty, IsNumeric = true, IsReadOnly = true });
-            list.Add(new FieldEntry { Name = FSpent, Value = string.Empty, IsNumeric = true, IsReadOnly = true });
+            list.Add(new FieldEntry { Name = FWork, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, FWork), Value = string.Empty, IsNumeric = true, IsReadOnly = true });
+            list.Add(new FieldEntry { Name = FSpent, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, FSpent), Value = string.Empty, IsNumeric = true, IsReadOnly = true });
         }
 
         // У нового объекта контрагента пока нет; поле показывается, как в остальных окнах выполнения.
@@ -1336,7 +1340,8 @@ public sealed partial class AddOperationViewModel : NavItemViewModel
             labour: Labour,
             okText: _correction is null ? null : "Исправить",
             viewModeKey: _correction is null ? "op:add" : null,
-            exchangeChanged: value => ExchangeRequested = value);
+            exchangeChanged: value => ExchangeRequested = value,
+            focusNumber: _correction is null && (names.Count > 0 || _templateSample is not null));
         if (_correction is not null)
         {
             initialObjects = tabs.SelectMany(t => CorrectionFields(t.Fields)).ToArray();

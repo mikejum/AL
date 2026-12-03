@@ -623,6 +623,11 @@ public partial class CurrentOperationsView : UserControl, IPageShownAgain, IPage
 
     private void OnAutoGeneratingColumn(object? sender, DataGridAutoGeneratingColumnEventArgs e)
     {
+        if (e.PropertyName == "Комментарий" && DataContext is CurrentOperationsViewModel vm && vm.IsCommentHidden)
+        {
+            e.Cancel = true;
+            return;
+        }
         // Служебные столбцы ID (для «Детализации») и «Блок» (для подсветки) не показываем.
         if (e.PropertyName is "ID" or "Блок")
         {

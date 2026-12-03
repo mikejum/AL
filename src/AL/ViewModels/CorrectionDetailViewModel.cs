@@ -318,7 +318,8 @@ public sealed partial class CorrectionDetailViewModel : ObservableObject
     private void BuildFields(ObservableCollection<FieldEntry> target, string comment,
         IReadOnlyDictionary<int, string> operationValues, IReadOnlyList<CorrectionPhaseSnapshot> phases)
     {
-        target.Add(new FieldEntry { Name = FComment, Value = comment ?? string.Empty, IsReadOnly = true });
+        target.Add(new FieldEntry { Name = FComment, Value = comment ?? string.Empty, IsReadOnly = true,
+            IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий") });
 
         foreach (var of in _repo.GetOperationFields())
         {

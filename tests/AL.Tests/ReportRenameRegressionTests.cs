@@ -7,6 +7,49 @@ namespace AL.Tests;
 [Collection("Настройки программы")]
 public sealed class ReportRenameRegressionTests : IDisposable
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Переименование_возвращает_активное_выделение_строке(bool trace, bool search) => UiThread.Run(() =>
+    {
+        UserSettings.Current.SavedReports = new() { new() { Name = "Старый" } };
+        UserSettings.Current.SavedTraceReports = new() { new() { Name = "Старый" } };
+        TraceReportStore.Reload();
+        using var host = new MainHost(_db);
+        var vm = host.Main.Reports.SavedReports;
+        var traceVm = new TraceReportsViewModel(_db.Repo, host.Main.AppState, host.Dialog, host.Shell);
+        if (search) { vm.SearchText = "Стар"; traceVm.SearchText = "Стар"; }
+        System.Windows.Controls.UserControl view = trace
+            ? new AL.Views.TraceReportsView { DataContext = traceVm }
+            : new AL.Views.SavedReportsView { DataContext = vm };
+        var window = new System.Windows.Window { Content = view, Width = 900, Height = 600,
+            Left = -10000, Top = -10000, ShowInTaskbar = false };
+        try
+        {
+            window.Show(); UiThread.DoEvents();
+            var grid = (System.Windows.Controls.DataGrid)view.FindName("Grid");
+            if (trace) traceVm.Selected = Assert.Single(traceVm.Reports);
+            else vm.Selected = Assert.Single(vm.Reports);
+            host.Shell.Answer = modal =>
+            {
+                var editor = Assert.IsType<AL.Views.TabbedAddPanel>(modal);
+                Assert.Single(Assert.Single(editor.Records).Fields).Value = "Новый";
+                Invoke(editor, "OnOk");
+                return true;
+            };
+            Invoke(view, "OnEdit"); UiThread.DoEvents();
+            Assert.Equal("Новый", trace ? Assert.IsType<SavedTraceReport>(grid.SelectedItem).Name : Assert.IsType<SavedReport>(grid.SelectedItem).Name);
+            Assert.True(grid.IsKeyboardFocusWithin);
+            Assert.True(((System.Windows.Controls.DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(grid.SelectedItem)).IsSelected);
+        }
+        finally { window.Close(); }
+        static void Invoke(System.Windows.Controls.UserControl control, string method)
+            => control.GetType().GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .Invoke(control, new object[] { control, new System.Windows.RoutedEventArgs() });
+    });
+
     private readonly TestBase _db = new();
     private readonly List<SavedReport> _reports = UserSettings.Current.SavedReports;
     private readonly SavedReport? _last = UserSettings.Current.LastReportSetup;

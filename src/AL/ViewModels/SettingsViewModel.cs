@@ -108,7 +108,8 @@ public sealed class SettingsViewModel : PageViewModel
         UnitsPage.KeepsView = true;   // окно единиц – одно, запоминается (09.10.2026)
         // «Свойства» и «Параметры системы» – тоже, и прячутся (StaysAttached; просьба пользователя, 09.10.2026). Loaded «Свойствам»
         // заменяет сигнал IPageShownAgain (фокус на ветвь), подписки дерева живут с окном.
-        Properties.Nest(counterpartiesNav, ObjectsNav, AL.Data.Operators.CounterpartyTreeAnchor);
+        Properties.Nest(counterpartiesNav, ObjectsNav,
+            AL.Data.Operators.SignInEnabled ? AL.Data.Operators.Field : AL.Data.Labor.ConsumedShort);
 
         // «УМОЛЧАНИЯ» И «КОЭФФИЦИЕНТЫ» – НЕ ПУНКТЫ МЕНЮ (решение пользователя, 28.10.2026): «Умолчания» открываются кнопкой справа
         // внизу дерева «Свойства», «Коэффициенты» – кнопкой справа внизу таблицы «Свойства объектов»; в меню подсвечен «1. Свойства».

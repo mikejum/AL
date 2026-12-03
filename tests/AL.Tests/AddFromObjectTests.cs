@@ -52,6 +52,47 @@ public sealed class AddFromObjectTests : IDisposable
         => (List<ObjectTab>)typeof(TabbedAddPanel).GetField("_records",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(panel)!;
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public void Курсор_на_числе_по_образцу_и_на_названии_без_образца(bool sample, bool tableMode)
+    {
+        Seed("Стол", 5);
+        UiThread.Run(() =>
+        {
+            var oldUnits = UserSettings.Current.NumberUnitMode;
+            var oldMode = UserSettings.Current.GetFormMode("op:add", false);
+            UserSettings.Current.NumberUnitMode = true;
+            try
+            {
+                var dialog = new Dialog(); var shell = new Shell();
+                var state = new MainHost.StateStub { CurrentSubjectId = _db.Me };
+                var catalog = new ObjectsRefViewModel(Microsoft.Extensions.Options.Options.Create(_db.DbOptions), _db.Repo, dialog, shell);
+                var engine = new AddOperationViewModel(catalog, _db.Repo, state, dialog, shell);
+                Assert.False(engine.OpenAddPanel(sample ? new[] { "Стол" } : Array.Empty<string>()));
+                var panel = Assert.IsType<TabbedAddPanel>(shell.Shown);
+                ((ViewModeBox)panel.FindName("ModeToggle")).IsForm = !tableMode;
+                var window = new System.Windows.Window { Content = panel, Width = 1000, Height = 700,
+                    Left = -10000, Top = -10000, ShowInTaskbar = false };
+                try
+                {
+                    window.Show(); UiThread.DoEvents();
+                    var grid = (System.Windows.Controls.DataGrid)panel.FindName(tableMode ? "RecordTable" : "RecordGrid");
+                    var field = tableMode ? Lang.Ru(grid.CurrentCell.Column.Header as string) : Assert.IsType<FieldEntry>(grid.CurrentCell.Item).Name;
+                    Assert.Equal(sample ? "Число" : "Название", field);
+                }
+                finally { window.Close(); }
+            }
+            finally
+            {
+                UserSettings.Current.NumberUnitMode = oldUnits;
+                UserSettings.Current.SetFormMode("op:add", oldMode);
+            }
+        });
+    }
+
     [Fact]
     public void а_Переносится_только_название()
     {

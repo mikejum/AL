@@ -422,8 +422,8 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         _sourceLabor = _repo.GetLabors(new[] { _source.ObjectId }).GetValueOrDefault(_source.ObjectId, AL.Data.Labor.Of(_source.WorkTime ?? 0d));
         _beforeLaborFields = new[]
         {
-            new FieldEntry { Name = AL.Data.Labor.ConsumedShort, Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Consumed), IsReadOnly = true },
-            new FieldEntry { Name = AL.Data.Labor.SpentShort, Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Spent), IsReadOnly = true },
+            new FieldEntry { Name = AL.Data.Labor.ConsumedShort, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.ConsumedShort), Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Consumed), IsReadOnly = true },
+            new FieldEntry { Name = AL.Data.Labor.SpentShort, IsHidden = _repo.IsFieldHidden(SubjectLink.ObjectsTable, Labor.SpentShort), Value = AL.Data.WorkTimeRule.EditText(_sourceLabor.Spent), IsReadOnly = true },
         };
 
         if (AL.Services.UserSettings.Current.ShowWorkTime)
@@ -513,7 +513,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // УМОЛЧАНИЯ — СВОЕЙ СТРОКИ (тест пользователя № 28, 14.09.2026): у «Разделить» (4) они свои.
         // Прежде окно брало строку «Разрезать» (3) при любом режиме, и строки 4 не работали.
         var defaultsOp = _byCount ? 4 : 3;
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(defaultsOp, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(defaultsOp, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(defaultsOp, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
@@ -532,7 +532,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
         // «РАБОТА ВЫПОЛНЕНА» — ПОСЛЕДНЕЙ СТРОКОЙ, за свойствами фаз: это не характеристика, а число
         // самой операции. Сбор значений (Collect) идёт по группе и номеру справочного поля,
         // которых у него нет, — значит, в свойства фаз и операции оно не попадёт.
-        Labour.AddTo(Fields, defaultsOp);
+        Labour.AddTo(Fields, defaultsOp, _repo);
         Labour.Changed -= RefreshPartWork;
         Labour.Changed += RefreshPartWork;
     }
@@ -622,7 +622,7 @@ public sealed partial class SplitOperationViewModel : ObservableObject, IWorkTim
             // «Рв» у части — ТОЛЬКО ПРОСМОТР: его не задают, а получают делением труда
             // исходного объекта. Строка формы заводится лишь при включённом показе, иначе
             // в форме стояла бы вечно пустая строка (та же ошибка, что была с «Контрагентом»).
-            withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false, currencyNames: CurrencyNames, withPlanned: true);
+            withWork: AL.Services.UserSettings.Current.ShowWorkTime, workEditable: false, currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
         // ПРИЗНАКИ — ТЕ, ЧТО БУДУТ ЗАПИСАНЫ (см. SplitObjectElementary). При делении ПО
         // КОЛИЧЕСТВУ признаки переносятся: делится куча, а каждая штука остаётся собой. При
         // обычном разрезании части всегда элементарные, а у частей СОСТАВНОГО источника —

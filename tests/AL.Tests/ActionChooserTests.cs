@@ -803,6 +803,7 @@ public sealed class ActionChooserTests : IDisposable
                 WindowStartupLocation = WindowStartupLocation.Manual, Left = -10000, Top = -10000 };
             window.Show();
             UiThread.DoEvents();
+            System.Windows.Controls.ContextMenu? openedMenu = null;
             try
             {
                 var view = FindAll<CurrentOperationsView>(pane).Single();
@@ -820,7 +821,11 @@ public sealed class ActionChooserTests : IDisposable
                 Assert.True(grid.IsKeyboardFocusWithin, "Перед открытием меню фокус должен быть в таблице операций");
                 AssertBlue(grid);
                 var button = FindAll<ActionSplitButton>(view).Single();
-                var menu = button.OpenList()!;
+                var menu = openedMenu = button.OpenList()!;
+                // Проверяем выделение, а не захват мыши рабочего стола: другое окно
+                // может забрать активацию у вынесенного за экран тестового окна.
+                // Закрытие меню ниже выполняем явно, после проверки его содержимого.
+                menu.StaysOpen = true;
                 UiThread.DoEvents();
                 Assert.True(menu.IsOpen);
                 Assert.Equal(id, Convert.ToInt32(((System.Data.DataRowView)grid.SelectedItem)["ID"]));
@@ -836,7 +841,11 @@ public sealed class ActionChooserTests : IDisposable
                 Assert.True(grid.IsKeyboardFocusWithin);
                 AssertBlue(grid);
             }
-            finally { window.Close(); }
+            finally
+            {
+                if (openedMenu is not null) openedMenu.IsOpen = false;
+                window.Close();
+            }
         });
 
         static void AssertBlue(System.Windows.Controls.DataGrid grid)
@@ -867,6 +876,8 @@ public sealed class ActionChooserTests : IDisposable
         using var host = new MainHost(_db);
         UiThread.Run(() =>
         {
+            var reports = AL.Services.UserSettings.Current.SavedTraceReports;
+            var chosenReport = AL.Services.UserSettings.Current.ChosenTraceReport;
             var chooser = Ops(host).Objects;
             host.Main.Navigate(chooser.Entries[0].Target);
             var current = Assert.IsAssignableFrom<CurrentObjectsViewModel>(host.Main.SelectedContent);
@@ -881,8 +892,15 @@ public sealed class ActionChooserTests : IDisposable
             current.IsFormMode = false;
             current.IsIconMode = false;
             UiThread.DoEvents();
+            System.Windows.Controls.ContextMenu? openedMenu = null;
             try
             {
+                AL.Services.UserSettings.Current.SavedTraceReports = new()
+                {
+                    new AL.Services.SavedTraceReport { Name = "Проверка выделения" }
+                };
+                AL.Services.UserSettings.Current.ChosenTraceReport = "Проверка выделения";
+                AL.Services.TraceReportStore.Reload();
                 var view = FindAll<CurrentObjectsView>(pane).Single();
                 var grid = (System.Windows.Controls.DataGrid)view.FindName("Grid");
                 Assert.True(grid.IsVisible, "Таблица объектов должна быть видна");
@@ -895,8 +913,11 @@ public sealed class ActionChooserTests : IDisposable
                 PickerNavigation.FocusCell(grid, 1, columnIndex);
                 UiThread.DoEvents();
                 AssertBlue(grid);
-                var menu = trace ? FindAll<TraceReportButton>(view).Single().OpenList()
+                var menu = openedMenu = trace ? FindAll<TraceReportButton>(view).Single().OpenList()
                     : FindAll<ObjectMenuButton>(view).Single().OpenList()!;
+                // Открытым меню управляет тест; посторонний ввод рабочего стола
+                // не должен закрыть его до проверки активного цвета выделения.
+                menu.StaysOpen = true;
                 UiThread.DoEvents();
                 Assert.True(menu.IsOpen);
                 Assert.Equal(id, Convert.ToInt32(((System.Data.DataRowView)grid.SelectedItem)["ID"]));
@@ -909,7 +930,14 @@ public sealed class ActionChooserTests : IDisposable
                 Assert.True(grid.IsKeyboardFocusWithin);
                 AssertBlue(grid);
             }
-            finally { window.Close(); }
+            finally
+            {
+                if (openedMenu is not null) openedMenu.IsOpen = false;
+                window.Close();
+                AL.Services.UserSettings.Current.SavedTraceReports = reports;
+                AL.Services.UserSettings.Current.ChosenTraceReport = chosenReport;
+                AL.Services.TraceReportStore.Reload();
+            }
         });
 
         static void AssertBlue(System.Windows.Controls.DataGrid grid)

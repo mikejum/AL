@@ -89,7 +89,20 @@
                 <TabControl.Template>
                     <ControlTemplate TargetType="TabControl">
                         <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-                            <StackPanel Orientation="Horizontal" IsItemsHost="True" />
+                            <StackPanel Orientation="Horizontal">
+                                <StackPanel Orientation="Horizontal" IsItemsHost="True" />
+                                <Button x:Name="AddCurrencyButton" Content="+" ToolTip="{views:Loc Добавить валюту}"
+                                        Click="OnAddCurrency" Cursor="Hand" FontSize="14" FontWeight="SemiBold">
+                                    <Button.Template>
+                                        <ControlTemplate TargetType="Button">
+                                            <Border Padding="10,3,10,4" CornerRadius="0,0,5,5" BorderThickness="1,0,1,1"
+                                                    BorderBrush="#A0A0A0" Background="#E4E4E4">
+                                                <ContentPresenter HorizontalAlignment="Center" />
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Button.Template>
+                                </Button>
+                            </StackPanel>
                         </ScrollViewer>
                     </ControlTemplate>
                 </TabControl.Template>

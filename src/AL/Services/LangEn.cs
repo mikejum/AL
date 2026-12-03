@@ -19,7 +19,9 @@ public static class LangEn
 {
     public static readonly Dictionary<string, string> Map = new()
     {
-        ["Числовые ветви для фаз и операций не создаются."] = "Numeric branches cannot be created for phases or operations.",
+        ["Добавить валюту"] = "Add currency",
+        ["Валюта «{0}» уже есть."] = "Currency “{0}” already exists.",
+        ["Числовые ветви для субъектов, фаз и операций не создаются."] = "Numeric branches cannot be created for subjects, phases or operations.",
         ["Свойства исправления"] = "Correction properties",
         ["Фактические и плановые объекты совместно в действиях не участвуют"] = "Actual and planned objects cannot participate in actions together",
         ["Недопустимый формат для числового поля."] = "Invalid format for a numeric field.",
@@ -771,10 +773,10 @@ public static class LangEn
         ["Текстовое поле"] = "Text field",
         ["Числовое поле"] = "Numeric field",
         ["Ссылка на субъекта"] = "Link to a subject",
-        ["Ссылка на субъект заводится только в разделе «Объекты»."] = "A link to a subject can be added only in the «Objects» section.",
+        ["Ссылка на субъекта доступна в разделах «Объекты», «Субъекты», «Фазы» и «Операции»."] = "A subject link is available in Objects, Subjects, Phases and Operations.",
         ["** - ссылка на субъекта"] = "** - link to a subject",
         ["* – числовое поле"] = "* – numeric field",
-        ["* – числовое поле; ** – поле ссылок на субъект"] = "* – numeric field; ** – field linking to a subject",
+        ["* – числовое поле; ** – поле ссылок на субъекта"] = "* – numeric field; ** – field linking to a subject",
         // «Прибыль/Убыток» в «Остатках и оборотах» (11.10.2026).
         ["Прибыль/Убыток"] = "Profit/Loss",
         ["Прибыль/Убыток (прирост Тр), время"] = "Profit/Loss (Lr increase), time",
@@ -1845,7 +1847,7 @@ public static class LangEn
         ["Фактический"] = "Actual",
         ["Плановый"] = "Planned",
         ["Кроме обязательств"] = "Except obligations",
-        ["Пл. необязательство"] = "Planned non-obligation",
+        ["Необязательство"] = "Non-obligation",
         ["Актуализировать объекты"] = "Actualize objects",
 
         // ==================== Ярлыки и заголовки справочника фаз ====================

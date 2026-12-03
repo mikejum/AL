@@ -155,6 +155,7 @@ public sealed class SavedReport
     public int? FilterReserveCode { get; set; }
 
     public string? FilterQuantity { get; set; }
+    public bool? FilterSubjectLink { get; set; }
 
     /// <summary>Считать без ПРОСРОЧЕННЫХ плановых объектов: плановый объект, чья плановая дата
     /// уже прошла на ТЕКУЩИЙ момент, в подсчёт не берётся (он фактически не сбылся). Действует,

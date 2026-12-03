@@ -535,7 +535,7 @@ public sealed partial class DoWorkOperationViewModel : ObservableObject, IBefore
     private SplitPartRowViewModel MakeRow(MergeObjectInfo info, Labor labor)
     {
         var row = new SplitPartRowViewModel(info.Name, editable: false, Array.Empty<Measure>(),
-            withFlags: true, withWork: true, workEditable: false, withPlanned: true, currencyNames: CurrencyNames);
+            withFlags: true, withWork: true, workEditable: false, withPlanned: true, currencyNames: CurrencyNames, repository: _repo);
         row.CounterpartyField.Value = ObjectCounterpartyField.Read(_repo, info.Id).Value;
         row.SetFlags(info.Composite, info.Complex);
         row.PlannedStatus = ComplectRow.PlannedCode(info.Planned, info.Obligation, info.ArrivalDate ?? DateTime.MaxValue);
@@ -552,7 +552,7 @@ public sealed partial class DoWorkOperationViewModel : ObservableObject, IBefore
         var now = AppClock.Now.ToString(DateFormat, CultureInfo.CurrentCulture);
         Fields.Add(RegistrationClock.Track(new FieldEntry { Name = FRegTime, Value = now, IsReadOnly = true }));
         Fields.Add(new FieldEntry { Name = FOpTime, IsDate = true, Value = now });
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(DefaultsKey, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(DefaultsKey, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             Fields.Add(new FieldEntry
@@ -579,7 +579,7 @@ public sealed partial class DoWorkOperationViewModel : ObservableObject, IBefore
         }
 
         // «Работа выполнена» – последней строкой, как во всех окнах действий.
-        _labour.AddTo(Fields, DefaultsKey);
+        _labour.AddTo(Fields, DefaultsKey, _repo);
     }
 
     /// <summary>Строка «Работа выполнена» (для тестов и окна).</summary>

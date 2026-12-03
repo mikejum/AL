@@ -601,6 +601,15 @@
                                           SelectedValuePath="Value"
                                           SelectedValue="{Binding FilterQuantity, Mode=TwoWay}" />
                             </Border>
+                            <TextBlock Text="{views:Loc Сс:}" VerticalAlignment="Center" Margin="16,0,6,0"
+                                       ToolTip="{views:Loc 'Связь с субъектом'}" Foreground="{DynamicResource App.Foreground}" />
+                            <Border BorderThickness="4" CornerRadius="4" Padding="0"
+                                    BorderBrush="{Binding FilterSubjectLink, Converter={StaticResource FilterHighlight}}">
+                                <ComboBox Width="54" Height="30" VerticalContentAlignment="Center"
+                                          ToolTip="{views:Loc 'Связь с субъектом'}"
+                                          ItemsSource="{Binding SubjectLinkFilterChoices}" ItemTemplate="{StaticResource SubjectLinkFilterItem}"
+                                          SelectedValuePath="Value" SelectedValue="{Binding FilterSubjectLink, Mode=TwoWay}" />
+                            </Border>
                             <Button Style="{StaticResource IconButton}" Command="{Binding ResetObjectFiltersCommand}"
                                     Width="30" Height="30" Margin="10,0,0,0" VerticalAlignment="Center"
                                     ToolTip="{views:Loc Сбросить все фильтры}">
@@ -641,7 +650,9 @@
             <!-- Разделитель между «Справочниками» и «Иерархией»: тянется мышью, размеры
                  запоминаются (GridStatePersistence-подобно, см. код-behind). Сидит в столбце
                  стрелок и меняет соседние столбцы (левый/правый). -->
-            <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch"
+            <GridSplitter x:Name="TreePanelSplitter" Grid.Column="1"
+                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                          Template="{StaticResource VerticalSplitterGrip}" Cursor="SizeWE"
                           ResizeBehavior="PreviousAndNext" ResizeDirection="Columns"
                           Background="Transparent" ShowsPreview="False"
                           DragCompleted="OnPanelSplitterDragCompleted" />
@@ -670,7 +681,7 @@
                 </DockPanel>
             </Border>
 
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0">
+            <StackPanel x:Name="TreePanelButtons" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,12,76">
                 <Button Style="{StaticResource ArrowButton}" ToolTip="{views:Loc Добавить в иерархию}"
                         Command="{Binding AddCharacteristicCommand}">
                     <Viewbox Width="17" Height="17"><Canvas Width="24" Height="24">

@@ -47,6 +47,12 @@ internal static class Program
         try
         {
             var app = new App();
+            if (args.Contains("--custom-clock"))
+            {
+                UserSettings.Current.UseSystemTime = false;
+                UserSettings.Current.CustomNow = new DateTime(2026, 1, 1);
+                UserSettings.Current.Save();
+            }
             app.DispatcherUnhandledException += (_, e) => Log("error", e.Exception.ToString());
             // Те же словари, что в App.xaml; явная сборка нужна, поскольку входной exe здесь — пробник.
             foreach (var name in new[] { "Theme", "Styles", "Templates" })
@@ -76,6 +82,8 @@ internal static class Program
                     firstFrame = true;
                     Log("startup-state", main.WindowState.ToString());
                     Log("startup-content", shell.DisplayedOverlayContent?.GetType().Name ?? "none");
+                    if (shell.DisplayedOverlayContent is MessagePanel clockPanel)
+                        Log("startup-message", ((TextBox)clockPanel.FindName("MessageText")).Text);
                     if (portable)
                     {
                         var repo = host.Services.GetRequiredService<IReferenceRepository>();

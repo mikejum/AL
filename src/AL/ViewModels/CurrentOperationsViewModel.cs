@@ -14,6 +14,7 @@ namespace AL.ViewModels;
 public partial class CurrentOperationsViewModel : ReportViewModelBase
 {
     public const string UndoStatusColumn = "Отмена";
+    public bool IsCommentHidden => Repo.IsFieldHidden("Поля операции", "Комментарий");
 
     public bool SelectedOperationHasUndoMark => SelectedRow is { } row && HasUndoMark(row);
 
@@ -749,6 +750,7 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
     /// </summary>
     protected override FieldEntry? MapFormField(DataColumn col, DataRow dr)
     {
+        if (col.ColumnName == "Комментарий" && IsCommentHidden) return null;
         var v = dr[col.ColumnName];
         return col.ColumnName switch
         {
@@ -924,6 +926,11 @@ public partial class CurrentOperationsViewModel : ReportViewModelBase
         var actualById = ApplyOperationRelevance(table);
 
         AppendOperationFieldColumns(table, actualById);
+
+        // Видимость входит в состав данных: при её смене сохранённая сетка должна
+        // перестроить столбцы, даже если сами операции не изменились.
+        if (IsCommentHidden && table.Columns.Contains("Комментарий"))
+            table.Columns.Remove("Комментарий");
 
         // ⚠️ СВЁРТКИ БЛОКА БОЛЬШЕ НЕТ. Она была нужна, пока обмен считался ОДНОЙ сделкой: две
         // записи блока сворачивались в одну строку, а «Было-Стало» собиралось по всему блоку.

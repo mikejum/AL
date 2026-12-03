@@ -65,6 +65,19 @@ public static class GridSelectionSync
             foreach (var row in rows.Skip(1))
                 grid.SelectedItems.Add(row);
         }
+        FocusSelected(grid);
+    }
+
+    internal static void FocusSelected(DataGrid grid)
+    {
+        grid.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (grid.SelectedItem is not { } item) return;
+            grid.ScrollIntoView(item);
+            grid.UpdateLayout();
+            grid.Focus();
+            if (grid.ItemContainerGenerator.ContainerFromItem(item) is DataGridRow row) row.Focus();
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     internal static HashSet<string> RecordNames(

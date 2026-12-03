@@ -17,7 +17,8 @@ internal static class ActionPriceFields
     {
         var name = fields.First(f => f.Name == "Название");
         var unit = selectedUnit ?? fields.FirstOrDefault(f => f.Name == AddOperationViewModel.FUnit);
-        var price = new FieldEntry { Name = PriceCatalog.Price, FieldGroup = Group, IsNumeric = true };
+        var price = new FieldEntry { Name = PriceCatalog.Price, FieldGroup = Group, IsNumeric = true,
+            IsHidden = !UserSettings.Current.ForceCostCalculation && repo.IsFieldHidden(PriceCatalog.OwnerTable, PriceCatalog.Price) };
         var index = unit is not null && fields.Contains(unit) ? fields.IndexOf(unit) + 1
             : fields.Select((f, i) => (f, i)).Where(x => Measures.All.Any(m => m.Field == x.f.Name))
                 .Select(x => x.i + 1).DefaultIfEmpty(fields.Count).Max();

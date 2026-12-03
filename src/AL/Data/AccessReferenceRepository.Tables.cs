@@ -160,10 +160,18 @@ public sealed partial class AccessReferenceRepository
         }
 
         using var conn = OpenConnection();
+        using var subjectTx = tableName == SubjectSide.Table ? BeginTx(conn) : null;
         var setClause = string.Join(", ", values.Keys.Select(c => $"{Q(c)} = ?"));
         var sql = $"UPDATE {Q(tableName)} SET {setClause} WHERE [ID] = ?";
 
-        using var cmd = new OleDbCommand(sql, conn);
+        using var cmd = new OleDbCommand(sql, conn, subjectTx);
+        string? oldSubject = null;
+        if (subjectTx is not null && values.ContainsKey("Имя"))
+        {
+            using var read = new OleDbCommand($"SELECT [Имя] FROM {Q(tableName)} WHERE [ID] = ?", conn, subjectTx);
+            read.Parameters.AddWithValue("?", id);
+            oldSubject = read.ExecuteScalar() as string;
+        }
         foreach (var c in values.Keys)
         {
             GuardNonNegative(tableName, c, values[c]);
@@ -186,6 +194,10 @@ public sealed partial class AccessReferenceRepository
         cmd.Parameters.AddWithValue("?", id); // параметр WHERE — после SET
 
         cmd.ExecuteNonQuery();
+
+        if (oldSubject is not null && values["Имя"] is string newSubject && oldSubject != newSubject)
+            RenameSubjectFieldValues(conn, subjectTx, oldSubject, newSubject);
+        if (subjectTx is not null) CommitTx(conn, subjectTx);
 
         if (oldName is not null && values["Название"] is string renamedTo)
         {

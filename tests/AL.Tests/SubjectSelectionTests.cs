@@ -81,11 +81,16 @@ public sealed class SubjectSelectionTests
                         return true;
                     }
                     var picker = Assert.IsType<SubjectPickPanel>(modal);
+                    window.Content = picker; window.Height = 650; window.Activate(); UiThread.DoEvents();
                     ((TabControl)picker.FindName("SideTabs")).SelectedIndex = group;
                     Invoke(picker, "OnAddSubject");
                     UiThread.DoEvents();
+                    var subjects = (DataGrid)picker.FindName("SubjectsGrid");
+                    Assert.Equal(subjectName, Assert.IsType<DataRowView>(subjects.SelectedItem)["Имя"]);
+                    Assert.True(subjects.IsKeyboardFocusWithin);
                     Invoke(picker, "OnChoose");
                     Assert.Equal(subjectName, picker.ChosenName);
+                    window.Content = content;
                     return true;
                 };
                 window.Show(); UiThread.DoEvents();

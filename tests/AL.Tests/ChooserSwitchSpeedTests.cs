@@ -34,6 +34,38 @@ public sealed class ChooserSwitchSpeedTests : IDisposable
     private static List<object> Ids(DataView view) => view.Cast<DataRowView>().Select(r => r["ID"]).ToList();
 
     [Fact]
+    public void Обновление_полей_строки_не_показывает_промежуточный_результат_фильтра()
+    {
+        var shown = new DataTable();
+        shown.Columns.Add("ID", typeof(int));
+        shown.Columns.Add("A", typeof(int));
+        shown.Columns.Add("B", typeof(int));
+        shown.Rows.Add(1, 1, 1);
+        shown.AcceptChanges();
+        var row = shown.Rows[0];
+        var view = shown.DefaultView;
+        view.RowFilter = "A = B";
+        var fresh = shown.Copy();
+        fresh.Rows[0]["A"] = 2;
+        fresh.Rows[0]["B"] = 2;
+        var changes = new List<System.ComponentModel.ListChangedType>();
+        view.ListChanged += (_, e) =>
+        {
+            changes.Add(e.ListChangedType);
+            Assert.Single(view.Cast<DataRowView>());
+        };
+
+        var refill = typeof(ReportViewModelBase).GetMethod("RefillByDiff",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Assert.True((bool)refill.Invoke(null, new object[] { shown, fresh })!);
+        Assert.Equal(new[] { System.ComponentModel.ListChangedType.ItemChanged }, changes);
+        Assert.Same(row, view[0].Row);
+        Assert.Equal(2, row["A"]);
+        Assert.Equal(2, row["B"]);
+        Assert.Equal(DataRowState.Unchanged, row.RowState);
+    }
+
+    [Fact]
     public void а_Список_перезаполняется_разницей()
     {
         Seed("Первый Т206", 30);

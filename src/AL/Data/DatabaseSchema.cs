@@ -32,8 +32,8 @@ public static class DatabaseSchema
         ["Операции"] = new[] { "ID", "Номер операции", "Комментарий", "Создание", "Плановая", "Блок",
             "Актуальность", "Инициатор" },
         ["Операционные блоки"] = new[] { "ID", "Дата регистрации", "Действие", "Резерв до операции" },
-        ["Поля операции"] = new[] { "ID", "Название поля", "Порядок" },
-        ["Поля фазы"] = new[] { "ID", "Расходы", "Название поля", "Порядок" },
+        ["Поля операции"] = new[] { "ID", "Название поля", "Порядок", SubjectLink.TypeColumn },
+        ["Поля фазы"] = new[] { "ID", "Расходы", "Название поля", "Порядок", SubjectLink.TypeColumn },
         ["Порядок полей"] = new[] { "ID", "Таблица", "Поле", "Порядок" },
         ["Синонимы"] = new[] { "ID", "Поле", "Значение", "Синоним" },
         ["Скрытые поля"] = new[] { "ID", "Таблица", "Поле" },
@@ -129,7 +129,8 @@ public static class DatabaseSchema
     /// старый экспорт без них не отвергается. <paramref name="column"/> null – вся таблица.
     /// </summary>
     private static bool CreatedOnOpen(string table, string? column)
-        => (string.Equals(table, OperationTemplates.Table, StringComparison.OrdinalIgnoreCase)
+        => (table is "Поля операции" or "Поля фазы" && column == SubjectLink.TypeColumn)
+           || (string.Equals(table, OperationTemplates.Table, StringComparison.OrdinalIgnoreCase)
             && string.Equals(column, OperationTemplates.Parts, StringComparison.OrdinalIgnoreCase))
            || (string.Equals(table, "Операционные блоки", StringComparison.OrdinalIgnoreCase)
                && string.Equals(column, "Резерв до операции", StringComparison.OrdinalIgnoreCase))

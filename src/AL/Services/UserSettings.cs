@@ -460,8 +460,9 @@ public sealed class UserSettings
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.Write($"Не удалось прочитать настройки: {ex.GetType().Name}: {ex.Message}");
             // ПОВРЕЖДЁННЫЙ ИЛИ НЕДОСТУПНЫЙ ФАЙЛ. Умолчаниями пользоваться можно, а вот ПИСАТЬ
             // поверх нельзя: в файле лежат сохранённые отчёты и умолчания операций, и запись
             // при выходе стёрла бы их окончательно. Помечаем — и до конца сеанса не сохраняем.
@@ -732,6 +733,11 @@ public sealed class UserSettings
     /// <summary>Записать настройки. Возвращает false, если запись не состоялась.</summary>
     public bool Save()
     {
+        lock (Gate) return SaveCore();
+    }
+
+    private bool SaveCore()
+    {
         // ФАЙЛ НЕ ПРОЧИТАЛСЯ — НЕ ПИШЕМ. Иначе выход из программы затирал бы обрывок пустыми
         // умолчаниями, и сохранённые отчёты пропадали бы окончательно.
         if (_loadFailed)
@@ -744,10 +750,11 @@ public sealed class UserSettings
         // Save() наружу — а зовут её при выходе из программы и при уходе с окна настройки, где
         // ловить её некому.
         var temp = string.Empty;
+        var path = string.Empty;
         try
         {
-            var path = FilePath;
-            temp = path + ".tmp";
+            path = FilePath;
+            temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
             {
@@ -772,8 +779,9 @@ public sealed class UserSettings
 
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            DebugLog.Write($"Не удалось сохранить настройки «{path}»: {ex.GetType().Name}: {ex.Message}");
             // Недоступный диск и т.п. Временный файл за собой убираем: иначе он остался бы
             // лежать рядом с настройками навсегда.
             try

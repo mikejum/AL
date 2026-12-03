@@ -46,6 +46,21 @@ public sealed class PortableSettingsTests
         .GetMethod("Load", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null)!;
 
     [Fact]
+    public void Одновременные_сохранения_не_теряют_профиль_и_не_оставляют_временных_файлов()
+        => WithLocalProfile(folder =>
+        {
+            var settings = LoadProfile();
+            settings.SavedReports = new() { new() { Name = "Проверка сохранения", FilterSubjectLink = true } };
+            var results = new bool[16];
+            Parallel.For(0, results.Length, i => results[i] = settings.Save());
+            Assert.All(results, result => Assert.True(result));
+            var restored = Assert.Single(LoadProfile().SavedReports);
+            Assert.Equal("Проверка сохранения", restored.Name);
+            Assert.True(restored.FilterSubjectLink);
+            Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
+        });
+
+    [Fact]
     public void Картинки_внешних_баз_разделяются_внутри_собственной_папки()
         => WithLocalProfile(folder =>
         {
@@ -146,7 +161,7 @@ public sealed class PortableSettingsTests
             Assert.False(loaded.Save());
             Assert.Equal(broken, File.ReadAllText(path));
             Assert.Equal(broken, File.ReadAllText(path + ".bad"));
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
         });
 
     [Fact]
@@ -157,7 +172,7 @@ public sealed class PortableSettingsTests
             Directory.CreateDirectory(path); // Имитируем недоступное назначение без изменения прав Windows.
             Assert.False(new UserSettings().Save());
             Assert.True(Directory.Exists(path));
-            Assert.False(File.Exists(path + ".tmp"));
+            Assert.Empty(Directory.GetFiles(folder, "*.tmp"));
             Assert.Equal(folder, UserSettings.SettingsDirectory);
         });
 

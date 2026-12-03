@@ -386,7 +386,7 @@ public partial class DeleteOperationViewModel : ObservableObject, IWorkTimeAware
             }
         };
         Fields.Add(opField);
-        Fields.Add(new FieldEntry { Name = FComment, Value = OperationDefaults.For(DefaultsKey, FComment) });
+        Fields.Add(new FieldEntry { Name = FComment, IsHidden = _repo.IsFieldHidden("Поля операции", "Комментарий"), Value = OperationDefaults.For(DefaultsKey, FComment) });
         foreach (var of in _repo.GetOperationFields())
         {
             Fields.Add(new FieldEntry { Name = of.Name, Value = OperationDefaults.For(DefaultsKey, of.Name), SourceFieldId = of.Id, FieldGroup = "operation", Suggestions = _repo.GetFieldSuggestions(of.Name, null) });
@@ -413,7 +413,7 @@ public partial class DeleteOperationViewModel : ObservableObject, IWorkTimeAware
 
         // «РАБОТА ВЫПОЛНЕНА» (решение пользователя, 18.10.2026) – последней строкой: время вписывается на удаляемый (потребляемый)
         // фактический объект, затем он выбывает. Будущим моментом и у плановых строки нет – работа вписывается при актуализации.
-        Labour.AddTo(Fields, DefaultsKey);
+        Labour.AddTo(Fields, DefaultsKey, _repo);
 
         // Верхняя таблица: по строке на каждый выбранный объект.
         Shown.Update(infos.Select(i => i.Amounts));   // О, Д, П – по правилу показа (MeasureDisplay)
@@ -430,7 +430,7 @@ public partial class DeleteOperationViewModel : ObservableObject, IWorkTimeAware
                 // выключенном показе в форме стояла бы пустая строка (та же ошибка, что была
                 // с «Контрагентом»).
                 workTime: info.WorkTime ?? 0d, showWork: AL.Services.UserSettings.Current.ShowWorkTime,
-                currencyNames: CurrencyNames, withPlanned: true);
+                currencyNames: CurrencyNames, repository: _repo, withPlanned: true);
             row.SetFlags(info.Composite, info.Complex);
             row.CounterpartyField.Value = info.CounterpartyId == 0 ? string.Empty
                 : _repo.GetSubjectById(info.CounterpartyId)?.Name ?? string.Empty;

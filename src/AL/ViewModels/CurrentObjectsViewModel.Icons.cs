@@ -215,7 +215,7 @@ public partial class CurrentObjectsViewModel
     /// <summary>Очистить иконку: картинка удаляется из папки pics (с вопросом).</summary>
     public bool ClearPicture() => ObjectPictureCommands.Clear(SelectedObjectName, Dialog);
 
-    private static IReadOnlyList<IconStatusItem> BuildIconStatus(List<FieldEntry> fields)
+    private IReadOnlyList<IconStatusItem> BuildIconStatus(List<FieldEntry> fields)
     {
         var items = new List<IconStatusItem>();
         if (fields.Count == 0)
@@ -284,6 +284,9 @@ public partial class CurrentObjectsViewModel
         // Пв и Ов – накопители Труда (решение пользователя, 14.10.2026).
         foreach (var (col, abbr) in new[] { (Labor.ConsumedColumn, Labor.ConsumedShort), (Labor.SpentColumn, Labor.SpentShort) })
         {
+            // MapFormField уже исключил скрытые Ов/Пв из fields. Повторный запрос здесь
+            // открывал ещё два соединения после завершения ReadMemo загрузки списка,
+            // даже когда этих полей вообще не было среди отображаемых.
             if (fields.FirstOrDefault(f => (f.Name == col || f.Name == abbr) && Filled(f)) is { } part)
             {
                 items.Add(new IconStatusItem(null, Lang.T(abbr) + "=" + part.Value));
@@ -298,5 +301,16 @@ public partial class CurrentObjectsViewModel
         }
 
         return items;
+    }
+
+    public bool IsLaborFieldHidden(string name)
+    {
+        var shortName = name switch
+        {
+            Labor.ConsumedColumn or Labor.ConsumedShort => Labor.ConsumedShort,
+            Labor.SpentColumn or Labor.SpentShort => Labor.SpentShort,
+            _ => null
+        };
+        return shortName is not null && Repo.IsFieldHidden(SubjectLink.ObjectsTable, shortName);
     }
 }

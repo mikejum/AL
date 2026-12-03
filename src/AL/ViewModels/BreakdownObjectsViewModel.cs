@@ -87,6 +87,10 @@ public sealed class BreakdownObjectsViewModel : CurrentObjectsViewModel
                         && !hiddenCols.Contains(c))
             .ToList();
 
+        // Ссылка принадлежит экземпляру объекта, а не строке справочника.
+        // Как в основном списке объектов, после запроса подставляем имена субъектов.
+        var linkCols = Repo.GetObjectLinkFields().Where(c => !hiddenCols.Contains(c)).ToList();
+        catalogCols = catalogCols.Where(c => !linkCols.Contains(c, StringComparer.OrdinalIgnoreCase)).ToList();
         var selectCols = string.Join(", ", catalogCols.Select(c => $"so.[{c}]"));
 
         // СТОЛБЕЦ «Рв» — КАК В ОСТАЛЬНЫХ СПИСКАХ ОБЪЕКТОВ. Запрос здесь свой, и про рабочее
@@ -151,8 +155,7 @@ public sealed class BreakdownObjectsViewModel : CurrentObjectsViewModel
         AddObjectTypeStatus(dt, CurrencyObjectNames);
         ApplyCurrencyTypeFilter(dt);
         RefreshSubjectLinkFilter();
-        if (dt is not null)
-            AddSubjectLinkStatus(dt, Repo.GetSubjectLinks(dt.Rows.Cast<DataRow>().Select(r => Convert.ToInt32(r["ID"])).ToList()));
+        AddSubjectLinkColumns(dt, linkCols, catalogCols);
         MarkSubjectProperties(dt, catalogCols);   // у объекта-субъекта свойств нет – крестик (09.10.2026)
         // О, Д, П без величин в детализации при снятом показе – не выводятся (см. MeasureDisplay).
         AL.Services.MeasureDisplay.MarkHiddenColumns(dt);
