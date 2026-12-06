@@ -260,7 +260,7 @@
                                                     Width="245" IsReadOnly="True" />
                                 <DataGridTemplateColumn Header="{views:Loc Очистка}" Width="100">
                                     <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate><CheckBox Style="{StaticResource SectionCheck}" IsEnabled="{Binding CanClear}" IsChecked="{Binding Clear, Mode=TwoWay}" /></DataTemplate>
+                                        <DataTemplate><CheckBox Style="{StaticResource SectionCheck}" IsEnabled="{Binding CanClear}" IsChecked="{Binding Clear, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" /></DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="{views:Loc Экспорт}" Width="100">
@@ -270,7 +270,7 @@
                                 </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="{views:Loc Импорт}" Width="100">
                                     <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate><CheckBox Style="{StaticResource SectionCheck}" IsChecked="{Binding Import, Mode=TwoWay}" /></DataTemplate>
+                                        <DataTemplate><CheckBox Style="{StaticResource SectionCheck}" IsChecked="{Binding Import, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" /></DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                             </DataGrid.Columns>

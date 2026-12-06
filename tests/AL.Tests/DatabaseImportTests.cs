@@ -22,7 +22,7 @@ namespace AL.Tests;
 /// чтобы эта схема не разошлась с эталоном.
 /// </summary>
 [Collection("Настройки программы")]
-public sealed class DatabaseImportTests : IDisposable
+public sealed partial class DatabaseImportTests : IDisposable
 {
     private const string Marker = "Маркер экспорта";
 
@@ -199,7 +199,7 @@ public sealed class DatabaseImportTests : IDisposable
                 using (var reader = cmd.ExecuteReader())
                     while (reader.Read())
                         sections.Add(reader.GetString(0));
-                var keys = new[] { "balance", "defaults", "forms", "objects", "pictures", "system", "trace" };
+                var keys = new[] { "balance", "defaults", "forms", "objects", "pictures", "report-units", "system", "trace" };
                 Assert.Equal(keys.Where(key => key != excluded), sections);
 
                 foreach (var table in new[] { "Объекты", "Операции" })
@@ -241,6 +241,77 @@ public sealed class DatabaseImportTests : IDisposable
 
     private string[] Backups()
         => Directory.GetFiles(Path.GetDirectoryName(_db.DbOptions.Path)!, "*_до импорта_*.accdb");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Снятая_в_таблице_галочка_импорта_сохраняет_показатели_трассировки(bool importReports)
+        => UiThread.Run(() =>
+        {
+            var settings = UserSettings.Current;
+            var before = (settings.DatabaseSectionChoices, settings.SavedTraceReports, settings.ChosenTraceReport);
+            try
+            {
+                settings.DatabaseSectionChoices = new();
+                settings.ChosenTraceReport = null;
+                var old = new SavedTraceReport { Name = "Вещественный состав", UseQuantity = false, UseMass = true };
+                settings.SavedTraceReports = new() { old };
+                var dialog = new Dialog();
+                var vm = new SystemParametersViewModel(new State(), _db.Repo, dialog, _ => { });
+                foreach (var row in vm.DatabaseSections) row.Export = row.Title is "Объекты и операции" or "Трассировка";
+                var path = Path.Combine(_dir, "старые отчёты.accdb");
+                vm.ExportDatabaseTo(path);
+                Assert.Empty(dialog.Errors);
+                var current = new SavedTraceReport { Name = old.Name, UseQuantity = true, UseMass = true,
+                    UseVolume = true, UseLength = true, UseArea = true };
+                settings.SavedTraceReports = new() { current };
+                var view = new AL.Views.SystemParametersView { DataContext = vm };
+                var window = new Window { Content = view, Width = 1100, Height = 800,
+                    Left = -10000, Top = -10000, ShowActivated = false, ShowInTaskbar = false };
+                try
+                {
+                    window.Show();
+                    view.Tabs.SelectedIndex = 2;
+                    UiThread.DoEvents();
+                    window.UpdateLayout();
+                    var trace = vm.DatabaseSections.Single(row => row.Title == "Трассировка");
+                    var check = Assert.Single(UiThread.Find<CheckBox>(view), box => ReferenceEquals(box.DataContext, trace)
+                        && BindingOperations.GetBinding(box, CheckBox.IsCheckedProperty)?.Path.Path == nameof(DatabaseSectionChoice.Import));
+                    // Соседние столбцы тоже должны менять модель до команды и смены фокуса.
+                    var clear = Assert.Single(UiThread.Find<CheckBox>(view), box => ReferenceEquals(box.DataContext, trace)
+                        && BindingOperations.GetBinding(box, CheckBox.IsCheckedProperty)?.Path.Path == nameof(DatabaseSectionChoice.Clear));
+                    var clearWas = trace.Clear;
+                    clear.SetCurrentValue(CheckBox.IsCheckedProperty, !clearWas);
+                    Assert.Equal(!clearWas, trace.Clear);
+                    clear.SetCurrentValue(CheckBox.IsCheckedProperty, clearWas);
+                    check.SetCurrentValue(CheckBox.IsCheckedProperty, false);
+                    Assert.False(trace.Import);
+                    if (importReports) check.SetCurrentValue(CheckBox.IsCheckedProperty, true);
+                    vm.ImportDatabaseFrom(path);
+                    Assert.Empty(dialog.Errors);
+                    var kept = Assert.Single(settings.SavedTraceReports);
+                    Assert.Equal(!importReports, kept.UseQuantity);
+                    Assert.True(kept.UseMass);
+                    Assert.Equal(!importReports, kept.UseVolume);
+                    Assert.Equal(!importReports, kept.UseLength);
+                    Assert.Equal(!importReports, kept.UseArea);
+                    Assert.Equal(importReports, trace.Import);
+                    var tag = AppInstance.IsProgramBase ? string.Empty : AppInstance.Tag;
+                    var profile = Path.Combine(UserSettings.SettingsDirectory, tag.Length == 0 ? "settings.json" : $"settings-{tag}.json");
+                    var loaded = System.Text.Json.JsonSerializer.Deserialize<UserSettings>(File.ReadAllText(profile))!;
+                    Assert.Equal(System.Text.Json.JsonSerializer.Serialize(kept),
+                        System.Text.Json.JsonSerializer.Serialize(Assert.Single(loaded.SavedTraceReports)));
+                    Assert.Equal(importReports, loaded.DatabaseSectionChoices["trace.Import"]);
+                }
+                finally { window.Close(); }
+            }
+            finally
+            {
+                (settings.DatabaseSectionChoices, settings.SavedTraceReports, settings.ChosenTraceReport) = before;
+                TraceReportStore.Reload();
+                settings.Save();
+            }
+        });
 
     [Fact]
     public void Разделы_переносятся_выборочно_в_том_же_файле()

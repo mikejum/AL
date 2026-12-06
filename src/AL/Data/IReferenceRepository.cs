@@ -1582,6 +1582,9 @@ public interface IReferenceRepository : IStagedCatalog
     /// <summary>Все единицы; недостающие основные (измеритель, валюта) заводятся с единицами по умолчанию.</summary>
     IReadOnlyList<MeasureUnit> GetMeasureUnits();
 
+    /// <summary>Read existing units without seeding or modifying the database.</summary>
+    IReadOnlyList<MeasureUnit> GetExistingMeasureUnits();
+
     /// <summary>Добавить единицу; возвращает ключ. Неверное название или соотношение – InvalidOperationException.</summary>
     int AddMeasureUnit(Measure measure, string currency, string name, double ratio);
 

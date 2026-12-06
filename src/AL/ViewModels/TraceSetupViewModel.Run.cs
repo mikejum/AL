@@ -265,6 +265,7 @@ public sealed partial class TraceSetupViewModel
     private void Show()
     {
         NothingFound = false;
+        if (MissingFieldsPreventRun()) return;
         // Составной отчёт: входящих отчётов нет (удалены либо сами составные) – они пропускаются; не осталось ни одного – не строится.
         if (IsComposite && _missingParts.Count > 0 && !Quiet)
         {

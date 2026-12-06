@@ -50,6 +50,12 @@ public sealed partial class AccessReferenceRepository
         // Область чтения (07.10.2026): единицы читаются тремя соединениями, а окна спрашивают их на каждую таблицу.
         => Memo("measureunits", GetMeasureUnitsCore);
 
+    public IReadOnlyList<MeasureUnit> GetExistingMeasureUnits()
+    {
+        using var conn = OpenDatabaseFile(ResolvedDbPath);
+        return ColumnNamesOf(conn, MeasureUnits.Table).Any() ? ReadUnits(conn, null) : new List<MeasureUnit>();
+    }
+
     private IReadOnlyList<MeasureUnit> GetMeasureUnitsCore()
     {
         EnsureUnitsTable();

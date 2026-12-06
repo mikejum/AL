@@ -74,7 +74,7 @@ public sealed class PropertyExecutionRulesTests
                 nav.Load();
                 var name = nav.Roots.SelectMany(Flatten).Single(n => n.Name == "Название");
                 var price = Assert.Single(name.Children, n => n.Name == PriceCatalog.Price);
-                Assert.Equal("Цены и коэффициенты", price.NavCaption);
+                Assert.Equal("Цена", price.NavCaption);
                 nav.Selected = price;
                 Assert.True(nav.CanNavigateSelected); Assert.True(nav.CanHideSelectedField);
                 Assert.False(nav.CanRenameSelectedField); Assert.False(nav.CanDeleteSelectedField);

@@ -2011,6 +2011,20 @@ public partial class MainWindow : Window
         target.RequestChosen(ids);
     }
 
+    private void OnMenuPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsDimmedMenuHit(e.GetPosition(Menu))) e.Handled = true;
+    }
+
+    private bool IsDimmedMenuHit(Point position)
+    {
+        // InputHitTest и OriginalSource пропускают отключённую строку и возвращают
+        // родителя. Геометрическая проверка видит саму строку «Извещения» и позволяет
+        // погасить щелчок до того, как TreeView выделит «Действия».
+        var hit = VisualTreeHelper.HitTest(Menu, position)?.VisualHit;
+        return FindContainer(hit)?.DataContext is NavItemViewModel { IsDimmed: true };
+    }
+
     private void OnNodeMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (sender is not TreeViewItem item)

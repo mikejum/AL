@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
 using AL.Services;
+using AL.Data;
 
 namespace AL.ViewModels;
 
@@ -105,6 +106,39 @@ public sealed partial class SystemParametersViewModel
         if (pictures is not null)
             DefaultPictures.ValidateImportFiles(pictures.Files);
 
+        var unitWarnings = new HashSet<string>();
+        if ((balance is not null || trace is not null)
+            && !(selected.Contains(Objects) && data?.ContainsKey(Objects) == true))
+        {
+            var sourceUnits = data is not null && data.TryGetValue(ReportUnitTransfer.Section, out var unitsJson)
+                ? JsonSerializer.Deserialize<List<ReportUnitTransfer>>(unitsJson)
+                    ?? throw new InvalidDataException("В файле повреждены описания единиц отчётов.")
+                : new List<ReportUnitTransfer>();
+            var localUnits = _repo.GetExistingMeasureUnits();
+            void Remap(string name, Dictionary<string, int>? ids)
+            {
+                if (ids is null) return;
+                foreach (var (key, id) in ids.ToArray())
+                {
+                    var source = sourceUnits.FirstOrDefault(u => u.Id == id);
+                    var match = source is null ? null : localUnits.FirstOrDefault(source.Matches);
+                    if (match is not null) ids[key] = match.Id;
+                    else
+                    {
+                        ids.Remove(key); // The report picker resolves an absent key to its local base unit.
+                        unitWarnings.Add($"«{name}»: {source?.Name ?? key}");
+                    }
+                }
+            }
+            if (balance is not null)
+            {
+                foreach (var report in balance.Reports) Remap(report.Name, report.UnitIds);
+                if (balance.LastSetup is { } last) Remap(last.Name, last.UnitIds);
+            }
+            if (trace is not null)
+                foreach (var report in trace.Reports) Remap(report.Name, report.UnitIds);
+        }
+
         return backup =>
         {
             var settings = UserSettings.Current;
@@ -131,6 +165,10 @@ public sealed partial class SystemParametersViewModel
             system?.Apply(settings);
             if (!settings.Save())
                 throw new IOException("Не удалось сохранить настройки импортированных разделов.");
+            if (unitWarnings.Count > 0)
+                _dialog.ShowMessage("Для некоторых единиц отчётов не найдено точного соответствия в местной базе "
+                    + "либо в файле нет их описаний. Для этих полей будут использованы основные местные единицы. "
+                    + "Проверьте выбор единиц перед построением отчётов:\n\n" + string.Join("\n", unitWarnings), "Импорт отчётов");
         };
     }
 }

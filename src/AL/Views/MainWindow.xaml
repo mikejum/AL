@@ -256,6 +256,7 @@
                 </Grid>
 
                 <TreeView x:Name="Menu" ItemsSource="{Binding Nodes}"
+                          PreviewMouseDown="OnMenuPreviewMouseDown"
                           SelectedItemChanged="OnTreeSelectedItemChanged"
                           Background="Transparent" BorderThickness="0"
                           ItemContainerStyle="{StaticResource TreeNode}"

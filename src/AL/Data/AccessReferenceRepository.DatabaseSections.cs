@@ -43,6 +43,10 @@ public sealed partial class AccessReferenceRepository
         if (sections is not null)
             foreach (var (section, data) in sections)
                 Write(section, data);
+        if (sections is not null && (sections.ContainsKey("balance") || sections.ContainsKey("trace"))
+            && !sections.ContainsKey(ReportUnitTransfer.Section))
+            Write(ReportUnitTransfer.Section, System.Text.Json.JsonSerializer.Serialize(
+                GetExistingMeasureUnits().Select(ReportUnitTransfer.From).ToList()));
         tx.Commit();
     }
 
@@ -61,7 +65,15 @@ public sealed partial class AccessReferenceRepository
                 parts.Add(section, data = new());
             data.Append(reader.GetString(1));
         }
-        return parts.ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.Ordinal);
+        reader.Close();
+        var result = parts.ToDictionary(pair => pair.Key, pair => pair.Value.ToString(), StringComparer.Ordinal);
+        // Old reports-only files contain the seed database, not the source unit dictionary.
+        if (!result.ContainsKey(ReportUnitTransfer.Section) && result.ContainsKey(ObjectsExportSection)
+            && (result.ContainsKey("balance") || result.ContainsKey("trace"))
+            && ColumnNamesOf(conn, MeasureUnits.Table).Any())
+            result[ReportUnitTransfer.Section] = System.Text.Json.JsonSerializer.Serialize(
+                ReadUnits(conn, null).Select(ReportUnitTransfer.From).ToList());
+        return result;
     }
 
     private static void DropExportSections(OleDbConnection conn)

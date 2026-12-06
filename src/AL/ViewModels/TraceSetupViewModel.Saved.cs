@@ -77,6 +77,8 @@ public sealed partial class TraceSetupViewModel
 
         ReportName = name;
         _savedSetup = BuildSaved(name);
+        // После проверки и пересохранения удалённые числовые поля больше не запрошены.
+        CheckUserMeasures(_savedSetup.UserMeasures);
         _loadedReportName = name;
         _leaveSnapshot = LeaveSnapshot();
         if (!TraceReportStore.Save(_savedSetup))

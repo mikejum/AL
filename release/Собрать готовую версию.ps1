@@ -16,7 +16,7 @@
 #   1) собирается ЗАКОММИЧЕННОЕ состояние (git archive HEAD) – никакого мусора рабочей папки
 #      (bin, obj, .vs, *.bak, «Rubbish», «_откат»); незакоммиченные правки – отказ (ключ
 #      -AllowDirty собирает HEAD всё равно, правки в сборку не попадут);
-#   2) dotnet publish -c Release, без .pdb;
+#   2) автономный single-file EXE для win-x64 (включая .NET и DLL), без .pdb;
 #   3) база – эталон base.accdb из того же коммита; проверяется, что он пуст (объектов и
 #      операций нет), иначе отказ;
 #   4) архив НИКОГДА не перезаписывается: прежние сборки остаются нетронутыми, при совпадении
@@ -199,9 +199,16 @@ try {
     # ---------- 3. публикация Release ----------
     Step 'Сборка Release'
     dotnet publish (Join-Path $src 'src\AL\AL.csproj') -c Release -o $stage `
-        --self-contained false -p:DebugType=None -p:DebugSymbols=false -nologo -v q -clp:ErrorsOnly
+        -p:PublishProfile=Standalone-win-x64 -p:DebugType=None -p:DebugSymbols=false -nologo -v q -clp:ErrorsOnly
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish не удался' }
-    Assert-EmbeddedAsset (Join-Path $stage 'AL.dll') 'assets/zero-object.gif' (Join-Path $src 'src\AL\Assets\zero-object.gif')
+    # Проверяем ту сборку, которая вошла в bundle: отдельной AL.dll в публикации уже нет.
+    Assert-EmbeddedAsset (Join-Path $src 'src\AL\bin\Release\net8.0-windows\win-x64\AL.dll') 'assets/zero-object.gif' (Join-Path $src 'src\AL\Assets\zero-object.gif')
+    $looseLibraries = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Where-Object {
+        $_.Extension -eq '.dll' -or $_.Name -match '\.(deps|runtimeconfig)\.json$'
+    })
+    if ($looseLibraries.Count -gt 0 -or (Test-Path -LiteralPath (Join-Path $stage 'runtimes'))) {
+        throw 'Релиз должен содержать библиотеки и .NET внутри AL.exe, без внешних DLL и runtimes.'
+    }
 
     # ---------- 4. уборка: только программа ----------
     Step 'Уборка'
@@ -289,11 +296,10 @@ try {
     foreach ($document in $documents) { Copy-Item -LiteralPath (Join-Path $src "docs\$document") -Destination $documentTarget }
     foreach ($file in Get-ChildItem -LiteralPath $stage -Recurse -File) {
         $relative = $file.FullName.Substring($stage.Length).TrimStart('\') -replace '\\', '/'
-        $runtime = $relative -match '\.dll$' -and $relative -notmatch '(^|/)(testhost|xunit|AL\.Tests)'
-        $fixed = $relative -in @('AL.exe', 'AL.deps.json', 'AL.runtimeconfig.json', 'base.accdb', 'appsettings.json',
+        $fixed = $relative -in @('AL.exe', 'base.accdb', 'appsettings.json',
             'README.md', 'README_programmer.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'default-reports.json', 'docs/Help.docx', 'docs/Модель AL.md')
         $picture = $relative -match '^default-pics/[^/]+\.png$'
-        if (-not ($runtime -or $fixed -or $picture)) { throw "посторонний файл в релизе: $relative (корень: $stage; файл: $($file.FullName))" }
+        if (-not ($fixed -or $picture)) { throw "посторонний файл в релизе: $relative (корень: $stage; файл: $($file.FullName))" }
     }
 
     # ---------- 7. архив ----------
@@ -303,8 +309,8 @@ try {
     [IO.Compression.ZipFile]::CreateFromDirectory((Split-Path -Parent $stage), $temporaryZip,
         [IO.Compression.CompressionLevel]::Optimal, $false)
 
-    $required = @('AL.exe', 'AL.dll', 'AL.deps.json', 'AL.runtimeconfig.json', 'base.accdb', 'appsettings.json',
-        'README.md', 'README_programmer.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt', 'OxyPlot.Wpf.dll',
+    $required = @('AL.exe', 'base.accdb', 'appsettings.json',
+        'README.md', 'README_programmer.md', 'LICENSE', 'THIRD-PARTY-NOTICES.txt',
         'default-reports.json', 'default-pics/Яблоко.png', 'docs/Help.docx', 'docs/Модель AL.md')
     foreach ($file in $pictureFiles) {
         $required += 'default-pics/' + ($file.FullName.Substring($pictures.Length).TrimStart('\') -replace '\\', '/')

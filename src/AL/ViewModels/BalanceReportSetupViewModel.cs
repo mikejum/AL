@@ -2995,6 +2995,12 @@ public sealed partial class BalanceReportSetupViewModel : PageViewModel, IBackSt
 
         Check(report.Hierarchy);
         Check(report.ColumnHierarchy);
+        foreach (var measure in report.UserMeasures ?? new())
+        {
+            if (!UserMeasureChoices.Any(c => c.Category == measure.Category && c.Name == measure.Name)
+                && !missing.Contains(measure.Name, StringComparer.OrdinalIgnoreCase))
+                missing.Add(measure.Name);
+        }
         return missing;
     }
 

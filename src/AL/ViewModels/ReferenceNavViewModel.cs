@@ -2579,10 +2579,6 @@ public sealed partial class ReferenceNavViewModel : NavItemViewModel
             : null;
 
         var dn = MakeNode(ec.Name, kind, target, ec.LinkId > 0 ? ec.LinkId.ToString() : string.Empty, ec.IsNumeric, ec.IsLink);
-        if (IsActionPriceNode(ec))
-        {
-            dn.NavCaptionOverride = "Цены и коэффициенты";
-        }
         if (ec.IsStorage)
         {
             dn.NavCaptionOverride = ObjectStorage.FieldCaption(ec.Name);

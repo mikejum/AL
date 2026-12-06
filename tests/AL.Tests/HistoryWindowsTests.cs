@@ -107,7 +107,7 @@ public sealed class HistoryWindowsTests : IDisposable
             // должен сохранить обычную историю страницы и обе кнопки возврата.
             var name = settings.ObjectsNav.Roots.Single().Children.Single(n => n.Name == "Название");
             var price = name.Children.Single(n => n.Name == PriceCatalog.Price);
-            Assert.Equal("Цены и коэффициенты", price.NavCaption);
+            Assert.Equal("Цена", price.NavCaption);
             settings.ObjectsNav.Selected = price;
             settings.ObjectsNav.OpenCommand.Execute(null);
             Assert.Same(settings.PriceObjects, main.SelectedContent);

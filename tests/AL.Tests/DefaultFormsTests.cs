@@ -119,6 +119,15 @@ public sealed class DefaultFormsTests : IDisposable
             var own = new SavedForm { Name = "Своя форма" };
             UserSettings.Current.SavedForms.Add(own);
             Assert.Equal(file.BalanceReports.Count + file.TraceReports.Count, DefaultReports.Apply(path));
+            // Галочки показателей переносятся в комплект независимо от локальных ID единиц.
+            var composition = Assert.Single(UserSettings.Current.SavedTraceReports,
+                r => r.Name == "Вещественный состав");
+            Assert.True(composition.UseQuantity);
+            Assert.True(composition.UseMass);
+            Assert.True(composition.UseVolume);
+            Assert.True(composition.UseLength);
+            Assert.True(composition.UseArea);
+            Assert.Null(composition.UnitIds);
             Assert.Same(own, Assert.Single(FormStore.Forms));
             Assert.Equal(0, DefaultReports.Apply(path));
             Assert.Same(own, Assert.Single(UserSettings.Current.SavedForms));
